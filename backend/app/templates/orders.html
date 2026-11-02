@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block c %}<div class="card"><h3>سفارش‌ها (کارت به کارت)</h3><table>
+<tr><th>#</th><th>نوع</th><th>پلن</th><th>مبلغ</th><th>کد پیگیری</th><th>کاربر</th><th>وضعیت</th><th></th></tr>
+{% for o in orders %}<tr><td>{{o.id}}</td><td>{{ 'جدید' if o.kind=='new' else 'تمدید' }}</td><td>{{o.plan_title}}</td>
+<td>{{ '{:,}'.format(o.amount or 0) }}</td><td>{{o.tracking}}</td><td>{{o.username}}</td><td>{{ fa.get(o.status,o.status) }} {{o.error or ''}}</td>
+<td>{% if o.status not in ['done','rejected'] %}<form class="i" method="post" action="/admin/orders/{{o.id}}/approve"><button>✅ تایید</button></form>
+<form class="i" method="post" action="/admin/orders/{{o.id}}/reject"><button class="r">رد</button></form>{% endif %}</td></tr>{% endfor %}
+</table></div>{% endblock %}

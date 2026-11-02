@@ -1,0 +1,22 @@
+# Python / backend data & secrets
+__pycache__/
+*.pyc
+venv/
+.venv/
+backend/data/*
+!backend/data/.keep
+*.db
+.env
+*.env
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+.idea/
+*.iml
+.cxx/
+.externalNativeBuild/

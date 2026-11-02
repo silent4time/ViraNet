@@ -1,0 +1,92 @@
+"""SQLite storage. Every setting lives here and is editable from the admin panel."""
+import json, os, sqlite3, threading, time, pathlib
+
+DATA_DIR = pathlib.Path(os.environ.get("VIRA_DATA_DIR", pathlib.Path(__file__).resolve().parent.parent / "data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA_DIR / "viravpn.db"
+_lock = threading.RLock()
+
+DEFAULT_SETTINGS = {
+    "app_name": "ویرا وی‌پی‌ان",
+    "app_package": "ir.viravpn.app",
+    "backend_public_url": "https://vpn.example.com",   # baked into the APK at build time
+    "gateway_url": "https://nvpanel.silentping.site",
+    "gateway_token": "",                                 # NV Panel gateway Bearer token (never sent to app)
+    "card_number": "",
+    "card_holder": "",
+    "card_bank": "",
+    "bot_platform": "telegram",                          # telegram | bale
+    "bot_token": "",
+    "admin_chat_id": "",
+    "support_text": "",
+    "default_group": "old",                              # group used when product_id not mapped
+    "app_icon": "",                                      # file name in data/ (png)
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY, code TEXT UNIQUE, title TEXT);
+CREATE TABLE IF NOT EXISTS product_map(product_id TEXT PRIMARY KEY, group_code TEXT);
+CREATE TABLE IF NOT EXISTS servers(id INTEGER PRIMARY KEY, group_code TEXT, name TEXT, ovpn TEXT,
+    sort INTEGER DEFAULT 0, enabled INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY, title TEXT, price_toman INTEGER, product TEXT,
+    kind TEXT DEFAULT 'both', enabled INTEGER DEFAULT 1, sort INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, token TEXT, kind TEXT, plan_id INTEGER,
+    plan_title TEXT, amount INTEGER, product TEXT, username TEXT, tracking TEXT, card_last4 TEXT,
+    status TEXT, result TEXT, error TEXT, created REAL, updated REAL, tg_msg TEXT);
+CREATE TABLE IF NOT EXISTS builds(id INTEGER PRIMARY KEY, status TEXT, created REAL, finished REAL,
+    apk TEXT, log TEXT);
+"""
+
+def conn():
+    c = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
+    c.row_factory = sqlite3.Row
+    return c
+
+def q(sql, args=(), one=False):
+    with _lock:
+        c = conn()
+        try:
+            cur = c.execute(sql, args); c.commit()
+            rows = [dict(r) for r in cur.fetchall()]
+            if sql.lstrip().upper().startswith("INSERT"):
+                return cur.lastrowid
+            return (rows[0] if rows else None) if one else rows
+        finally:
+            c.close()
+
+def get(key):
+    r = q("SELECT value FROM settings WHERE key=?", (key,), one=True)
+    return json.loads(r["value"]) if r else DEFAULT_SETTINGS.get(key, "")
+
+def put(key, value):
+    q("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      (key, json.dumps(value, ensure_ascii=False)))
+
+def all_settings():
+    s = dict(DEFAULT_SETTINGS)
+    for r in q("SELECT key,value FROM settings"):
+        s[r["key"]] = json.loads(r["value"])
+    return s
+
+def init():
+    with _lock:
+        c = conn(); c.executescript(SCHEMA); c.commit(); c.close()
+    if q("SELECT COUNT(*) n FROM groups", one=True)["n"] == 0:
+        seed()
+
+def seed():
+    """Prefill defaults (all editable later in the admin panel)."""
+    q("INSERT INTO groups(code,title) VALUES('new','سرورهای جدید (mr)')")
+    q("INSERT INTO groups(code,title) VALUES('old','سرورهای قدیمی')")
+    q("INSERT INTO product_map(product_id,group_code) VALUES('19','new')")
+    seed_dir = pathlib.Path(__file__).resolve().parent.parent / "seed"
+    fa = "۰۱۲۳۴۵۶۷۸۹"
+    for code, n in (("new", 2), ("old", 8)):
+        for i in range(1, n + 1):
+            f = seed_dir / f"{code}-{i}.ovpn"
+            if f.exists():
+                name = "سرور " + "".join(fa[int(d)] for d in str(i))
+                q("INSERT INTO servers(group_code,name,ovpn,sort) VALUES(?,?,?,?)",
+                  (code, name, f.read_text(), i))
+    q("INSERT INTO plans(title,price_toman,product,sort) VALUES('یک ماهه',0,'19',1)")

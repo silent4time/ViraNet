@@ -1,0 +1,17 @@
+<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ s.app_name }} | پنل مدیریت</title><style>
+@font-face{font-family:Vazirmatn;src:url(/static/Vazirmatn.ttf);font-weight:400}
+@font-face{font-family:Vazirmatn;src:url(/static/VazirmatnB.ttf);font-weight:700}
+*{font-family:Vazirmatn;box-sizing:border-box}body{margin:0;background:#f3f5fb;color:#1d2340}
+nav{background:#3b2fc9;color:#fff;padding:12px 16px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+nav a{color:#fff;text-decoration:none}nav b{margin-left:auto}main{max-width:1100px;margin:auto;padding:16px}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px #0001}
+input,select,textarea{width:100%;padding:8px;border:1px solid #ccd;border-radius:8px;margin:4px 0 10px}
+button{background:#3b2fc9;color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+button.r{background:#c62f4b}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #eee;text-align:right;font-size:14px}
+.msg{background:#e7f6ec;padding:10px;border-radius:8px;margin-bottom:12px}.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+pre{direction:ltr;text-align:left;background:#111;color:#cfc;padding:10px;border-radius:8px;max-height:400px;overflow:auto;font-family:monospace;font-size:12px}
+form.i{display:inline}</style></head><body>
+{% if request.session.get('admin') %}<nav><b>{{ s.app_name }}</b><a href="/admin">سفارش‌ها</a><a href="/admin/plans">پلن‌ها و قیمت‌ها</a>
+<a href="/admin/servers">سرورها و گروه‌ها</a><a href="/admin/settings">تنظیمات</a><a href="/admin/build">ساخت اپ</a><a href="/admin/logout">خروج</a></nav>{% endif %}
+<main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main></body></html>
