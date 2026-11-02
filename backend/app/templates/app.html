@@ -1,9 +1,11 @@
 {% extends "base.html" %}{% block c %}<div class="card"><h3>ساخت اپلیکیشن (آفلاین، روی کامپیوتر خودتان)</h3>
 <p>ساخت اپ دیگر روی سرور انجام نمی‌شود. مراحل:</p><ol>
 <li><a href="/admin/app/builder.html">دانلود سازنده آفلاین (یک فایل HTML)</a> — با Chrome یا Firefox باز کنید، اینترنت لازم نیست.</li>
-<li><a href="{{template_url}}" target="_blank" dir="ltr">دانلود APK قالب (ViraVPN-template.apk) از صفحه ریلیز</a></li>
+<li>APK قالب: {% if info.tpl %}<a href="/admin/app/template.apk">دانلود قالب نسخه {{info.tpl_ver}}</a>{% else %}هنوز دریافت نشده{% endif %}
+ <form class="i" method="post" action="/admin/app/pull-template"><button>⬇️ دریافت آخرین قالب از GitHub</button></form>
+ (یا <a href="{{template_url}}" target="_blank">صفحه ریلیز</a>)</li>
 <li>در سازنده، آدرس بک‌اند را <b dir="ltr">{{s.backend_public_url}}</b> و نام اپ را <b>{{s.app_name}}</b> وارد کنید، کلید بسازید/بارگذاری کنید و APK بسازید.</li>
-<li>APK ساخته‌شده را این‌جا بارگذاری کنید تا مشتری‌ها از لینک عمومی دانلود کنند.</li></ol>
-<form method="post" action="/admin/app/upload" enctype="multipart/form-data"><input type="file" name="apk" accept=".apk" required> <button>📤 انتشار APK</button></form>
-<p>{% if info.has %}نسخه منتشرشده: {{info.size}} KB — {{info.when}}{% else %}هنوز APKی منتشر نشده.{% endif %}</p>
+<li>«شماره نسخه» را در سازنده همیشه بزرگ‌تر بدهید (پیش‌فرض خودکار است). APK ساخته‌شده را این‌جا بارگذاری کنید تا مشتری‌ها از لینک عمومی دانلود کنند و اپ‌های نصب‌شده اعلان «نسخه جدید» و دکمه «به‌روزرسانی» بگیرند.</li></ol>
+<form method="post" action="/admin/app/upload" enctype="multipart/form-data"><input type="file" name="apk" accept=".apk" required><label>تغییرات این نسخه (به کاربر نشان داده می‌شود)</label><textarea name="notes" rows="3"></textarea> <button>📤 انتشار APK</button></form>
+<p>{% if info.has %}نسخه منتشرشده: <b dir="ltr">{{info.name}} ({{info.code}})</b> — {{info.size}} KB — {{info.when}}{% else %}هنوز APKی منتشر نشده.{% endif %}</p>
 <p>لینک عمومی برای مشتری‌ها: <a href="/download/latest.apk" dir="ltr">{{s.backend_public_url}}/download/latest.apk</a></p></div>{% endblock %}

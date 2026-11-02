@@ -107,6 +107,40 @@ function axmlReplace(x, from, to) {
   return { data: out, hits };
 }
 
+
+// ---------- read/patch android:versionCode (0x0101021b) / versionName (0x0101021c) in binary manifest
+function axmlVersion(x, newCode) {
+  const dv = new DataView(x.buffer, x.byteOffset, x.byteLength);
+  const strs = axmlStrings(x); let p = 8, resMap = [], code = null, name = null;
+  while (p < x.length) {
+    const t = dv.getUint16(p, true), hs = dv.getUint16(p + 2, true), sz = dv.getUint32(p + 4, true);
+    if (t === 0x0180) for (let i = 0; i < (sz - hs) / 4; i++) resMap.push(dv.getUint32(p + hs + i * 4, true));
+    if (t === 0x0102) {
+      const as = dv.getUint16(p + 24, true), asz = dv.getUint16(p + 26, true), ac = dv.getUint16(p + 28, true);
+      for (let i = 0; i < ac; i++) { const a = p + 16 + as + i * asz, nm = dv.getUint32(a + 4, true), rid = resMap[nm];
+        if (rid === 0x0101021b) { code = dv.getUint32(a + 16, true); if (newCode != null) dv.setUint32(a + 16, newCode, true); }
+        if (rid === 0x0101021c) { const r = dv.getUint32(a + 8, true); name = r !== 0xffffffff ? strs[r] : null; } }
+      return { code, name };
+    }
+    p += sz;
+  }
+  return { code, name };
+}
+function axmlStrings(x) {
+  const dv = new DataView(x.buffer, x.byteOffset, x.byteLength), sp = 8;
+  const hs = dv.getUint16(sp + 2, true), n = dv.getUint32(sp + 8, true), flags = dv.getUint32(sp + 16, true), sStart = dv.getUint32(sp + 20, true);
+  const out = [];
+  for (let i = 0; i < n; i++) { let q = sp + sStart + dv.getUint32(sp + hs + i * 4, true);
+    if (flags & 0x100) { let l = x[q++]; if (l & 0x80) q++; let bl = x[q++]; if (bl & 0x80) bl = ((bl & 0x7f) << 8) | x[q++]; out.push(td.decode(x.subarray(q, q + bl))); }
+    else { let l = dv.getUint16(q, true); q += 2; if (l & 0x8000) { l = ((l & 0x7fff) << 16) | dv.getUint16(q, true); q += 2; }
+      let t = ''; for (let k = 0; k < l; k++) t += String.fromCharCode(dv.getUint16(q + k * 2, true)); out.push(t); } }
+  return out;
+}
+async function templateInfo(apkBytes) {
+  const es = readZip(apkBytes); const m = es.find(e => e.name === 'AndroidManifest.xml');
+  return axmlVersion(new Uint8Array(await entryData(m)));
+}
+
 // ---------- ASN.1 DER
 function der(tag, content) { const l = content.length; let L;
   if (l < 128) L = [l]; else if (l < 256) L = [0x81, l]; else if (l < 65536) L = [0x82, l >> 8, l & 255]; else L = [0x83, l >> 16, (l >> 8) & 255, l & 255];
@@ -215,6 +249,14 @@ async function buildApk(apkBytes, opts, keyObj, log) {
     if (r.hits) { Object.assign(m, await makeEntry('AndroidManifest.xml', r.data, true)); log('نام اپ در مانیفست عوض شد'); }
     else log('هشدار: نام قبلی در مانیفست پیدا نشد');
   }
+  if (opts.versionCode || opts.versionName) {
+    const m = byName['AndroidManifest.xml']; let x = new Uint8Array(await entryData(m));
+    const cur = axmlVersion(x);
+    if (opts.versionName && cur.name && opts.versionName !== cur.name) x = axmlReplace(x, cur.name, opts.versionName).data;
+    if (opts.versionCode) { if (opts.versionCode <= cur.code) throw new Error('versionCode باید از ' + cur.code + ' بیشتر باشد'); axmlVersion(x, opts.versionCode); }
+    Object.assign(m, await makeEntry('AndroidManifest.xml', x, true));
+    log('نسخه: ' + (opts.versionName || cur.name) + ' (' + (opts.versionCode || cur.code) + ')');
+  }
   if (opts.icon) {
     const ic = entries.find(e => /\/app_icon\.png$/.test(e.name));
     if (ic) { Object.assign(ic, await makeEntry(ic.name, opts.icon, ic.method === 8)); log('آیکون جایگزین شد'); }
@@ -229,5 +271,5 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   return concat([zip.body, block, zip.cd, eocd]);
 }
 
-G.ViraApk = { buildApk, generateKey, readZip, entryData, axmlReplace };
+G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace };
 })(typeof window !== 'undefined' ? window : globalThis);

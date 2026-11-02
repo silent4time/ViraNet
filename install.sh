@@ -25,17 +25,21 @@ C
 ask(){ local v; read -r -p "$1 [$2]: " v </dev/tty || true; echo "${v:-$2}"; }
 
 # ------------------------------------------------------------ code
+latest_tag(){ local a=(); [ -n "$GH_TOKEN" ] && a=(-H "Authorization: Bearer $GH_TOKEN")
+  curl -fsSL "${a[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+    | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true; }
 fetch(){
+  local ref="${1:-$BRANCH}"
   local url="https://github.com/$REPO.git"
   [ -n "$GH_TOKEN" ] && url="https://x-access-token:${GH_TOKEN}@github.com/$REPO.git"
   if [ -d "$SRC/.git" ]; then
-    git -C "$SRC" remote set-url origin "$url"; git -C "$SRC" fetch -q --depth 1 origin "$BRANCH"; git -C "$SRC" reset -q --hard FETCH_HEAD
+    git -C "$SRC" remote set-url origin "$url"; git -C "$SRC" fetch -q --depth 1 origin "$ref" || die "دریافت $ref ناموفق بود"; git -C "$SRC" reset -q --hard FETCH_HEAD
   else
-    rm -rf "$SRC"; git clone -q --depth 1 --filter=blob:none --sparse -b "$BRANCH" "$url" "$SRC" || die "دریافت سورس ناموفق بود (GH_TOKEN درست است؟)"
-    git -C "$SRC" sparse-checkout set backend tools install.sh README-fa.md
+    rm -rf "$SRC"; git clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$SRC" || die "دریافت سورس ناموفق بود (GH_TOKEN درست است؟)"
+    git -C "$SRC" sparse-checkout set backend tools install.sh README-fa.md VERSION CHANGELOG-fa.md
   fi
   git -C "$SRC" remote set-url origin "https://github.com/$REPO.git"   # token not stored in .git/config
-  install -m 755 "$SRC/install.sh" "$CLI"; ok "سورس دریافت شد ($(git -C "$SRC" rev-parse --short HEAD))"
+  install -m 755 "$SRC/install.sh" "$CLI"; ok "سورس دریافت شد: $ref — نسخه $(cat "$SRC/VERSION" 2>/dev/null)"
 }
 pydeps(){ [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"; "$VENV/bin/pip" -q install --upgrade pip; "$VENV/bin/pip" -q install -r "$SRC/backend/requirements.txt"; ok "پکیج‌های پایتون نصب شد"; }
 setkv(){ VIRA_DATA_DIR=$DATA "$VENV/bin/python" - "$@" <<'P'
@@ -120,12 +124,15 @@ do_install(){
   PORT=$(ask "پورت داخلی بک‌اند" "$PORT")
   GATEWAY_URL=$(ask "آدرس gateway پنل NV (روی همین سرور)" "$GATEWAY_URL")
   local GW_TOKEN; GW_TOKEN=$(ask "توکن gateway (خالی = بعداً در پنل)" "")
-  mkdir -p "$APP" "$DATA"; save; fetch; pydeps
+  mkdir -p "$APP" "$DATA"; save; fetch "$(latest_tag)"; pydeps
   setkv "backend_public_url=https://$DOMAIN" "gateway_url=$GATEWAY_URL" ${GW_TOKEN:+"gateway_token=$GW_TOKEN"}
   service; detect_web; vhost; save
   echo; ok "نصب تمام شد. پنل مدیریت: https://$DOMAIN/admin  (اولین ورود، حساب مدیر را می‌سازد)"
   echo "منوی مدیریت: دستور viravpn"; }
-do_update(){ load; fetch; pydeps; systemctl restart $SVC; ok "به‌روزرسانی انجام شد"; }
+do_update(){ load; local t; t=$(latest_tag); [ -n "$t" ] || warn "آخرین ریلیز پیدا نشد؛ از شاخه $BRANCH به‌روزرسانی می‌شود"
+  local cur; cur=$(cat "$SRC/VERSION" 2>/dev/null || echo 0)
+  [ -n "$t" ] && [ "${t#v}" = "$cur" ] && [ "${1:-}" != force ] && { ok "نسخه $cur آخرین نسخه است"; return 0; }
+  fetch "${t:-$BRANCH}"; pydeps; systemctl restart $SVC; ok "به‌روزرسانی انجام شد ($cur ← ${t#v})"; }
 do_backup(){ local f=/root/viravpn-backup-$(date +%Y%m%d-%H%M%S).tar.gz
   sqlite3 "$DATA/viravpn.db" ".backup '$DATA/backup.db'" 2>/dev/null || true
   tar czf "$f" -C / "${DATA#/}" "${ETC#/}"; rm -f "$DATA/backup.db"; ok "پشتیبان: $f"; }
@@ -157,8 +164,8 @@ menu(){ while true; do load; echo
   esac; done; }
 
 case "${1:-}" in
-  install) do_install;; update) do_update;; restart) systemctl restart $SVC;; status) systemctl status $SVC --no-pager;;
+  install) do_install;; update) do_update "${2:-}";; restart) systemctl restart $SVC;; status) systemctl status $SVC --no-pager;;
   logs) journalctl -u $SVC -f -n 100;; backup) do_backup;; restore) do_restore;; domain) do_domain;; port) do_port;; uninstall) do_uninstall;;
   "") if [ -f /etc/systemd/system/$SVC.service ]; then menu; else do_install; fi;;
-  *) echo "usage: viravpn [install|update|restart|status|logs|backup|restore|domain|port|uninstall]";;
+  *) echo "usage: viravpn [install|update [force]|restart|status|logs|backup|restore|domain|port|uninstall]";;
 esac

@@ -3,6 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application tools:ignore="AllowBackup,GoogleAppIndexingWarning"
         android:label="${viraAppName}" android:icon="@drawable/app_icon" android:roundIcon="@drawable/app_icon"
         android:supportsRtl="true"
@@ -21,5 +22,9 @@
             android:targetActivity="de.blinkt.openvpn.activities.NotImplemented" />
         <activity-alias android:exported="true" android:name="de.blinkt.openvpn.activities.Req"
             android:targetActivity="de.blinkt.openvpn.activities.NotImplemented" />
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.viraupdate"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/vira_update_paths" />
+        </provider>
     </application>
 </manifest>

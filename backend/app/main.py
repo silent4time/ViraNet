@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
-from . import db, gateway, orders, bot
+from . import db, gateway, orders, bot, updater, apkinfo
 
 HERE = pathlib.Path(__file__).resolve().parent
 db.init()
@@ -106,7 +106,11 @@ def pw_hash(p, salt):
     return hashlib.pbkdf2_hmac("sha256", p.encode(), salt.encode(), 200000).hex()
 
 def render(req, name, **kw):
-    return T.TemplateResponse(req, name, {"s": db.all_settings(), "msg": req.query_params.get("msg"), **kw})
+    upd = None
+    if req.session.get("admin"):
+        try: upd = updater.status()
+        except Exception: upd = None
+    return T.TemplateResponse(req, name, {"s": db.all_settings(), "msg": req.query_params.get("msg"), "upd": upd, **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -142,7 +146,7 @@ def order_act(req: Request, oid: int, act: str):
     return RedirectResponse(f"/admin?msg={m}", 303)
 
 SETTING_KEYS = ["app_name", "app_package", "backend_public_url", "gateway_url", "card_number", "card_holder",
-                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "support_text", "default_group", "template_apk_url"]
+                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "support_text", "default_group", "template_apk_url", "github_token"]
 
 @app.get("/admin/settings", response_class=HTMLResponse)
 def settings_page(req: Request):
@@ -248,6 +252,8 @@ def app_page(req: Request):
     need(req)
     info = {"has": APK_PATH.exists(), "size": APK_PATH.stat().st_size // 1024 if APK_PATH.exists() else 0,
             "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(APK_PATH.stat().st_mtime)) if APK_PATH.exists() else ""}
+    info.update(code=db.get("app_version_code"), name=db.get("app_version_name"), notes=db.get("app_notes"),
+                tpl=updater.TEMPLATE_PATH.exists(), tpl_ver=db.get("template_version"))
     return render(req, "app.html", info=info, template_url=db.get("template_apk_url") or TEMPLATE_URL)
 
 @app.get("/admin/app/builder.html")
@@ -257,13 +263,53 @@ def app_builder(req: Request):
     return FileResponse(BUILDER_HTML, filename="viravpn-apk-builder.html", media_type="text/html")
 
 @app.post("/admin/app/upload")
-async def app_upload(req: Request, apk: UploadFile = File(...)):
+async def app_upload(req: Request, apk: UploadFile = File(...), notes: str = Form("")):
     need(req); data = await apk.read()
-    if data[:2] != b"PK": return RedirectResponse("/admin/app?msg=فایل APK معتبر نیست", 303)
-    APK_PATH.write_bytes(data); return RedirectResponse("/admin/app?msg=APK برای دانلود مشتری‌ها منتشر شد", 303)
+    try: inf = apkinfo.info(data)
+    except Exception: return RedirectResponse("/admin/app?msg=فایل APK معتبر نیست", 303)
+    old = int(db.get("app_version_code") or 0)
+    if inf.get("version_code", 0) <= old:
+        return RedirectResponse(f"/admin/app?msg=versionCode این فایل ({inf.get('version_code')}) باید از نسخه منتشرشده ({old}) بیشتر باشد", 303)
+    APK_PATH.write_bytes(data)
+    for k, v in {"app_version_code": inf.get("version_code", 0), "app_version_name": inf.get("version_name", ""),
+                 "app_sha256": hashlib.sha256(data).hexdigest(), "app_notes": notes.strip()}.items(): db.put(k, str(v))
+    return RedirectResponse("/admin/app?msg=نسخه " + str(inf.get("version_name")) + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند", 303)
+
+@app.get("/app/version")
+def app_version():
+    """Public: the app compares version_code with its own and offers the update."""
+    if not APK_PATH.exists(): raise HTTPException(404)
+    return {"version_code": int(db.get("app_version_code") or 0), "version_name": db.get("app_version_name") or "",
+            "notes": db.get("app_notes") or "", "sha256": db.get("app_sha256") or "", "url": "/download/latest.apk"}
 
 @app.get("/download/latest.apk")
 def public_apk():
     """Public link for customers to download the APK the admin published."""
     if not APK_PATH.exists(): raise HTTPException(404)
     return FileResponse(APK_PATH, filename="ViraVPN.apk", media_type="application/vnd.android.package-archive")
+
+@app.post("/admin/app/pull-template")
+def app_pull_template(req: Request):
+    need(req)
+    try: m = "قالب نسخه " + updater.pull_template() + " دریافت و checksum تایید شد"
+    except Exception as e: m = "دریافت قالب ناموفق: " + str(e)
+    return RedirectResponse("/admin/app?msg=" + m, 303)
+
+@app.get("/admin/app/template.apk")
+def app_template(req: Request):
+    need(req)
+    if not updater.TEMPLATE_PATH.exists(): raise HTTPException(404)
+    return FileResponse(updater.TEMPLATE_PATH, filename="ViraVPN-template.apk", media_type="application/vnd.android.package-archive")
+
+@app.get("/admin/about", response_class=HTMLResponse)
+def about(req: Request):
+    need(req)
+    st = updater.status(force=req.query_params.get("check") == "1")
+    return render(req, "about.html", st=st, log=updater.log())
+
+@app.post("/admin/update")
+def do_update(req: Request):
+    need(req)
+    try: m = updater.run_update()
+    except Exception as e: m = "خطا: " + str(e)
+    return RedirectResponse("/admin/about?msg=" + m, 303)

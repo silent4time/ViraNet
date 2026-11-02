@@ -22,6 +22,7 @@ button.g{background:#334155}#log{white-space:pre-wrap;background:#020617;border-
 <defs><marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#38bdf8"/></marker></defs></svg>
 <ul><li><b>کلید را گم نکنید.</b> اندروید آپدیت را فقط وقتی قبول می‌کند که با <b>همان کلید</b> قبلی امضا شده باشد. فایل کلید را بعد از ساخت در جای امنی نگه دارید و دفعه بعد همان را بارگذاری کنید.</li>
 <li>آدرس سرور همان دامنه‌ای است که موقع نصب بک‌اند داده‌اید، مثل <code>https://app.example.com</code>.</li>
+<li>شماره نسخه به‌طور خودکار از تاریخ و ساعت ساخته می‌شود (همیشه بزرگ‌تر از قبلی)؛ اپ‌های نصب‌شده با همین شماره نسخه جدید را تشخیص می‌دهند و به کاربر اعلان می‌دهند.</li>
 <li>آیکون باید PNG مربع باشد (مثلاً ۵۱۲×۵۱۲).</li>
 <li>اگر نسخه قبلی با کلید دیگری نصب شده، اول آن را حذف کنید.</li></ul></div>
 <div class="c"><span class="n">۱</span><b>فایل APK قالب</b><input type="file" id="apk" accept=".apk"></div>
@@ -30,6 +31,8 @@ button.g{background:#334155}#log{white-space:pre-wrap;background:#020617;border-
 <div class="c"><span class="n">۳</span><b>تنظیمات اپ</b>
 <label>آدرس بک‌اند (پنل)<input type="text" id="url" placeholder="https://app.example.com"></label>
 <label>نام اپ<input id="name" value="ویرا وی‌پی‌ان"></label>
+<label>شماره نسخه (versionCode) — هر بار باید بزرگ‌تر از قبل باشد<input type="text" id="vcode"></label>
+<label>نام نسخه (versionName)<input type="text" id="vname" placeholder="مثلاً 1.0.1"></label>
 <label>آیکون (اختیاری، PNG)<input type="file" id="icon" accept="image/png"></label></div>
 <div class="c"><span class="n">۴</span><button id="go">🚀 ساخت و امضای APK</button><div id="log"></div></div>
 </div><script>/* ViraVPN offline APK patcher + signer (v1 JAR + APK Signature Scheme v2).
@@ -141,6 +144,40 @@ function axmlReplace(x, from, to) {
   return { data: out, hits };
 }
 
+
+// ---------- read/patch android:versionCode (0x0101021b) / versionName (0x0101021c) in binary manifest
+function axmlVersion(x, newCode) {
+  const dv = new DataView(x.buffer, x.byteOffset, x.byteLength);
+  const strs = axmlStrings(x); let p = 8, resMap = [], code = null, name = null;
+  while (p < x.length) {
+    const t = dv.getUint16(p, true), hs = dv.getUint16(p + 2, true), sz = dv.getUint32(p + 4, true);
+    if (t === 0x0180) for (let i = 0; i < (sz - hs) / 4; i++) resMap.push(dv.getUint32(p + hs + i * 4, true));
+    if (t === 0x0102) {
+      const as = dv.getUint16(p + 24, true), asz = dv.getUint16(p + 26, true), ac = dv.getUint16(p + 28, true);
+      for (let i = 0; i < ac; i++) { const a = p + 16 + as + i * asz, nm = dv.getUint32(a + 4, true), rid = resMap[nm];
+        if (rid === 0x0101021b) { code = dv.getUint32(a + 16, true); if (newCode != null) dv.setUint32(a + 16, newCode, true); }
+        if (rid === 0x0101021c) { const r = dv.getUint32(a + 8, true); name = r !== 0xffffffff ? strs[r] : null; } }
+      return { code, name };
+    }
+    p += sz;
+  }
+  return { code, name };
+}
+function axmlStrings(x) {
+  const dv = new DataView(x.buffer, x.byteOffset, x.byteLength), sp = 8;
+  const hs = dv.getUint16(sp + 2, true), n = dv.getUint32(sp + 8, true), flags = dv.getUint32(sp + 16, true), sStart = dv.getUint32(sp + 20, true);
+  const out = [];
+  for (let i = 0; i < n; i++) { let q = sp + sStart + dv.getUint32(sp + hs + i * 4, true);
+    if (flags & 0x100) { let l = x[q++]; if (l & 0x80) q++; let bl = x[q++]; if (bl & 0x80) bl = ((bl & 0x7f) << 8) | x[q++]; out.push(td.decode(x.subarray(q, q + bl))); }
+    else { let l = dv.getUint16(q, true); q += 2; if (l & 0x8000) { l = ((l & 0x7fff) << 16) | dv.getUint16(q, true); q += 2; }
+      let t = ''; for (let k = 0; k < l; k++) t += String.fromCharCode(dv.getUint16(q + k * 2, true)); out.push(t); } }
+  return out;
+}
+async function templateInfo(apkBytes) {
+  const es = readZip(apkBytes); const m = es.find(e => e.name === 'AndroidManifest.xml');
+  return axmlVersion(new Uint8Array(await entryData(m)));
+}
+
 // ---------- ASN.1 DER
 function der(tag, content) { const l = content.length; let L;
   if (l < 128) L = [l]; else if (l < 256) L = [0x81, l]; else if (l < 65536) L = [0x82, l >> 8, l & 255]; else L = [0x83, l >> 16, (l >> 8) & 255, l & 255];
@@ -249,6 +286,14 @@ async function buildApk(apkBytes, opts, keyObj, log) {
     if (r.hits) { Object.assign(m, await makeEntry('AndroidManifest.xml', r.data, true)); log('نام اپ در مانیفست عوض شد'); }
     else log('هشدار: نام قبلی در مانیفست پیدا نشد');
   }
+  if (opts.versionCode || opts.versionName) {
+    const m = byName['AndroidManifest.xml']; let x = new Uint8Array(await entryData(m));
+    const cur = axmlVersion(x);
+    if (opts.versionName && cur.name && opts.versionName !== cur.name) x = axmlReplace(x, cur.name, opts.versionName).data;
+    if (opts.versionCode) { if (opts.versionCode <= cur.code) throw new Error('versionCode باید از ' + cur.code + ' بیشتر باشد'); axmlVersion(x, opts.versionCode); }
+    Object.assign(m, await makeEntry('AndroidManifest.xml', x, true));
+    log('نسخه: ' + (opts.versionName || cur.name) + ' (' + (opts.versionCode || cur.code) + ')');
+  }
   if (opts.icon) {
     const ic = entries.find(e => /\/app_icon\.png$/.test(e.name));
     if (ic) { Object.assign(ic, await makeEntry(ic.name, opts.icon, ic.method === 8)); log('آیکون جایگزین شد'); }
@@ -263,15 +308,17 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   return concat([zip.body, block, zip.cd, eocd]);
 }
 
-G.ViraApk = { buildApk, generateKey, readZip, entryData, axmlReplace };
+G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script><script>
 const $=i=>document.getElementById(i);let KEY=null;const L=(m,c)=>{$('log').innerHTML+=`<div class="${c||''}">${m}</div>`};
 function dl(b,n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([b],{type:t}));a.download=n;a.click()}
 $('gen').onclick=async()=>{$('ks').textContent='در حال ساخت کلید…';KEY=await ViraApk.generateKey('ViraVPN');dl(JSON.stringify(KEY),'viravpn-key.json','application/json');$('ks').innerHTML='<span class="ok">کلید ساخته و دانلود شد. حتماً نگهش دارید.</span>'};
 $('keyf').onchange=async e=>{try{KEY=JSON.parse(await e.target.files[0].text());if(KEY.format!=='viravpn-signing-key-v1')throw 0;$('ks').innerHTML='<span class="ok">کلید بارگذاری شد ('+KEY.created.slice(0,10)+')</span>'}catch(_){KEY=null;$('ks').innerHTML='<span class="er">فایل کلید معتبر نیست</span>'}};
+(()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');$('vcode').value=String(d.getFullYear()%100)+z(d.getMonth()+1)+z(d.getDate())+z(d.getHours())})();
+$('apk').onchange=async e=>{try{const i=await ViraApk.templateInfo(new Uint8Array(await e.target.files[0].arrayBuffer()));$('vname').placeholder=i.name||''}catch(_){}};
 $('go').onclick=async()=>{$('log').innerHTML='';try{const f=$('apk').files[0];if(!f)throw new Error('فایل APK قالب را انتخاب کنید');if(!KEY)throw new Error('کلید امضا را بسازید یا بارگذاری کنید');
 const url=$('url').value.trim().replace(/\/+$/,'');if(!/^https?:\/\/[^\s]+$/.test(url))throw new Error('آدرس بک‌اند درست نیست');const name=$('name').value.trim();
-const ic=$('icon').files[0];const out=await ViraApk.buildApk(new Uint8Array(await f.arrayBuffer()),{config:{backend_url:url,app_name:name||undefined},icon:ic?new Uint8Array(await ic.arrayBuffer()):null},KEY,m=>L(m));
+const ic=$('icon').files[0];const vc=parseInt($('vcode').value)||0;if(vc&&vc>2100000000)throw new Error('versionCode خیلی بزرگ است');const out=await ViraApk.buildApk(new Uint8Array(await f.arrayBuffer()),{config:{backend_url:url,app_name:name||undefined},versionCode:vc||undefined,versionName:$('vname').value.trim()||undefined,icon:ic?new Uint8Array(await ic.arrayBuffer()):null},KEY,m=>L(m));
 dl(out,'ViraVPN.apk','application/vnd.android.package-archive');L('فایل ViraVPN.apk دانلود شد','ok')}catch(e){L('خطا: '+e.message,'er')}};
 </script></body></html>

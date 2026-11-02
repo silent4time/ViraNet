@@ -28,6 +28,12 @@ export GH_TOKEN=github_pat_xxx; bash <(curl -fsSL -H "Authorization: token $GH_T
 
 سازنده چه می‌کند: فایل `assets/config.json` داخل APK (آدرس و نام) را عوض می‌کند، نام اپ را در AndroidManifest باینری و آیکون `app_icon.png` را جایگزین می‌کند، zip را با هم‌ترازی درست (zipalign) دوباره می‌سازد و با کلید RSA-2048 شما امضای v1 (JAR) و v2 می‌زند — همه با WebCrypto در مرورگر. اپ موقع اجرا آدرس را از `config.json` می‌خواند. شناسه بسته (`ir.viravpn.app`) ثابت است.
 
+## به‌روزرسانی خودکار
+- **بک‌اند:** پنل هر ۶ ساعت آخرین ریلیز `silent4time/viravpn` را از GitHub API (`releases/latest`) با توکن ذخیره‌شده (تنظیمات یا `/etc/viravpn/token`) بررسی می‌کند. اگر تگ `vX.Y.Z` از `VERSION` بزرگ‌تر باشد، بالای پنل اعلان و در «درباره» تغییرات و دکمه «به‌روزرسانی» نشان داده می‌شود که دقیقاً `viravpn update` را (جدا در یک unit سیستمی) اجرا می‌کند و سورس را روی همان تگ می‌برد.
+- **قالب APK:** دکمه «دریافت آخرین قالب از GitHub» در صفحه اپلیکیشن، `ViraVPN-template.apk` آخرین ریلیز را دانلود و با `SHA256SUMS` بررسی می‌کند (برای ریپوی خصوصی لازم نیست ادمین در GitHub لاگین باشد).
+- **اپ اندروید:** توکن GitHub ندارد. ادمین APK ساخته‌شده را در پنل منتشر می‌کند؛ پنل versionCode را از خود APK می‌خواند و SHA256 را حساب می‌کند. اپ هنگام اجرا `/app/version` را می‌پرسد (کش ۶ ساعت)، اگر نسخه بزرگ‌تر بود اعلان می‌دهد و در «درباره و به‌روزرسانی» دکمه «به‌روزرسانی» دارد: دانلود، بررسی SHA256، و باز کردن نصاب اندروید (نیاز به اجازه «نصب برنامه‌های ناشناس» برای خود اپ). نسخه جدید باید با **همان کلید** امضا شده باشد.
+- قرارداد نسخه: `VERSION` + `CHANGELOG-fa.md` + تگ `vX.Y.Z` روی ریلیز عادی (نه draft، نه prerelease) با فایل‌های `ViraVPN-template.apk`، `apk-builder.html`، `SHA256SUMS`.
+
 ## ساخت قالب از سورس (فقط توسعه‌دهنده)
 JDK 17، Android SDK (platforms;android-37.0، build-tools;36.0.0، ndk;30.0.14904198، cmake;3.31.6)، swig، و ساب‌ماژول‌ها (`git submodule update --init --recursive` در `android/`):
 `./gradlew :main:assembleSkeletonOvpn2Debug`

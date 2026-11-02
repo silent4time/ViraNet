@@ -22,6 +22,7 @@ button.g{background:#334155}#log{white-space:pre-wrap;background:#020617;border-
 <defs><marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#38bdf8"/></marker></defs></svg>
 <ul><li><b>کلید را گم نکنید.</b> اندروید آپدیت را فقط وقتی قبول می‌کند که با <b>همان کلید</b> قبلی امضا شده باشد. فایل کلید را بعد از ساخت در جای امنی نگه دارید و دفعه بعد همان را بارگذاری کنید.</li>
 <li>آدرس سرور همان دامنه‌ای است که موقع نصب بک‌اند داده‌اید، مثل <code>https://app.example.com</code>.</li>
+<li>شماره نسخه به‌طور خودکار از تاریخ و ساعت ساخته می‌شود (همیشه بزرگ‌تر از قبلی)؛ اپ‌های نصب‌شده با همین شماره نسخه جدید را تشخیص می‌دهند و به کاربر اعلان می‌دهند.</li>
 <li>آیکون باید PNG مربع باشد (مثلاً ۵۱۲×۵۱۲).</li>
 <li>اگر نسخه قبلی با کلید دیگری نصب شده، اول آن را حذف کنید.</li></ul></div>
 <div class="c"><span class="n">۱</span><b>فایل APK قالب</b><input type="file" id="apk" accept=".apk"></div>
@@ -30,6 +31,8 @@ button.g{background:#334155}#log{white-space:pre-wrap;background:#020617;border-
 <div class="c"><span class="n">۳</span><b>تنظیمات اپ</b>
 <label>آدرس بک‌اند (پنل)<input type="text" id="url" placeholder="https://app.example.com"></label>
 <label>نام اپ<input id="name" value="ویرا وی‌پی‌ان"></label>
+<label>شماره نسخه (versionCode) — هر بار باید بزرگ‌تر از قبل باشد<input type="text" id="vcode"></label>
+<label>نام نسخه (versionName)<input type="text" id="vname" placeholder="مثلاً 1.0.1"></label>
 <label>آیکون (اختیاری، PNG)<input type="file" id="icon" accept="image/png"></label></div>
 <div class="c"><span class="n">۴</span><button id="go">🚀 ساخت و امضای APK</button><div id="log"></div></div>
 </div><script>__JS__</script><script>
@@ -37,8 +40,10 @@ const $=i=>document.getElementById(i);let KEY=null;const L=(m,c)=>{$('log').inne
 function dl(b,n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([b],{type:t}));a.download=n;a.click()}
 $('gen').onclick=async()=>{$('ks').textContent='در حال ساخت کلید…';KEY=await ViraApk.generateKey('ViraVPN');dl(JSON.stringify(KEY),'viravpn-key.json','application/json');$('ks').innerHTML='<span class="ok">کلید ساخته و دانلود شد. حتماً نگهش دارید.</span>'};
 $('keyf').onchange=async e=>{try{KEY=JSON.parse(await e.target.files[0].text());if(KEY.format!=='viravpn-signing-key-v1')throw 0;$('ks').innerHTML='<span class="ok">کلید بارگذاری شد ('+KEY.created.slice(0,10)+')</span>'}catch(_){KEY=null;$('ks').innerHTML='<span class="er">فایل کلید معتبر نیست</span>'}};
+(()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');$('vcode').value=String(d.getFullYear()%100)+z(d.getMonth()+1)+z(d.getDate())+z(d.getHours())})();
+$('apk').onchange=async e=>{try{const i=await ViraApk.templateInfo(new Uint8Array(await e.target.files[0].arrayBuffer()));$('vname').placeholder=i.name||''}catch(_){}};
 $('go').onclick=async()=>{$('log').innerHTML='';try{const f=$('apk').files[0];if(!f)throw new Error('فایل APK قالب را انتخاب کنید');if(!KEY)throw new Error('کلید امضا را بسازید یا بارگذاری کنید');
 const url=$('url').value.trim().replace(/\/+$/,'');if(!/^https?:\/\/[^\s]+$/.test(url))throw new Error('آدرس بک‌اند درست نیست');const name=$('name').value.trim();
-const ic=$('icon').files[0];const out=await ViraApk.buildApk(new Uint8Array(await f.arrayBuffer()),{config:{backend_url:url,app_name:name||undefined},icon:ic?new Uint8Array(await ic.arrayBuffer()):null},KEY,m=>L(m));
+const ic=$('icon').files[0];const vc=parseInt($('vcode').value)||0;if(vc&&vc>2100000000)throw new Error('versionCode خیلی بزرگ است');const out=await ViraApk.buildApk(new Uint8Array(await f.arrayBuffer()),{config:{backend_url:url,app_name:name||undefined},versionCode:vc||undefined,versionName:$('vname').value.trim()||undefined,icon:ic?new Uint8Array(await ic.arrayBuffer()):null},KEY,m=>L(m));
 dl(out,'ViraVPN.apk','application/vnd.android.package-archive');L('فایل ViraVPN.apk دانلود شد','ok')}catch(e){L('خطا: '+e.message,'er')}};
 </script></body></html>

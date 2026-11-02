@@ -21,6 +21,7 @@ DEFAULT_SETTINGS = {
     "support_text": "",
     "default_group": "old",                              # group used when product_id not mapped
     "template_apk_url": "https://github.com/silent4time/viravpn/releases",
+    "github_token": "",
     "app_icon": "",                                      # file name in data/ (png)
 }
 

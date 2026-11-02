@@ -13,5 +13,5 @@ button.r{background:#c62f4b}table{width:100%;border-collapse:collapse}td,th{padd
 pre{direction:ltr;text-align:left;background:#111;color:#cfc;padding:10px;border-radius:8px;max-height:400px;overflow:auto;font-family:monospace;font-size:12px}
 form.i{display:inline}</style></head><body>
 {% if request.session.get('admin') %}<nav><b>{{ s.app_name }}</b><a href="/admin">سفارش‌ها</a><a href="/admin/plans">پلن‌ها و قیمت‌ها</a>
-<a href="/admin/servers">سرورها و گروه‌ها</a><a href="/admin/settings">تنظیمات</a><a href="/admin/app">اپلیکیشن</a><a href="/admin/logout">خروج</a></nav>{% endif %}
-<main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main></body></html>
+<a href="/admin/servers">سرورها و گروه‌ها</a><a href="/admin/settings">تنظیمات</a><a href="/admin/app">اپلیکیشن</a><a href="/admin/about">درباره{% if upd and upd.available %} 🔔{% endif %}</a><a href="/admin/logout">خروج</a></nav>{% endif %}
+<main>{% if upd and upd.available and request.url.path != "/admin/about" %}<div class="msg" style="background:#fff4d6">🔔 نسخه جدید {{upd.latest}} منتشر شده (نسخه فعلی {{upd.current}}). <a href="/admin/about">مشاهده تغییرات و به‌روزرسانی</a></div>{% endif %}{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main></body></html>

@@ -41,6 +41,27 @@ class MainActivity : Activity(), VpnStatus.StateListener {
         bold = Typeface.createFromAsset(assets, "fonts/Vazirmatn-Bold.ttf")
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         if (prefs.contains("user")) { showHome(cached()); refresh() } else showLogin()
+        thread { val u = Updater.check(this); if (u != null) runOnUiThread { Updater.notify(this, u) } }
+        if (intent?.getBooleanExtra("vira_about", false) == true) showAbout()
+    }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("vira_about", false)) showAbout() }
+
+    private fun showAbout(): Unit = page("درباره و به‌روزرسانی", back = { if (prefs.contains("cache")) showHome(cached()) else showLogin() }) { c ->
+        c.addView(card(tv(title(), 18f, true), tv("نسخه نصب‌شده: " + fa(Updater.currentName(this)) + " (" + fa(Updater.currentCode(this)) + ")")))
+        gap(c); val st = tv("در حال بررسی نسخه جدید…"); c.addView(st)
+        thread {
+            val u = try { Updater.check(this, force = true) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (u == null) { st.text = "شما آخرین نسخه را دارید ✅"; return@runOnUiThread }
+                st.text = "نسخه جدید " + fa(u.name) + " آماده است" + (if (u.notes.isNotBlank()) "\n\n" + u.notes else "")
+                gap(c)
+                val b = btn("به‌روزرسانی") {}
+                b.setOnClickListener { b.isEnabled = false; b.text = "در حال دانلود…"
+                    thread { val r = try { Updater.downloadAndInstall(this, u); null } catch (e: Exception) { e.message ?: "خطا" }
+                        runOnUiThread { b.isEnabled = true; b.text = "به‌روزرسانی"; if (r != null) toast(r) } } }
+                c.addView(b)
+            }
+        }
     }
     override fun onResume() { super.onResume(); VpnStatus.addStateListener(this) }
     override fun onPause() { VpnStatus.removeStateListener(this); super.onPause() }
@@ -77,6 +98,7 @@ class MainActivity : Activity(), VpnStatus.StateListener {
 
     // ---------- login
     private fun showLogin(): Unit = page(title()) { c ->
+        c.addView(btn("درباره و به‌روزرسانی", Color.GRAY) { showAbout() }); gap(c)
         val u = input("نام کاربری"); val p = input("رمز عبور", pass = true)
         u.setText(prefs.getString("user", "")); p.setText(prefs.getString("pass", ""))
         val go = btn("ورود") {}
@@ -98,6 +120,7 @@ class MainActivity : Activity(), VpnStatus.StateListener {
 
     // ---------- home: account + servers
     private fun showHome(r: JSONObject): Unit = page(title()) { c ->
+        c.addView(btn("درباره و به‌روزرسانی", Color.GRAY) { showAbout() }); gap(c)
         val active = r.optString("status") == "فعال"
         c.addView(card(
             tv("حساب: " + prefs.getString("user", ""), 16f, true),
