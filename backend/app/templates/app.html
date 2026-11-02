@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block c %}<div class="card"><h3>ساخت اپلیکیشن (آفلاین، روی کامپیوتر خودتان)</h3>
+<p>ساخت اپ دیگر روی سرور انجام نمی‌شود. مراحل:</p><ol>
+<li><a href="/admin/app/builder.html">دانلود سازنده آفلاین (یک فایل HTML)</a> — با Chrome یا Firefox باز کنید، اینترنت لازم نیست.</li>
+<li><a href="{{template_url}}" target="_blank" dir="ltr">دانلود APK قالب (ViraVPN-template.apk) از صفحه ریلیز</a></li>
+<li>در سازنده، آدرس بک‌اند را <b dir="ltr">{{s.backend_public_url}}</b> و نام اپ را <b>{{s.app_name}}</b> وارد کنید، کلید بسازید/بارگذاری کنید و APK بسازید.</li>
+<li>APK ساخته‌شده را این‌جا بارگذاری کنید تا مشتری‌ها از لینک عمومی دانلود کنند.</li></ol>
+<form method="post" action="/admin/app/upload" enctype="multipart/form-data"><input type="file" name="apk" accept=".apk" required> <button>📤 انتشار APK</button></form>
+<p>{% if info.has %}نسخه منتشرشده: {{info.size}} KB — {{info.when}}{% else %}هنوز APKی منتشر نشده.{% endif %}</p>
+<p>لینک عمومی برای مشتری‌ها: <a href="/download/latest.apk" dir="ltr">{{s.backend_public_url}}/download/latest.apk</a></p></div>{% endblock %}

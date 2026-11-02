@@ -9,7 +9,7 @@ class ApiError(msg: String) : Exception(msg)
 
 /** Talks only to the ViraVPN backend (URL baked in at build time). No gateway token in the app. */
 object Api {
-    private val base get() = BuildConfig.VIRA_BACKEND.trimEnd('/')
+    private val base get() = Config.backendUrl
 
     private fun req(method: String, path: String, body: JSONObject? = null): JSONObject {
         val c = URL(base + path).openConnection() as HttpURLConnection

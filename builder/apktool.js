@@ -1,0 +1,233 @@
+/* ViraVPN offline APK patcher + signer (v1 JAR + APK Signature Scheme v2).
+   Pure JS, WebCrypto + Compression Streams only; runs in modern browsers (file://) and Node 18+.
+   Spec refs: https://source.android.com/docs/security/features/apksigning/v2 ,
+   JAR spec (signed JAR file), PKCS#7 RFC 2315, X.509 RFC 5280. */
+(function (G) {
+'use strict';
+const subtle = (G.crypto || globalThis.crypto).subtle;
+const te = new TextEncoder(), td = new TextDecoder();
+
+// ---------- bytes helpers
+function concat(arrs) { let n = 0; for (const a of arrs) n += a.length; const o = new Uint8Array(n); let p = 0; for (const a of arrs) { o.set(a, p); p += a.length; } return o; }
+function u16(n) { return new Uint8Array([n & 255, (n >>> 8) & 255]); }
+function u32(n) { return new Uint8Array([n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255]); }
+function u64(n) { const lo = n % 4294967296, hi = Math.floor(n / 4294967296); return concat([u32(lo), u32(hi)]); }
+function lp(b) { return concat([u32(b.length), b]); }               // little-endian u32 length prefix
+async function sha256(b) { return new Uint8Array(await subtle.digest('SHA-256', b)); }
+function b64(b) { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+function unb64(s) { const r = atob(s); const o = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) o[i] = r.charCodeAt(i); return o; }
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function streamAll(b, ts) { const r = new Response(new Blob([b]).stream().pipeThrough(ts)); return new Uint8Array(await r.arrayBuffer()); }
+const inflate = b => streamAll(b, new DecompressionStream('deflate-raw'));
+const deflate = b => streamAll(b, new CompressionStream('deflate-raw'));
+
+// ---------- ZIP read
+function readZip(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let e = -1; for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('فایل APK/ZIP معتبر نیست');
+  const count = dv.getUint16(e + 10, true), cdOff = dv.getUint32(e + 16, true);
+  const out = []; let p = cdOff;
+  for (let i = 0; i < count; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('central directory خراب است');
+    const method = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true), csize = dv.getUint32(p + 20, true),
+      usize = dv.getUint32(p + 24, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true),
+      cl = dv.getUint16(p + 32, true), lho = dv.getUint32(p + 42, true);
+    const nameB = buf.subarray(p + 46, p + 46 + nl);
+    const lnl = dv.getUint16(lho + 26, true), lxl = dv.getUint16(lho + 28, true), data = lho + 30 + lnl + lxl;
+    out.push({ name: td.decode(nameB), nameB, method, crc, csize, usize, raw: buf.subarray(data, data + csize) });
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+async function entryData(en) { if (en.data) return en.data; return en.method === 0 ? en.raw : (en.method === 8 ? inflate(en.raw) : Promise.reject(new Error('روش فشرده‌سازی پشتیبانی نمی‌شود'))); }
+
+// ---------- ZIP write with alignment (zipalign semantics: STORED data 4-byte aligned, .so 4096)
+function writeZip(entries) {
+  const parts = [], cd = []; let off = 0;
+  for (const en of entries) {
+    const nameB = en.nameB || te.encode(en.name);
+    const hdrLen = 30 + nameB.length;
+    let pad = 0;
+    if (en.method === 0) { const al = en.name.endsWith('.so') ? 4096 : 4; pad = (al - ((off + hdrLen) % al)) % al; }
+    const extra = new Uint8Array(pad);
+    const lh = concat([u32(0x04034b50), u16(en.method === 0 ? 10 : 20), u16(0x0800 & (en.flags || 0)), u16(en.method), u16(0x0821), u16(0x0021),
+      u32(en.crc), u32(en.raw.length), u32(en.usize), u16(nameB.length), u16(extra.length), nameB, extra]);
+    cd.push(concat([u32(0x02014b50), u16(20), u16(en.method === 0 ? 10 : 20), u16(0), u16(en.method), u16(0x0821), u16(0x0021),
+      u32(en.crc), u32(en.raw.length), u32(en.usize), u16(nameB.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(off), nameB]));
+    parts.push(lh, en.raw); off += lh.length + en.raw.length;
+  }
+  const cdB = concat(cd);
+  const eocd = concat([u32(0x06054b50), u16(0), u16(0), u16(entries.length), u16(entries.length), u32(cdB.length), u32(off), u16(0)]);
+  return { body: concat(parts), cd: cdB, eocd };
+}
+async function makeEntry(name, data, compress) {
+  const raw = compress ? await deflate(data) : data;
+  return { name, method: compress ? 8 : 0, crc: crc32(data), usize: data.length, raw, data };
+}
+
+// ---------- Binary XML (AndroidManifest) string replace
+function axmlReplace(x, from, to) {
+  const dv = new DataView(x.buffer, x.byteOffset, x.byteLength);
+  const sp = 8; if (dv.getUint16(sp, true) !== 1) throw new Error('string pool not found');
+  const hs = dv.getUint16(sp + 2, true), size = dv.getUint32(sp + 4, true), n = dv.getUint32(sp + 8, true),
+    ns = dv.getUint32(sp + 12, true), flags = dv.getUint32(sp + 16, true), sStart = dv.getUint32(sp + 20, true), stStart = dv.getUint32(sp + 24, true);
+  const utf8 = !!(flags & 0x100);
+  const strs = [];
+  for (let i = 0; i < n; i++) {
+    let p = sp + sStart + dv.getUint32(sp + hs + i * 4, true);
+    if (utf8) {
+      let l = x[p++]; if (l & 0x80) p++; let bl = x[p++]; if (bl & 0x80) bl = ((bl & 0x7f) << 8) | x[p++];
+      strs.push(td.decode(x.subarray(p, p + bl)));
+    } else {
+      let l = dv.getUint16(p, true); p += 2; if (l & 0x8000) { l = ((l & 0x7fff) << 16) | dv.getUint16(p, true); p += 2; }
+      let s = ''; for (let k = 0; k < l; k++) s += String.fromCharCode(dv.getUint16(p + k * 2, true)); strs.push(s);
+    }
+  }
+  let hits = 0; for (let i = 0; i < n; i++) if (strs[i] === from) { strs[i] = to; hits++; }
+  if (!hits) return { data: x, hits };
+  const enc = strs.map(s => {
+    if (utf8) { const b = te.encode(s); const cl = s.length, L = []; 
+      if (cl > 0x7f) L.push(0x80 | (cl >> 8), cl & 255); else L.push(cl);
+      if (b.length > 0x7f) L.push(0x80 | (b.length >> 8), b.length & 255); else L.push(b.length);
+      return concat([new Uint8Array(L), b, new Uint8Array([0])]); }
+    const o = new Uint8Array(2 + s.length * 2 + 2); const v = new DataView(o.buffer); v.setUint16(0, s.length, true);
+    for (let k = 0; k < s.length; k++) v.setUint16(2 + k * 2, s.charCodeAt(k), true); return o; });
+  const offs = []; let cur = 0; for (const e of enc) { offs.push(cur); cur += e.length; }
+  let sdata = concat(enc); const padN = (4 - sdata.length % 4) % 4; sdata = concat([sdata, new Uint8Array(padN)]);
+  const styleOffs = x.subarray(sp + hs + n * 4, sp + hs + n * 4 + ns * 4);
+  const styles = ns ? x.subarray(sp + stStart, sp + size) : new Uint8Array(0);
+  const newSStart = hs + n * 4 + ns * 4, newStStart = ns ? newSStart + sdata.length : 0;
+  const head = new Uint8Array(x.subarray(sp, sp + hs)); const hv = new DataView(head.buffer);
+  const pool = concat([head, concat(offs.map(u32)), styleOffs, sdata, styles]);
+  const pv = new DataView(pool.buffer); pv.setUint32(4, pool.length, true); pv.setUint32(20, newSStart, true); pv.setUint32(24, newStStart, true);
+  const out = concat([x.subarray(0, 8), pool, x.subarray(sp + size)]);
+  new DataView(out.buffer).setUint32(4, out.length, true);
+  return { data: out, hits };
+}
+
+// ---------- ASN.1 DER
+function der(tag, content) { const l = content.length; let L;
+  if (l < 128) L = [l]; else if (l < 256) L = [0x81, l]; else if (l < 65536) L = [0x82, l >> 8, l & 255]; else L = [0x83, l >> 16, (l >> 8) & 255, l & 255];
+  return concat([new Uint8Array([tag, ...L]), content]); }
+const SEQ = (...a) => der(0x30, concat(a)), SET = (...a) => der(0x31, concat(a));
+function INT(b) { if (typeof b === 'number') b = new Uint8Array([b]); if (b[0] & 0x80) b = concat([new Uint8Array([0]), b]); return der(2, b); }
+function OID(s) { const p = s.split('.').map(Number); const o = [40 * p[0] + p[1]];
+  for (let i = 2; i < p.length; i++) { let v = p[i]; const t = [v & 127]; while ((v >>= 7)) t.unshift(128 | (v & 127)); o.push(...t); } return der(6, new Uint8Array(o)); }
+const NULL = new Uint8Array([5, 0]);
+const ALG = o => SEQ(OID(o), NULL);
+const SHA256 = '2.16.840.1.101.3.4.2.1', RSA = '1.2.840.113549.1.1.1', SHA256RSA = '1.2.840.113549.1.1.11';
+function NAME(cn) { return SEQ(SET(SEQ(OID('2.5.4.3'), der(0x0c, te.encode(cn))))); }
+function TIME(d, gen) { const z = n => String(n).padStart(2, '0');
+  const s = (gen ? d.getUTCFullYear() : z(d.getUTCFullYear() % 100)) + z(d.getUTCMonth() + 1) + z(d.getUTCDate()) + z(d.getUTCHours()) + z(d.getUTCMinutes()) + z(d.getUTCSeconds()) + 'Z';
+  return der(gen ? 0x18 : 0x17, te.encode(s)); }
+// minimal DER reader for issuer/serial extraction
+function derChildren(b) { const out = []; let p = 0; while (p < b.length) { const t = b[p]; let l = b[p + 1], h = 2;
+  if (l & 0x80) { const n = l & 127; l = 0; for (let i = 0; i < n; i++) l = l * 256 + b[p + 2 + i]; h = 2 + n; }
+  out.push({ tag: t, full: b.subarray(p, p + h + l), body: b.subarray(p + h, p + h + l) }); p += h + l; } return out; }
+
+// ---------- keys
+const RSAPARAMS = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+async function rsaSign(key, data) { return new Uint8Array(await subtle.sign('RSASSA-PKCS1-v1_5', key, data)); }
+async function generateKey(cn) {
+  const kp = await subtle.generateKey({ ...RSAPARAMS, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['sign', 'verify']);
+  const spki = new Uint8Array(await subtle.exportKey('spki', kp.publicKey));
+  const serial = (G.crypto || globalThis.crypto).getRandomValues(new Uint8Array(8)); serial[0] &= 0x7f;
+  const now = new Date(Date.now() - 86400000), end = new Date(Date.UTC(2075, 0, 1));
+  const tbs = SEQ(der(0xa0, INT(2)), INT(serial), ALG(SHA256RSA), NAME(cn), SEQ(TIME(now, false), TIME(end, true)), NAME(cn), spki);
+  const sig = await rsaSign(kp.privateKey, tbs);
+  const cert = SEQ(tbs, ALG(SHA256RSA), der(3, concat([new Uint8Array([0]), sig])));
+  const pkcs8 = new Uint8Array(await subtle.exportKey('pkcs8', kp.privateKey));
+  return { format: 'viravpn-signing-key-v1', cn, created: new Date().toISOString(), pkcs8: b64(pkcs8), cert: b64(cert) };
+}
+async function importKey(k) {
+  const priv = await subtle.importKey('pkcs8', unb64(k.pkcs8), RSAPARAMS, false, ['sign']);
+  const cert = unb64(k.cert);
+  const tbs = derChildren(derChildren(cert)[0].body)[0].body; const f = derChildren(tbs);
+  const i0 = f[0].tag === 0xa0 ? 1 : 0;
+  return { priv, cert, serial: f[i0].full, issuer: f[i0 + 2].full, spki: f[i0 + 5].full };
+}
+
+// ---------- v1 (JAR) signing
+function mfLine(s) { const b = te.encode(s); if (b.length <= 70) return s + '\r\n';
+  // wrap at 72 bytes incl. continuation space (JAR spec), ascii-safe split
+  let out = '', cur = s; out += td.decode(te.encode(cur).subarray(0, 70)) + '\r\n'; let rest = te.encode(cur).subarray(70);
+  while (rest.length) { out += ' ' + td.decode(rest.subarray(0, 69)) + '\r\n'; rest = rest.subarray(69); } return out; }
+async function v1Files(entries, key) {
+  let mf = 'Manifest-Version: 1.0\r\nCreated-By: ViraVPN offline builder\r\n\r\n';
+  let sfE = '';
+  for (const en of entries) {
+    const d = b64(await sha256(await entryData(en)));
+    const sec = mfLine('Name: ' + en.name) + 'SHA-256-Digest: ' + d + '\r\n\r\n';
+    mf += sec; sfE += mfLine('Name: ' + en.name) + 'SHA-256-Digest: ' + b64(await sha256(te.encode(sec))) + '\r\n\r\n';
+  }
+  const mfB = te.encode(mf);
+  const mainSec = te.encode('Manifest-Version: 1.0\r\nCreated-By: ViraVPN offline builder\r\n\r\n');
+  const sf = te.encode('Signature-Version: 1.0\r\nCreated-By: ViraVPN offline builder\r\nSHA-256-Digest-Manifest: ' + b64(await sha256(mfB)) +
+    '\r\nSHA-256-Digest-Manifest-Main-Attributes: ' + b64(await sha256(mainSec)) + '\r\nX-Android-APK-Signed: 2\r\n\r\n' + sfE);
+  const sig = await rsaSign(key.priv, sf);
+  const signerInfo = SEQ(INT(1), SEQ(key.issuer, key.serial), ALG(SHA256), ALG(RSA), der(4, sig));
+  const signed = SEQ(INT(1), SET(ALG(SHA256)), SEQ(OID('1.2.840.113549.1.7.1')), der(0xa0, key.cert), SET(signerInfo));
+  const p7 = SEQ(OID('1.2.840.113549.1.7.2'), der(0xa0, signed));
+  return [['META-INF/MANIFEST.MF', mfB], ['META-INF/CERT.SF', sf], ['META-INF/CERT.RSA', p7]];
+}
+
+// ---------- v2 signing
+async function chunkDigest(sections) {
+  const CH = 1 << 20, ds = [];
+  for (const s of sections) for (let i = 0; i < s.length; i += CH) {
+    const c = s.subarray(i, Math.min(s.length, i + CH));
+    ds.push(await sha256(concat([new Uint8Array([0xa5]), u32(c.length), c])));
+  }
+  return sha256(concat([new Uint8Array([0x5a]), u32(ds.length), ...ds]));
+}
+async function v2Block(zip, key) {
+  const digest = await chunkDigest([zip.body, zip.cd, zip.eocd]);
+  const ALGID = 0x0103; // RSASSA-PKCS1-v1_5 with SHA2-256
+  const signedData = concat([lp(lp(concat([u32(ALGID), lp(digest)]))), lp(lp(key.cert)), lp(new Uint8Array(0))]);
+  const sig = await rsaSign(key.priv, signedData);
+  const signer = concat([lp(signedData), lp(lp(concat([u32(ALGID), lp(sig)]))), lp(key.spki)]);
+  const v2 = lp(lp(signer));
+  const pair = concat([u64(4 + v2.length), u32(0x7109871a), v2]);
+  const size = pair.length + 8 + 16;
+  return concat([u64(size), pair, u64(size), te.encode('APK Sig Block 42')]);
+}
+
+// ---------- main
+async function buildApk(apkBytes, opts, keyObj, log) {
+  log = log || (() => {});
+  const key = await importKey(keyObj);
+  log('خواندن APK…');
+  let entries = readZip(apkBytes).filter(e => !/^META-INF\/[^/]+\.(SF|RSA|DSA|EC|MF)$/i.test(e.name));
+  const byName = Object.fromEntries(entries.map(e => [e.name, e]));
+  // config.json
+  const cfgE = byName['assets/config.json'];
+  if (!cfgE) throw new Error('این APK قالب ویرا نیست (assets/config.json ندارد)');
+  const cfg = JSON.parse(td.decode(await entryData(cfgE)));
+  const oldName = cfg.app_name;
+  Object.assign(cfg, opts.config || {});
+  Object.assign(cfgE, await makeEntry('assets/config.json', te.encode(JSON.stringify(cfg, null, 1)), true));
+  log('config.json به‌روز شد');
+  if (opts.config && opts.config.app_name && oldName && opts.config.app_name !== oldName) {
+    const m = byName['AndroidManifest.xml'];
+    const r = axmlReplace(await entryData(m), oldName, opts.config.app_name);
+    if (r.hits) { Object.assign(m, await makeEntry('AndroidManifest.xml', r.data, true)); log('نام اپ در مانیفست عوض شد'); }
+    else log('هشدار: نام قبلی در مانیفست پیدا نشد');
+  }
+  if (opts.icon) {
+    const ic = entries.find(e => /\/app_icon\.png$/.test(e.name));
+    if (ic) { Object.assign(ic, await makeEntry(ic.name, opts.icon, ic.method === 8)); log('آیکون جایگزین شد'); }
+  }
+  log('امضای v1…');
+  for (const [n, d] of await v1Files(entries, key)) entries.push(await makeEntry(n, d, true));
+  const zip = writeZip(entries);
+  log('امضای v2…');
+  const block = await v2Block(zip, key);
+  const eocd = new Uint8Array(zip.eocd); new DataView(eocd.buffer).setUint32(16, zip.body.length + block.length, true);
+  log('تمام شد ✅');
+  return concat([zip.body, block, zip.cd, eocd]);
+}
+
+G.ViraApk = { buildApk, generateKey, readZip, entryData, axmlReplace };
+})(typeof window !== 'undefined' ? window : globalThis);

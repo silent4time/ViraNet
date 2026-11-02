@@ -13,5 +13,5 @@ button.r{background:#c62f4b}table{width:100%;border-collapse:collapse}td,th{padd
 pre{direction:ltr;text-align:left;background:#111;color:#cfc;padding:10px;border-radius:8px;max-height:400px;overflow:auto;font-family:monospace;font-size:12px}
 form.i{display:inline}</style></head><body>
 {% if request.session.get('admin') %}<nav><b>{{ s.app_name }}</b><a href="/admin">سفارش‌ها</a><a href="/admin/plans">پلن‌ها و قیمت‌ها</a>
-<a href="/admin/servers">سرورها و گروه‌ها</a><a href="/admin/settings">تنظیمات</a><a href="/admin/build">ساخت اپ</a><a href="/admin/logout">خروج</a></nav>{% endif %}
+<a href="/admin/servers">سرورها و گروه‌ها</a><a href="/admin/settings">تنظیمات</a><a href="/admin/app">اپلیکیشن</a><a href="/admin/logout">خروج</a></nav>{% endif %}
 <main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main></body></html>

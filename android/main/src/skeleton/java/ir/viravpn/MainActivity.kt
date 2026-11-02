@@ -35,6 +35,7 @@ class MainActivity : Activity(), VpnStatus.StateListener {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        Config.load(this)
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
         font = Typeface.createFromAsset(assets, "fonts/Vazirmatn-Regular.ttf")
         bold = Typeface.createFromAsset(assets, "fonts/Vazirmatn-Bold.ttf")
@@ -123,7 +124,7 @@ class MainActivity : Activity(), VpnStatus.StateListener {
         }
         if ((servers?.length() ?: 0) == 0) c.addView(tv("سروری برای حساب شما تعریف نشده است."))
     }
-    private fun title() = packageManager.getApplicationLabel(applicationInfo).toString()
+    private fun title() = Config.appName.ifBlank { packageManager.getApplicationLabel(applicationInfo).toString() }
 
     private fun connect(name: String, ovpn: String) {
         Vpn.stop(this)

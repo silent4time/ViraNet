@@ -9,8 +9,8 @@ _lock = threading.RLock()
 DEFAULT_SETTINGS = {
     "app_name": "ویرا وی‌پی‌ان",
     "app_package": "ir.viravpn.app",
-    "backend_public_url": "https://vpn.example.com",   # baked into the APK at build time
-    "gateway_url": "https://nvpanel.silentping.site",
+    "backend_public_url": "https://vpn.example.com",   # put into the APK by the offline builder
+    "gateway_url": "http://127.0.0.1:8090",   # gateway on the same server (public: https://nvpanel.silentping.site),
     "gateway_token": "",                                 # NV Panel gateway Bearer token (never sent to app)
     "card_number": "",
     "card_holder": "",
@@ -20,6 +20,7 @@ DEFAULT_SETTINGS = {
     "admin_chat_id": "",
     "support_text": "",
     "default_group": "old",                              # group used when product_id not mapped
+    "template_apk_url": "https://github.com/silent4time/viravpn/releases",
     "app_icon": "",                                      # file name in data/ (png)
 }
 

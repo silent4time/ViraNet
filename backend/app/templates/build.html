@@ -1,7 +1,0 @@
-{% extends "base.html" %}{% block c %}<div class="card"><h3>ساخت اپلیکیشن اندروید</h3>
-<p>نام اپ: <b>{{s.app_name}}</b> — آدرس بک‌اند داخل اپ: <b dir="ltr">{{s.backend_public_url}}</b> (از صفحه تنظیمات قابل تغییر است)</p>
-<form method="post"><button>🛠 ساخت اپ</button></form><p>لینک عمومی آخرین نسخه برای مشتری‌ها: <a href="/download/latest.apk" dir="ltr">/download/latest.apk</a></p></div>
-<div class="card"><table><tr><th>#</th><th>وضعیت</th><th>دانلود</th></tr>{% for b in builds %}<tr><td>{{b.id}}</td>
-<td>{{ {'running':'در حال ساخت…','success':'موفق','failed':'ناموفق'}[b.status] }}</td><td>{% if b.apk %}<a href="/admin/build/{{b.id}}/apk">دانلود APK</a>{% endif %}</td></tr>{% endfor %}</table>
-{% if builds %}<h4>گزارش ساخت #{{builds[0].id}}</h4><pre id="log">{{log}}</pre>
-<script>const id={{builds[0].id}};async function t(){const r=await fetch('/admin/build/'+id+'/log');const j=await r.json();const p=document.getElementById('log');p.textContent=j.log;p.scrollTop=1e9;if(j.status==='running')setTimeout(t,3000);else if('{{builds[0].status}}'==='running')location.reload()}t()</script>{% endif %}</div>{% endblock %}

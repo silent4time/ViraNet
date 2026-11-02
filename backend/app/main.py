@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
-from . import db, gateway, orders, bot, builder
+from . import db, gateway, orders, bot
 
 HERE = pathlib.Path(__file__).resolve().parent
 db.init()
@@ -142,7 +142,7 @@ def order_act(req: Request, oid: int, act: str):
     return RedirectResponse(f"/admin?msg={m}", 303)
 
 SETTING_KEYS = ["app_name", "app_package", "backend_public_url", "gateway_url", "card_number", "card_holder",
-                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "support_text", "default_group"]
+                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "support_text", "default_group", "template_apk_url"]
 
 @app.get("/admin/settings", response_class=HTMLResponse)
 def settings_page(req: Request):
@@ -239,32 +239,31 @@ def plan_save(req: Request, id: int = Form(0), title: str = Form(...), price_tom
 def plan_del(req: Request, pid: int):
     need(req); db.q("DELETE FROM plans WHERE id=?", (pid,)); return RedirectResponse("/admin/plans", 303)
 
-@app.get("/admin/build", response_class=HTMLResponse)
-def build_page(req: Request):
-    need(req); b = db.q("SELECT * FROM builds ORDER BY id DESC LIMIT 20")
-    return render(req, "build.html", builds=b, log=builder.log(b[0]["id"]) if b else "")
+APK_PATH = db.DATA_DIR / "app.apk"
+BUILDER_HTML = HERE.parent.parent / "tools" / "apk-builder.html"
+TEMPLATE_URL = "https://github.com/silent4time/viravpn/releases"
 
-@app.post("/admin/build")
-def build_start(req: Request):
-    need(req); bid = builder.start()
-    return RedirectResponse("/admin/build?msg=" + ("ساخت شروع شد" if bid else "یک ساخت در حال اجراست"), 303)
+@app.get("/admin/app", response_class=HTMLResponse)
+def app_page(req: Request):
+    need(req)
+    info = {"has": APK_PATH.exists(), "size": APK_PATH.stat().st_size // 1024 if APK_PATH.exists() else 0,
+            "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(APK_PATH.stat().st_mtime)) if APK_PATH.exists() else ""}
+    return render(req, "app.html", info=info, template_url=db.get("template_apk_url") or TEMPLATE_URL)
 
-@app.get("/admin/build/{bid}/log")
-def build_log(req: Request, bid: int):
-    need(req); b = db.q("SELECT status FROM builds WHERE id=?", (bid,), one=True)
-    return JSONResponse({"status": b and b["status"], "log": builder.log(bid)})
+@app.get("/admin/app/builder.html")
+def app_builder(req: Request):
+    need(req)
+    if not BUILDER_HTML.exists(): raise HTTPException(404)
+    return FileResponse(BUILDER_HTML, filename="viravpn-apk-builder.html", media_type="text/html")
 
-@app.get("/admin/build/{bid}/apk")
-def build_apk(req: Request, bid: int):
-    need(req); b = db.q("SELECT apk FROM builds WHERE id=?", (bid,), one=True)
-    if not b or not b["apk"]: raise HTTPException(404)
-    return FileResponse(builder.OUT_DIR / b["apk"], filename=b["apk"],
-                        media_type="application/vnd.android.package-archive")
+@app.post("/admin/app/upload")
+async def app_upload(req: Request, apk: UploadFile = File(...)):
+    need(req); data = await apk.read()
+    if data[:2] != b"PK": return RedirectResponse("/admin/app?msg=فایل APK معتبر نیست", 303)
+    APK_PATH.write_bytes(data); return RedirectResponse("/admin/app?msg=APK برای دانلود مشتری‌ها منتشر شد", 303)
 
 @app.get("/download/latest.apk")
 def public_apk():
-    """Public link for customers to download the latest successful build."""
-    b = db.q("SELECT apk FROM builds WHERE status='success' ORDER BY id DESC LIMIT 1", one=True)
-    if not b: raise HTTPException(404)
-    return FileResponse(builder.OUT_DIR / b["apk"], filename="ViraVPN.apk",
-                        media_type="application/vnd.android.package-archive")
+    """Public link for customers to download the APK the admin published."""
+    if not APK_PATH.exists(): raise HTTPException(404)
+    return FileResponse(APK_PATH, filename="ViraVPN.apk", media_type="application/vnd.android.package-archive")

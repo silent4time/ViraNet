@@ -1,0 +1,8 @@
+import fs from 'fs'; import './apktool.js';
+const A = globalThis.ViraApk;
+const key = fs.existsSync('/tmp/k.json') ? JSON.parse(fs.readFileSync('/tmp/k.json')) : await A.generateKey('ViraVPN');
+fs.writeFileSync('/tmp/k.json', JSON.stringify(key));
+const icon = process.argv[3] ? new Uint8Array(fs.readFileSync(process.argv[3])) : null;
+const out = await A.buildApk(new Uint8Array(fs.readFileSync(process.argv[2])),
+  { config: { backend_url: 'https://app.silentping.site', app_name: "تست نام" }, icon }, key, console.log);
+fs.writeFileSync('/tmp/out.apk', out);

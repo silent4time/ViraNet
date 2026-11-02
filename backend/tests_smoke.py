@@ -25,6 +25,6 @@ with mock.patch.object(gateway, "create", return_value=created) as cr:
 print(c.get(f"/api/orders/{o['id']}", params={"token": o["token"]}).json())
 print(c.get("/api/config").json())
 r = c.post("/admin/login", data={"username": "admin", "password": "secret123"}, follow_redirects=False); print("admin", r.status_code)
-for p in ["/admin", "/admin/settings", "/admin/servers", "/admin/plans", "/admin/build"]:
+for p in ["/admin", "/admin/settings", "/admin/servers", "/admin/plans", "/admin/app"]:
     assert c.get(p).status_code == 200, p
 print("admin pages OK")
