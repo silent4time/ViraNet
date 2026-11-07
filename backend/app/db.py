@@ -1,13 +1,29 @@
 """SQLite storage. Every setting lives here and is editable from the admin panel."""
 import json, os, sqlite3, threading, time, pathlib
 
-DATA_DIR = pathlib.Path(os.environ.get("VIRA_DATA_DIR", pathlib.Path(__file__).resolve().parent.parent / "data"))
+def _resolve_data_dir():
+    """Prefer VIRANET_DATA_DIR. VIRA_DATA_DIR remains a read alias. Nothing is deleted."""
+    for key in ("VIRANET_DATA_DIR", "VIRA_DATA_DIR"):
+        val = os.environ.get(key)
+        if val:
+            return pathlib.Path(val)
+    return pathlib.Path(__file__).resolve().parent.parent / "data"
+
+def _resolve_db_path(data):
+    """Keep using an existing viravpn.db. New directories get viranet.db."""
+    newer = data / "viranet.db"
+    older = data / "viravpn.db"
+    if older.exists() and not newer.exists():
+        return older
+    return newer
+
+DATA_DIR = _resolve_data_dir()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = DATA_DIR / "viravpn.db"
+DB_PATH = _resolve_db_path(DATA_DIR)
 _lock = threading.RLock()
 
 DEFAULT_SETTINGS = {
-    "app_name": "ویرا وی‌پی‌ان",
+    "app_name": "viranet",
     "app_package": "ir.viravpn.app",
     "backend_public_url": "https://vpn.example.com",   # put into the APK by the offline builder
     "gateway_url": "http://127.0.0.1:8090",   # gateway on the same server (public: https://nvpanel.silentping.site),
@@ -20,7 +36,7 @@ DEFAULT_SETTINGS = {
     "admin_chat_id": "",
     "support_text": "",
     "default_group": "old",                              # group used when product_id not mapped
-    "template_apk_url": "https://github.com/silent4time/viravpn/releases",
+    "template_apk_url": "https://github.com/silent4time/ViraNet/releases",
     "github_token": "",
     "app_icon": "",                                      # file name in data/ (png)
 }

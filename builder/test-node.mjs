@@ -1,6 +1,6 @@
 import fs from 'fs'; import './apktool.js';
 const A = globalThis.ViraApk;
-const key = fs.existsSync('/tmp/k.json') ? JSON.parse(fs.readFileSync('/tmp/k.json')) : await A.generateKey('ViraVPN');
+const key = fs.existsSync('/tmp/k.json') ? JSON.parse(fs.readFileSync('/tmp/k.json')) : await A.generateKey('viranet');
 fs.writeFileSync('/tmp/k.json', JSON.stringify(key));
 const icon = process.argv[3] ? new Uint8Array(fs.readFileSync(process.argv[3])) : null;
 const out = await A.buildApk(new Uint8Array(fs.readFileSync(process.argv[2])),

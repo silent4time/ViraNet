@@ -1,20 +1,39 @@
 #!/usr/bin/env bash
-# ViraVPN backend installer + management menu (Persian).
-# نصب:  export GH_TOKEN=<توکن>; bash <(curl -fsSL -H "Authorization: token $GH_TOKEN" https://raw.githubusercontent.com/silent4time/viravpn/main/install.sh)
-# بعد از نصب: دستور  viravpn  منوی مدیریت را باز می‌کند.
+# viranet backend installer + management menu (Persian).
+# نصب:  export GH_TOKEN=<توکن>; bash <(curl -fsSL -H "Authorization: token $GH_TOKEN" https://raw.githubusercontent.com/silent4time/ViraNet/main/install.sh)
+# بعد از نصب: دستور viranet (و سازگاری: viravpn) منوی مدیریت را باز می‌کند.
+# مخزن خصوصی کاننیکال: silent4time/ViraNet
 set -euo pipefail
-REPO="${VIRA_REPO:-silent4time/viravpn}"; BRANCH="${VIRA_BRANCH:-main}"
-APP=/opt/viravpn; SRC=$APP/src; VENV=$APP/venv; DATA=/var/lib/viravpn; ETC=/etc/viravpn; CONF=$ETC/viravpn.conf
-SVC=viravpn; CLI=/usr/local/bin/viravpn
+REPO="${VIRANET_REPO:-${VIRA_REPO:-silent4time/ViraNet}}"; BRANCH="${VIRANET_BRANCH:-${VIRA_BRANCH:-main}}"
+APP=/opt/viranet; DATA=/var/lib/viranet; ETC=/etc/viranet; CONF=$ETC/viranet.conf
+SVC=viranet; CLI=/usr/local/bin/viranet; PREFIX=viranet
+SRC=$APP/src; VENV=$APP/venv
 G='\033[32m'; R='\033[31m'; Y='\033[33m'; N='\033[0m'
 ok(){ echo -e "${G}✔ $*${N}"; }
 warn(){ echo -e "${Y}⚠ $*${N}"; }
 die(){ echo -e "${R}✘ $*${N}"; exit 1; }
 [ "$(id -u)" = 0 ] || die "با کاربر root اجرا کنید (sudo -i)"
 
-load(){ DOMAIN=""; PORT=8100; EMAIL=""; GATEWAY_URL="http://127.0.0.1:8090"; GH_TOKEN="${GH_TOKEN:-}"; WEB="";
+# Existing installs keep /opt/viravpn, /var/lib/viravpn and the viravpn unit. Nothing is moved or deleted.
+brand_paths(){
+  APP=/opt/viranet; DATA=/var/lib/viranet; ETC=/etc/viranet; CONF=$ETC/viranet.conf
+  SVC=viranet; CLI=/usr/local/bin/viranet; PREFIX=viranet
+  if [ -d /opt/viravpn ] && [ ! -d /opt/viranet ]; then
+    APP=/opt/viravpn; DATA=/var/lib/viravpn; ETC=/etc/viravpn; CONF=$ETC/viravpn.conf
+    SVC=viravpn; PREFIX=viravpn
+  fi
+  SRC=$APP/src; VENV=$APP/venv
+}
+brand_paths
+
+load(){ brand_paths; DOMAIN=""; PORT=8100; EMAIL=""; GATEWAY_URL="http://127.0.0.1:8090"; GH_TOKEN="${GH_TOKEN:-}"; WEB="";
   [ -f "$CONF" ] && . "$CONF"; token_file_ok
-  if [ -z "${GH_TOKEN}" ] && [ -f "$ETC/token" ] && [ ! -L "$ETC/token" ]; then GH_TOKEN=$(cat "$ETC/token"); token_shape_ok; fi
+  if [ -z "${GH_TOKEN}" ]; then
+    local tf
+    for tf in /etc/viranet/token /etc/viravpn/token; do
+      if [ -f "$tf" ] && [ ! -L "$tf" ]; then GH_TOKEN=$(cat "$tf"); token_shape_ok; break; fi
+    done
+  fi
   true; }
 save(){ mkdir -p "$ETC"; cat >"$CONF" <<C
 DOMAIN="$DOMAIN"
@@ -31,14 +50,16 @@ ask(){ local v; read -r -p "$1 [$2]: " v </dev/tty || true; echo "${v:-$2}"; }
 # توکن فقط Fine-grained برای همین ریپو و Contents: Read-only توصیه می‌شود.
 # این اسکریپت سطح دسترسی واقعی توکن را از GitHub اثبات نمی‌کند.
 token_file_ok(){
-  local f="$ETC/token"
-  if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
-  if [ -L "$f" ]; then die "فایل توکن نباید لینک نمادین باشد ($f)"; fi
-  local mode; mode=$(stat -c '%a' "$f" 2>/dev/null || echo bad)
-  case "$mode" in
-    600|400) ;;
-    *) die "دسترسی $f باید 600 یا 400 باشد (اکنون: $mode). chmod 600 '$f'" ;;
-  esac
+  local f
+  for f in /etc/viranet/token /etc/viravpn/token; do
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+    if [ -L "$f" ]; then die "فایل توکن نباید لینک نمادین باشد ($f)"; fi
+    local mode; mode=$(stat -c '%a' "$f" 2>/dev/null || echo bad)
+    case "$mode" in
+      600|400) ;;
+      *) die "دسترسی $f باید 600 یا 400 باشد (اکنون: $mode). chmod 600 '$f'" ;;
+    esac
+  done
 }
 token_shape_ok(){
   [ -z "${GH_TOKEN:-}" ] && return 0
@@ -95,7 +116,7 @@ if not name or "/" in name or ".." in owner or ".." in name or owner in (".", ".
 lines = [
     "silent", "show-error", "fail",
     "header = \"Accept: application/vnd.github+json\"",
-    "header = \"User-Agent: viravpn-updater\"",
+    "header = \"User-Agent: viranet-updater\"",
     "header = \"X-GitHub-Api-Version: 2022-11-28\"",
 ]
 if tok:
@@ -126,11 +147,13 @@ fetch(){
     git -C "$SRC" sparse-checkout set backend tools install.sh README-fa.md VERSION CHANGELOG-fa.md
   fi
   git -C "$SRC" remote set-url origin "$url"   # token not stored in .git/config
-  install -m 755 "$SRC/install.sh" "$CLI"; ok "سورس دریافت شد: $ref — نسخه $(cat "$SRC/VERSION" 2>/dev/null || echo '?')"
+  install -m 755 "$SRC/install.sh" /usr/local/bin/viranet
+  ln -sfn /usr/local/bin/viranet /usr/local/bin/viravpn
+  ok "سورس دریافت شد: $ref — نسخه $(cat "$SRC/VERSION" 2>/dev/null || echo '?')"
 }
 pydeps(){ [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"; "$VENV/bin/pip" -q install --upgrade pip; "$VENV/bin/pip" -q install -r "$SRC/backend/requirements.txt"; ok "پکیج‌های پایتون نصب شد"; }
-setkv(){ VIRA_DATA_DIR=$DATA "$VENV/bin/python" - "$@" <<'P'
-import sys; sys.path.insert(0, "/opt/viravpn/src/backend")
+setkv(){ VIRANET_DATA_DIR=$DATA VIRA_DATA_DIR=$DATA "$VENV/bin/python" - "$@" <<P
+import sys; sys.path.insert(0, "$SRC/backend")
 from app import db; db.init()
 for kv in sys.argv[1:]:
     k, v = kv.split("=", 1); db.put(k, v)
@@ -138,10 +161,11 @@ P
 }
 service(){ cat >/etc/systemd/system/$SVC.service <<S
 [Unit]
-Description=ViraVPN backend
+Description=viranet backend
 After=network-online.target
 [Service]
 WorkingDirectory=$SRC/backend
+Environment=VIRANET_DATA_DIR=$DATA
 Environment=VIRA_DATA_DIR=$DATA
 ExecStart=$VENV/bin/uvicorn app.main:app --host 127.0.0.1 --port $PORT --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=always
@@ -161,14 +185,14 @@ certbot_need(){ command -v certbot >/dev/null || apt-get install -y -qq certbot 
   dpkg -s "python3-certbot-$1" >/dev/null 2>&1 || apt-get install -y -qq "python3-certbot-$1" >/dev/null; }
 cb_mail(){ [ -n "$EMAIL" ] && echo "-m $EMAIL" || echo "--register-unsafely-without-email"; }
 vhost_rm(){ local d="$1"; [ -n "$d" ] || return 0
-  rm -f /etc/nginx/sites-enabled/viravpn-$d.conf /etc/nginx/sites-available/viravpn-$d.conf /etc/caddy/conf.d/viravpn-$d
-  [ -f /etc/apache2/sites-available/viravpn-$d.conf ] && { a2dissite -q viravpn-$d.conf viravpn-$d-le-ssl.conf 2>/dev/null || true; rm -f /etc/apache2/sites-available/viravpn-$d*.conf; }
+  rm -f /etc/nginx/sites-enabled/$PREFIX-$d.conf /etc/nginx/sites-available/$PREFIX-$d.conf /etc/caddy/conf.d/$PREFIX-$d
+  [ -f /etc/apache2/sites-available/$PREFIX-$d.conf ] && { a2dissite -q $PREFIX-$d.conf $PREFIX-$d-le-ssl.conf 2>/dev/null || true; rm -f /etc/apache2/sites-available/$PREFIX-$d*.conf; }
   true; }
 vhost(){
   [ -n "$WEB" ] || detect_web
   case $WEB in
   nginx) certbot_need nginx
-    cat >/etc/nginx/sites-available/viravpn-$DOMAIN.conf <<V
+    cat >/etc/nginx/sites-available/$PREFIX-$DOMAIN.conf <<V
 server {
     listen 80;
     server_name $DOMAIN;
@@ -181,11 +205,11 @@ server {
     }
 }
 V
-    ln -sf /etc/nginx/sites-available/viravpn-$DOMAIN.conf /etc/nginx/sites-enabled/
+    ln -sf /etc/nginx/sites-available/$PREFIX-$DOMAIN.conf /etc/nginx/sites-enabled/
     nginx -t -q || die "پیکربندی nginx خطا دارد"; systemctl reload nginx
     certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos $(cb_mail) --redirect || warn "گرفتن گواهی SSL ناموفق بود؛ DNS دامنه را بررسی و از منو «تغییر دامنه» را دوباره بزنید";;
   apache) certbot_need apache; a2enmod -q proxy proxy_http headers >/dev/null
-    cat >/etc/apache2/sites-available/viravpn-$DOMAIN.conf <<V
+    cat >/etc/apache2/sites-available/$PREFIX-$DOMAIN.conf <<V
 <VirtualHost *:80>
     ServerName $DOMAIN
     ProxyPreserveHost On
@@ -194,17 +218,17 @@ V
     ProxyPassReverse / http://127.0.0.1:$PORT/
 </VirtualHost>
 V
-    a2ensite -q viravpn-$DOMAIN.conf; apache2ctl -t || die "پیکربندی apache خطا دارد"; systemctl reload apache2
+    a2ensite -q $PREFIX-$DOMAIN.conf; apache2ctl -t || die "پیکربندی apache خطا دارد"; systemctl reload apache2
     certbot --apache -d "$DOMAIN" --non-interactive --agree-tos $(cb_mail) --redirect || warn "گرفتن گواهی SSL ناموفق بود";;
   caddy) mkdir -p /etc/caddy/conf.d
     grep -q 'import conf.d/\*' /etc/caddy/Caddyfile 2>/dev/null || echo 'import conf.d/*' >>/etc/caddy/Caddyfile
-    printf '%s {\n    reverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT" >/etc/caddy/conf.d/viravpn-$DOMAIN
+    printf '%s {\n    reverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT" >/etc/caddy/conf.d/$PREFIX-$DOMAIN
     caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || die "پیکربندی caddy خطا دارد"; systemctl reload caddy;;
   esac; ok "https://$DOMAIN آماده است"; }
 
 # ------------------------------------------------------------ actions
 do_install(){
-  load; echo "=== نصب بک‌اند ویرا وی‌پی‌ان ==="
+  load; echo "=== نصب بک‌اند viranet ==="
   apt-get update -qq; apt-get install -y -qq git python3 python3-venv python3-pip curl sqlite3 >/dev/null
   DOMAIN=$(ask "ساب‌دامنه پنل (مثلاً app.silentping.site، باید به IP همین سرور اشاره کند)" "$DOMAIN"); [ -n "$DOMAIN" ] || die "دامنه لازم است"
   EMAIL=$(ask "ایمیل برای Let's Encrypt (اختیاری)" "$EMAIL")
@@ -215,16 +239,23 @@ do_install(){
   setkv "backend_public_url=https://$DOMAIN" "gateway_url=$GATEWAY_URL" ${GW_TOKEN:+"gateway_token=$GW_TOKEN"}
   service; detect_web; vhost; save
   echo; ok "نصب تمام شد. پنل مدیریت: https://$DOMAIN/admin  (اولین ورود، حساب مدیر را می‌سازد)"
-  echo "منوی مدیریت: دستور viravpn"; }
+  echo "منوی مدیریت: دستور viranet  (دستور قبلی viravpn هم کار می‌کند)"; }
 do_update(){ load; local t; t=$(latest_tag); [ -n "$t" ] || warn "آخرین ریلیز پیدا نشد؛ از شاخه $BRANCH به‌روزرسانی می‌شود"
   local cur; cur=$(cat "$SRC/VERSION" 2>/dev/null || echo 0)
   [ -n "$t" ] && [ "${t#v}" = "$cur" ] && [ "${1:-}" != force ] && { ok "نسخه $cur آخرین نسخه است"; return 0; }
   fetch "${t:-$BRANCH}"; pydeps; systemctl restart $SVC; ok "به‌روزرسانی انجام شد ($cur ← ${t#v})"; }
-do_backup(){ local f=/root/viravpn-backup-$(date +%Y%m%d-%H%M%S).tar.gz
-  sqlite3 "$DATA/viravpn.db" ".backup '$DATA/backup.db'" 2>/dev/null || true
+do_backup(){ local f=/root/viranet-backup-$(date +%Y%m%d-%H%M%S).tar.gz
+  if [ -f "$DATA/viranet.db" ]; then sqlite3 "$DATA/viranet.db" ".backup '$DATA/backup.db'" 2>/dev/null || true
+  elif [ -f "$DATA/viravpn.db" ]; then sqlite3 "$DATA/viravpn.db" ".backup '$DATA/backup.db'" 2>/dev/null || true; fi
   tar czf "$f" -C / "${DATA#/}" "${ETC#/}"; rm -f "$DATA/backup.db"; ok "پشتیبان: $f"; }
-do_restore(){ local f; f=$(ask "مسیر فایل پشتیبان" "$(ls -t /root/viravpn-backup-*.tar.gz 2>/dev/null | head -1)"); [ -f "$f" ] || die "فایل پیدا نشد"
-  systemctl stop $SVC; tar xzf "$f" -C /; [ -f "$DATA/backup.db" ] && mv "$DATA/backup.db" "$DATA/viravpn.db"; systemctl start $SVC; ok "بازیابی شد"; }
+do_restore(){ local f guess; guess=$(ls -t /root/viranet-backup-*.tar.gz /root/viravpn-backup-*.tar.gz 2>/dev/null | head -1)
+  f=$(ask "مسیر فایل پشتیبان" "$guess"); [ -f "$f" ] || die "فایل پیدا نشد"
+  systemctl stop $SVC; tar xzf "$f" -C /
+  if [ -f "$DATA/backup.db" ]; then
+    if [ -f "$DATA/viranet.db" ] || [ ! -f "$DATA/viravpn.db" ]; then mv "$DATA/backup.db" "$DATA/viranet.db"
+    else mv "$DATA/backup.db" "$DATA/viravpn.db"; fi
+  fi
+  systemctl start $SVC; ok "بازیابی شد"; }
 do_domain(){ load; local old=$DOMAIN; DOMAIN=$(ask "دامنه جدید" "$DOMAIN"); EMAIL=$(ask "ایمیل" "$EMAIL")
   [ "$old" != "$DOMAIN" ] && vhost_rm "$old"; vhost; setkv "backend_public_url=https://$DOMAIN"; save; systemctl restart $SVC
   warn "اگر آدرس عوض شد، اپ را با سازنده آفلاین و آدرس جدید دوباره بسازید"; }
@@ -238,7 +269,7 @@ do_uninstall(){ load; [ "$(ask "حذف کامل؟ (yes/no)" no)" = yes ] || retu
   rm -rf "$APP"; [ "$(ask "داده‌ها (دیتابیس، تنظیمات) هم پاک شود؟ (yes/no)" no)" = yes ] && rm -rf "$DATA" "$ETC"
   rm -f "$CLI"; ok "حذف شد (پنل NV و gateway دست‌نخورده‌اند)"; }
 menu(){ while true; do load; echo
-  echo "========= ویرا وی‌پی‌ان ========="; echo " دامنه: ${DOMAIN:-—}   پورت: $PORT   وضعیت: $(systemctl is-active $SVC 2>/dev/null)"
+  echo "========= viranet ========="; echo " دامنه: ${DOMAIN:-—}   پورت: $PORT   وضعیت: $(systemctl is-active $SVC 2>/dev/null)"
   echo " 1) نصب / نصب مجدد      2) به‌روزرسانی"
   echo " 3) ری‌استارت            4) وضعیت"
   echo " 5) لاگ‌ها (زنده)         6) پشتیبان‌گیری"
@@ -254,5 +285,5 @@ case "${1:-}" in
   install) do_install;; update) do_update "${2:-}";; restart) systemctl restart $SVC;; status) systemctl status $SVC --no-pager;;
   logs) journalctl -u $SVC -f -n 100;; backup) do_backup;; restore) do_restore;; domain) do_domain;; port) do_port;; uninstall) do_uninstall;;
   "") if [ -f /etc/systemd/system/$SVC.service ]; then menu; else do_install; fi;;
-  *) echo "usage: viravpn [install|update [force]|restart|status|logs|backup|restore|domain|port|uninstall]";;
+  *) echo "usage: viranet [install|update [force]|restart|status|logs|backup|restore|domain|port|uninstall]";;
 esac

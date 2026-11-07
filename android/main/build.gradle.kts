@@ -36,11 +36,12 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 301
-        versionName = "0.3.1"
-        applicationId = (project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
-        manifestPlaceholders["viraAppName"] = (project.findProperty("viraAppName") ?: "ویرا وی‌پی‌ان").toString()
-        buildConfigField("String", "VIRA_BACKEND", "\"" + (project.findProperty("viraBackendUrl") ?: "https://vpn.example.com").toString() + "\"")
+        versionCode = 400
+        versionName = "0.4.0"
+        // applicationId stays ir.viravpn.app so an existing install can upgrade. viraPackage remains a read alias.
+        applicationId = (project.findProperty("viranetPackage") ?: project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
+        manifestPlaceholders["viraAppName"] = (project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString()
+        buildConfigField("String", "VIRA_BACKEND", "\"" + (project.findProperty("viranetBackendUrl") ?: project.findProperty("viraBackendUrl") ?: "https://vpn.example.com").toString() + "\"")
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         externalNativeBuild {
             cmake {

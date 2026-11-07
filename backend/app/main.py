@@ -11,7 +11,7 @@ from . import db, gateway, orders, bot, updater, apkinfo, updateguard
 HERE = pathlib.Path(__file__).resolve().parent
 db.init()
 SECRET = db.get("_secret") or secrets.token_hex(32); db.put("_secret", SECRET)
-app = FastAPI(title="ViraVPN backend")
+app = FastAPI(title="viranet backend")
 app.add_middleware(SessionMiddleware, secret_key=SECRET, max_age=7 * 86400)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 T = Jinja2Templates(directory=HERE / "templates")
@@ -215,7 +215,7 @@ async def settings_post(req: Request):
 def test(req: Request, what: str):
     need(req)
     try:
-        r = gateway.health() if what == "gateway" else (bot.send("پیام آزمایشی ویرا وی‌پی‌ان ✅") or {"ok": False})
+        r = gateway.health() if what == "gateway" else (bot.send("پیام آزمایشی viranet ✅") or {"ok": False})
     except Exception:
         r = {"ok": False}
     # Upstream bodies and exception text stay out of the redirect (they can echo tokens).
@@ -291,7 +291,7 @@ def plan_del(req: Request, pid: int):
 
 APK_PATH = db.DATA_DIR / "app.apk"
 BUILDER_HTML = HERE.parent.parent / "tools" / "apk-builder.html"
-TEMPLATE_URL = "https://github.com/silent4time/viravpn/releases"
+TEMPLATE_URL = "https://github.com/silent4time/ViraNet/releases"
 
 @app.get("/admin/app", response_class=HTMLResponse)
 def app_page(req: Request):
@@ -307,7 +307,7 @@ def app_page(req: Request):
 def app_builder(req: Request):
     need(req)
     if not BUILDER_HTML.exists(): raise HTTPException(404)
-    return FileResponse(BUILDER_HTML, filename="viravpn-apk-builder.html", media_type="text/html")
+    return FileResponse(BUILDER_HTML, filename="viranet-apk-builder.html", media_type="text/html")
 
 def invalidate_publish_cache():
     _ver_cache.update(exp=0.0, body=None)
@@ -445,7 +445,7 @@ def public_apk(req: Request):
         download_gate.leave()
         raise
     headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
-    return GuardedFileResponse(APK_PATH, filename="ViraVPN.apk", media_type="application/vnd.android.package-archive",
+    return GuardedFileResponse(APK_PATH, filename="viranet.apk", media_type="application/vnd.android.package-archive",
                                headers=headers, on_done=download_gate.leave)
 
 @app.post("/admin/app/pull-template")
@@ -471,7 +471,7 @@ def app_template(req: Request):
             raise HTTPException(503, "قالب با checksum هم‌خوان نیست")
         if not updateguard.same_digest(got, stored):
             raise HTTPException(503, "قالب با checksum هم‌خوان نیست")
-    return FileResponse(path, filename="ViraVPN-template.apk", media_type="application/vnd.android.package-archive")
+    return FileResponse(path, filename="viranet-template.apk", media_type="application/vnd.android.package-archive")
 
 @app.get("/admin/about", response_class=HTMLResponse)
 def about(req: Request):

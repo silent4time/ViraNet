@@ -1,4 +1,4 @@
-package ir.viravpn
+package ir.viranet
 
 import de.blinkt.openvpn.BuildConfig
 import org.json.JSONObject
@@ -7,7 +7,7 @@ import java.net.URL
 
 class ApiError(msg: String) : Exception(msg)
 
-/** Talks only to the ViraVPN backend (URL baked in at build time). No gateway token in the app. */
+/** Talks only to the viranet backend (URL baked in at build time). No gateway token in the app. */
 object Api {
     private val base get() = Config.backendUrl
 

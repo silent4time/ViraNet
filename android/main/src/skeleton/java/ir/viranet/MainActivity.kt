@@ -1,4 +1,4 @@
-package ir.viravpn
+package ir.viranet
 
 import android.app.Activity
 import android.content.ClipData

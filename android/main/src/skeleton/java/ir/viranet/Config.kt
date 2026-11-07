@@ -1,4 +1,4 @@
-package ir.viravpn
+package ir.viranet
 
 import android.content.Context
 import de.blinkt.openvpn.BuildConfig
