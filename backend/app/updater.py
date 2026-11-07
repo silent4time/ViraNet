@@ -8,8 +8,8 @@ import hashlib, json, os, shutil, subprocess, threading, time, urllib.parse
 import httpx
 from . import db, updateguard
 
-# GitHub still serves this slug until the owner renames the private repo to silent4time/viranet.
-REPO_DEFAULT = "silent4time/viravpn"
+# Canonical private repo after the owner's rename. GitHub treats the slug case-insensitively.
+REPO_DEFAULT = "silent4time/ViraNet"
 META_TTL = 6 * 3600
 ERROR_TTL = 15 * 60
 FORCE_MIN_INTERVAL = 30

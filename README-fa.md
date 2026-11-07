@@ -12,14 +12,14 @@
 ## نصب یک‌خطی روی سرور پنل NV (Ubuntu/Debian، با root)
 ریپو خصوصی است؛ پس یک توکن GitHub لازم است (Fine-grained token، فقط همین ریپو، دسترسی Contents: Read-only):
 ```
-export GH_TOKEN=github_pat_xxx; bash <(curl -fsSL -H "Authorization: token $GH_TOKEN" https://raw.githubusercontent.com/silent4time/viravpn/main/install.sh)
+export GH_TOKEN=github_pat_xxx; bash <(curl -fsSL -H "Authorization: token $GH_TOKEN" https://raw.githubusercontent.com/silent4time/ViraNet/main/install.sh)
 ```
 اسکریپت می‌پرسد: ساب‌دامنه (مثلاً `app.silentping.site` که A رکوردش به IP سرور اشاره کند)، ایمیل، پورت داخلی (پیش‌فرض 8100)، آدرس gateway (پیش‌فرض `http://127.0.0.1:8090`) و توکن gateway (اختیاری).
 - نصب تازه: کد در `/opt/viranet`، داده‌ها در `/var/lib/viranet`، تنظیمات در `/etc/viranet` (توکن در `/etc/viranet/token` با دسترسی 600). اگر `/opt/viravpn` از قبل باشد و `/opt/viranet` نباشد، همان مسیرها و سرویس `viravpn` استفاده می‌شود و چیزی پاک یا جابه‌جا نمی‌شود. توکن قبلی `/etc/viravpn/token` هم خوانده می‌شود. داخل `.git/config` توکن ذخیره نمی‌شود. دامنهٔ واقعی توکن را خودتان در GitHub محدود کنید؛ نصب‌کننده آن را اثبات نمی‌کند.
 - سرویس systemd نصب تازه `viranet` است و فقط روی `127.0.0.1`. نصب قبلی همان واحد `viravpn` را نگه می‌دارد.
 - وب‌سرور را مثل نصاب gateway تشخیص می‌دهد (nginx ← apache ← caddy) و فقط یک فایل جدا اضافه می‌کند. به فایل‌های `nvgw-*` دست نمی‌زند.
 - بعد از نصب: دستور `viranet` (و سازگاری `viravpn`) منو را باز می‌کند: نصب، به‌روزرسانی، ری‌استارت، وضعیت، لاگ، پشتیبان/بازیابی، تغییر دامنه، تغییر پورت، تنظیم gateway، حذف.
-- مخزن گیت‌هاب تا وقتی مالک آن را دستی عوض کند `silent4time/viravpn` است. متغیرهای `VIRANET_REPO` و قدیمی `VIRA_REPO` هر دو خوانده می‌شوند.
+- مخزن خصوصی کاننیکال `silent4time/ViraNet` است. متغیرهای `VIRANET_REPO` و قدیمی `VIRA_REPO` هر دو خوانده می‌شوند.
 - اولین ورود به `https://<domain>/admin/login` حساب مدیر را می‌سازد. همه چیز (gateway، کارت، قیمت‌ها، ربات، سرورها، نگاشت محصول به گروه) در پنل قابل تغییر است.
 
 ## ساخت اپ (آفلاین، روی کامپیوتر خودتان)

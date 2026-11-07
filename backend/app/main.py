@@ -291,7 +291,7 @@ def plan_del(req: Request, pid: int):
 
 APK_PATH = db.DATA_DIR / "app.apk"
 BUILDER_HTML = HERE.parent.parent / "tools" / "apk-builder.html"
-TEMPLATE_URL = "https://github.com/silent4time/viravpn/releases"
+TEMPLATE_URL = "https://github.com/silent4time/ViraNet/releases"
 
 @app.get("/admin/app", response_class=HTMLResponse)
 def app_page(req: Request):

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # viranet backend installer + management menu (Persian).
-# نصب:  export GH_TOKEN=<توکن>; bash <(curl -fsSL -H "Authorization: token $GH_TOKEN" https://raw.githubusercontent.com/silent4time/viravpn/main/install.sh)
+# نصب:  export GH_TOKEN=<توکن>; bash <(curl -fsSL -H "Authorization: token $GH_TOKEN" https://raw.githubusercontent.com/silent4time/ViraNet/main/install.sh)
 # بعد از نصب: دستور viranet (و سازگاری: viravpn) منوی مدیریت را باز می‌کند.
-# مخزن گیت‌هاب تا ری‌نیم دستی هنوز silent4time/viravpn است.
+# مخزن خصوصی کاننیکال: silent4time/ViraNet
 set -euo pipefail
-REPO="${VIRANET_REPO:-${VIRA_REPO:-silent4time/viravpn}}"; BRANCH="${VIRANET_BRANCH:-${VIRA_BRANCH:-main}}"
+REPO="${VIRANET_REPO:-${VIRA_REPO:-silent4time/ViraNet}}"; BRANCH="${VIRANET_BRANCH:-${VIRA_BRANCH:-main}}"
 APP=/opt/viranet; DATA=/var/lib/viranet; ETC=/etc/viranet; CONF=$ETC/viranet.conf
 SVC=viranet; CLI=/usr/local/bin/viranet; PREFIX=viranet
 SRC=$APP/src; VENV=$APP/venv

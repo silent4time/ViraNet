@@ -7,6 +7,6 @@
 <form method="post" action="/admin/update" onsubmit="return confirm('به‌روزرسانی انجام شود؟ سرویس چند ثانیه ری‌استارت می‌شود.')"><button>به‌روزرسانی</button></form>
 {% if st.notes %}<h4>تغییرات</h4><pre style="direction:rtl;text-align:right;background:#f7f7fb;color:#1d2340;font-family:Vazirmatn">{{st.notes}}</pre>{% endif %}
 {% else %}<p>✅ شما آخرین نسخه را دارید.</p>{% endif %}
-<p><a href="{{st.url or 'https://github.com/silent4time/viravpn/releases'}}" target="_blank" rel="noopener">صفحه ریلیزها</a></p>
+<p><a href="{{st.url or 'https://github.com/silent4time/ViraNet/releases'}}" target="_blank" rel="noopener">صفحه ریلیزها</a></p>
 <p>توکن GitHub فقط روی سرور می‌ماند. فایل <span dir="ltr">/etc/viranet/token</span> (اگر از قبل بوده، <span dir="ltr">/etc/viravpn/token</span>) باید دسترسی ۶۰۰ یا ۴۰۰ داشته باشد. توکن پیشنهادی Fine-grained، فقط همین ریپو و Contents فقط خواندنی است؛ این صفحه نمی‌تواند آن سطح دسترسی را اثبات کند. بررسی نسخه و دانلود APK برای اپ‌های نصب‌شده بدون کلید مشترک است، چون کلید داخل APK احراز هویت محسوب نمی‌شود. شناسهٔ نصب اندروید همچنان <span dir="ltr">ir.viravpn.app</span> است تا به‌روزرسانی روی نصب‌های قبلی انجام شود.</p></div>
 {% if log %}<div class="card"><h4>گزارش آخرین به‌روزرسانی</h4><pre>{{log}}</pre></div>{% endif %}{% endblock %}

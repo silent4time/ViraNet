@@ -36,7 +36,7 @@ DEFAULT_SETTINGS = {
     "admin_chat_id": "",
     "support_text": "",
     "default_group": "old",                              # group used when product_id not mapped
-    "template_apk_url": "https://github.com/silent4time/viravpn/releases",
+    "template_apk_url": "https://github.com/silent4time/ViraNet/releases",
     "github_token": "",
     "app_icon": "",                                      # file name in data/ (png)
 }
