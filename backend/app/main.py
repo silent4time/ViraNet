@@ -1,11 +1,12 @@
-import hashlib, hmac, os, secrets, time, re, pathlib
+import hashlib, hmac, os, secrets, time, re, pathlib, threading
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.middleware.sessions import SessionMiddleware
-from . import db, gateway, orders, bot, updater, apkinfo
+from . import db, gateway, orders, bot, updater, apkinfo, updateguard
 
 HERE = pathlib.Path(__file__).resolve().parent
 db.init()
@@ -14,6 +15,43 @@ app = FastAPI(title="ViraVPN backend")
 app.add_middleware(SessionMiddleware, secret_key=SECRET, max_age=7 * 86400)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 T = Jinja2Templates(directory=HERE / "templates")
+# Public update checks stay anonymous (existing apps send no credential).
+# Limits are per trusted client address, in-process, and capped in memory.
+version_limiter = updateguard.RateLimiter(max_keys=4096, window_sec=60, max_hits=600)
+download_limiter = updateguard.RateLimiter(max_keys=4096, window_sec=600, max_hits=40)
+download_gate = updateguard.Inflight(8)
+_ver_cache = {"exp": 0.0, "body": None}
+_apk_meta = {"sig": None, "sha": "", "ok": False}
+_pub_lock = threading.Lock()
+
+def view_settings():
+    s = db.all_settings()
+    s["github_token_set"] = bool(str(s.get("github_token") or "").strip())
+    s["gateway_token_set"] = bool(str(s.get("gateway_token") or "").strip())
+    # Templates must not receive the raw GitHub or gateway tokens.
+    s["github_token"] = ""
+    s["gateway_token"] = ""
+    return s
+
+def redir(path, msg):
+    safe = updateguard.redact(msg).replace("\r", " ").replace("\n", " ")[:240]
+    return RedirectResponse(path + "?msg=" + safe, 303)
+
+def too_many(retry):
+    raise HTTPException(429, "درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید",
+                        headers={"Retry-After": str(retry)})
+
+class GuardedFileResponse(FileResponse):
+    def __init__(self, *args, on_done=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._on_done = on_done
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if self._on_done:
+                self._on_done()
 
 @app.on_event("startup")
 def _start():
@@ -110,7 +148,7 @@ def render(req, name, **kw):
     if req.session.get("admin"):
         try: upd = updater.status()
         except Exception: upd = None
-    return T.TemplateResponse(req, name, {"s": db.all_settings(), "msg": req.query_params.get("msg"), "upd": upd, **kw})
+    return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"), "upd": upd, **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -146,7 +184,7 @@ def order_act(req: Request, oid: int, act: str):
     return RedirectResponse(f"/admin?msg={m}", 303)
 
 SETTING_KEYS = ["app_name", "app_package", "backend_public_url", "gateway_url", "card_number", "card_holder",
-                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "support_text", "default_group", "template_apk_url", "github_token"]
+                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "support_text", "default_group", "template_apk_url"]
 
 @app.get("/admin/settings", response_class=HTMLResponse)
 def settings_page(req: Request):
@@ -157,8 +195,15 @@ async def settings_post(req: Request):
     need(req); f = await req.form()
     for k in SETTING_KEYS:
         if k in f: db.put(k, str(f[k]).strip())
-    if f.get("gateway_token"):  # blank = keep current
+    if f.get("gateway_token"):  # blank = keep current; never echo it back into the form
         db.put("gateway_token", str(f["gateway_token"]).strip())
+    gh = str(f.get("github_token") or "").strip()
+    if gh:
+        if not updateguard.token_shape_ok(gh):
+            return redir("/admin/settings", "قالب توکن GitHub نامعتبر است")
+        db.put("github_token", gh)
+    elif f.get("clear_github_token") == "1":
+        db.put("github_token", "")
     icon = f.get("app_icon")
     if icon is not None and getattr(icon, "filename", ""):
         data = await icon.read()
@@ -171,9 +216,10 @@ def test(req: Request, what: str):
     need(req)
     try:
         r = gateway.health() if what == "gateway" else (bot.send("پیام آزمایشی ویرا وی‌پی‌ان ✅") or {"ok": False})
-    except Exception as e:
-        r = {"ok": False, "error": str(e)}
-    return RedirectResponse(f"/admin/settings?msg={'موفق' if r.get('ok') else 'ناموفق'}: {str(r)[:200]}", 303)
+    except Exception:
+        r = {"ok": False}
+    # Upstream bodies and exception text stay out of the redirect (they can echo tokens).
+    return redir("/admin/settings", "موفق" if r.get("ok") else "ناموفق")
 
 @app.get("/admin/servers", response_class=HTMLResponse)
 def servers_page(req: Request):
@@ -254,7 +300,8 @@ def app_page(req: Request):
             "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(APK_PATH.stat().st_mtime)) if APK_PATH.exists() else ""}
     info.update(code=db.get("app_version_code"), name=db.get("app_version_name"), notes=db.get("app_notes"),
                 tpl=updater.TEMPLATE_PATH.exists(), tpl_ver=db.get("template_version"))
-    return render(req, "app.html", info=info, template_url=db.get("template_apk_url") or TEMPLATE_URL)
+    link = updateguard.safe_https_link(str(db.get("template_apk_url") or ""), TEMPLATE_URL)
+    return render(req, "app.html", info=info, template_url=link)
 
 @app.get("/admin/app/builder.html")
 def app_builder(req: Request):
@@ -262,44 +309,169 @@ def app_builder(req: Request):
     if not BUILDER_HTML.exists(): raise HTTPException(404)
     return FileResponse(BUILDER_HTML, filename="viravpn-apk-builder.html", media_type="text/html")
 
+def invalidate_publish_cache():
+    _ver_cache.update(exp=0.0, body=None)
+    _apk_meta.update(sig=None, sha="", ok=False)
+
+def published_sha():
+    """SHA256 of the admin-published APK, checked against the stored digest."""
+    if APK_PATH.is_symlink() or not APK_PATH.is_file():
+        raise HTTPException(404)
+    st = APK_PATH.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    if _apk_meta["sig"] == sig:
+        if not _apk_meta["ok"]:
+            raise HTTPException(503, "فایل منتشرشده با checksum هم‌خوان نیست")
+        return _apk_meta["sha"]
+    try:
+        digest = updateguard.sha256_file(APK_PATH, updateguard.MAX_APK_BYTES)
+    except (OSError, ValueError):
+        _apk_meta.update(sig=sig, sha="", ok=False)
+        raise HTTPException(503, "فایل منتشرشده با checksum هم‌خوان نیست")
+    stored = str(db.get("app_sha256") or "").lower()
+    ok = updateguard.same_digest(digest, stored)
+    _apk_meta.update(sig=sig, sha=digest if ok else "", ok=ok)
+    if not ok:
+        raise HTTPException(503, "فایل منتشرشده با checksum هم‌خوان نیست")
+    return digest
+
+async def _chunks(data, size=65536):
+    for i in range(0, len(data), size):
+        yield data[i:i + size]
+
+async def _upload_bytes(req):
+    """Read one admin upload with a hard cap. Auth must already have succeeded."""
+    limit = updateguard.MAX_UPLOAD_BODY
+    declared = req.headers.get("content-length")
+    if declared is not None and (not declared.isdigit() or int(declared) > limit):
+        raise ValueError("size")
+    buf = bytearray()
+    async for chunk in req.stream():
+        if len(buf) + len(chunk) > limit:
+            raise ValueError("size")
+        buf += chunk
+    ctype = req.headers.get("content-type", "")
+    if "multipart/form-data" not in ctype:
+        raise ValueError("form")
+    parser = MultiPartParser(req.headers, _chunks(bytes(buf)), max_files=2, max_fields=4, max_part_size=64 * 1024)
+    try:
+        form = await parser.parse()
+    except MultiPartException:
+        raise ValueError("form") from None
+    upload = form.get("apk")
+    notes = str(form.get("notes") or "")
+    if upload is None or not hasattr(upload, "read"):
+        raise ValueError("form")
+    data = bytearray()
+    try:
+        while True:
+            piece = await upload.read(1024 * 1024)
+            if not piece:
+                break
+            if len(data) + len(piece) > updateguard.MAX_APK_BYTES:
+                raise ValueError("size")
+            data += piece
+    finally:
+        close = getattr(upload, "close", None)
+        if close:
+            res = close()
+            if hasattr(res, "__await__"):
+                await res
+    return bytes(data), notes
+
 @app.post("/admin/app/upload")
-async def app_upload(req: Request, apk: UploadFile = File(...), notes: str = Form("")):
-    need(req); data = await apk.read()
-    try: inf = apkinfo.info(data)
-    except Exception: return RedirectResponse("/admin/app?msg=فایل APK معتبر نیست", 303)
+async def app_upload(req: Request):
+    need(req)
+    try:
+        data, notes = await _upload_bytes(req)
+    except ValueError as e:
+        return redir("/admin/app", "حجم APK بیش از حد مجاز است" if str(e) == "size" else "فایل APK معتبر نیست")
+    try:
+        inf = apkinfo.info(data)
+    except Exception:
+        return redir("/admin/app", "فایل APK معتبر نیست")
     old = int(db.get("app_version_code") or 0)
     if inf.get("version_code", 0) <= old:
-        return RedirectResponse(f"/admin/app?msg=versionCode این فایل ({inf.get('version_code')}) باید از نسخه منتشرشده ({old}) بیشتر باشد", 303)
-    APK_PATH.write_bytes(data)
-    for k, v in {"app_version_code": inf.get("version_code", 0), "app_version_name": inf.get("version_name", ""),
-                 "app_sha256": hashlib.sha256(data).hexdigest(), "app_notes": notes.strip()}.items(): db.put(k, str(v))
-    return RedirectResponse("/admin/app?msg=نسخه " + str(inf.get("version_name")) + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند", 303)
+        return redir("/admin/app", "versionCode این فایل (%s) باید از نسخه منتشرشده (%s) بیشتر باشد" % (inf.get("version_code"), old))
+    digest = hashlib.sha256(data).hexdigest()
+    part = APK_PATH.with_name(APK_PATH.name + ".part")
+    with _pub_lock:
+        if part.is_symlink():
+            return redir("/admin/app", "مسیر فایل نامعتبر است")
+        part.write_bytes(data)
+        os.replace(part, APK_PATH)
+        for k, v in {"app_version_code": inf.get("version_code", 0), "app_version_name": inf.get("version_name", ""),
+                     "app_sha256": digest, "app_notes": updateguard.redact(notes.strip())[:4000]}.items():
+            db.put(k, str(v))
+        invalidate_publish_cache()
+    return redir("/admin/app", "نسخه " + str(inf.get("version_name")) + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند")
+
+def version_payload():
+    # Hash is cached by mtime. A changed file is rechecked before the old JSON is reused.
+    digest = published_sha()
+    sig = _apk_meta["sig"]
+    now = time.monotonic()
+    if _ver_cache["body"] is not None and _ver_cache.get("sig") == sig and now < _ver_cache["exp"]:
+        return _ver_cache["body"]
+    try:
+        code = int(db.get("app_version_code") or 0)
+    except (TypeError, ValueError):
+        code = 0
+    body = {"version_code": code,
+            "version_name": updateguard.redact(str(db.get("app_version_name") or ""))[:64],
+            "notes": updateguard.redact(str(db.get("app_notes") or ""))[:4000],
+            "sha256": digest, "url": "/download/latest.apk"}
+    _ver_cache.update(body=body, exp=now + 30, sig=sig)
+    return body
 
 @app.get("/app/version")
-def app_version():
-    """Public: the app compares version_code with its own and offers the update."""
-    if not APK_PATH.exists(): raise HTTPException(404)
-    return {"version_code": int(db.get("app_version_code") or 0), "version_name": db.get("app_version_name") or "",
-            "notes": db.get("app_notes") or "", "sha256": db.get("app_sha256") or "", "url": "/download/latest.apk"}
+def app_version(req: Request):
+    """Public metadata for the installed app. Same JSON shape as before; no credential is required."""
+    if not version_limiter.allow(updateguard.client_ip(req)):
+        too_many(60)
+    body = version_payload()
+    return JSONResponse(body, headers={"Cache-Control": "private, max-age=30", "X-Content-Type-Options": "nosniff"})
 
 @app.get("/download/latest.apk")
-def public_apk():
-    """Public link for customers to download the APK the admin published."""
-    if not APK_PATH.exists(): raise HTTPException(404)
-    return FileResponse(APK_PATH, filename="ViraVPN.apk", media_type="application/vnd.android.package-archive")
+def public_apk(req: Request):
+    """Stream the APK the admin published. Relative URL kept so current apps keep working."""
+    if not download_limiter.allow(updateguard.client_ip(req)):
+        too_many(60)
+    if not download_gate.try_enter():
+        too_many(30)
+    try:
+        published_sha()
+    except HTTPException:
+        download_gate.leave()
+        raise
+    headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+    return GuardedFileResponse(APK_PATH, filename="ViraVPN.apk", media_type="application/vnd.android.package-archive",
+                               headers=headers, on_done=download_gate.leave)
 
 @app.post("/admin/app/pull-template")
 def app_pull_template(req: Request):
     need(req)
-    try: m = "قالب نسخه " + updater.pull_template() + " دریافت و checksum تایید شد"
-    except Exception as e: m = "دریافت قالب ناموفق: " + str(e)
-    return RedirectResponse("/admin/app?msg=" + m, 303)
+    try:
+        m = "قالب نسخه " + updater.pull_template() + " دریافت و checksum تایید شد"
+    except Exception as e:
+        m = "دریافت قالب ناموفق: " + updateguard.redact(str(e))[:200]
+    return redir("/admin/app", m)
 
 @app.get("/admin/app/template.apk")
 def app_template(req: Request):
     need(req)
-    if not updater.TEMPLATE_PATH.exists(): raise HTTPException(404)
-    return FileResponse(updater.TEMPLATE_PATH, filename="ViraVPN-template.apk", media_type="application/vnd.android.package-archive")
+    path = updater.TEMPLATE_PATH
+    if path.is_symlink() or not path.is_file():
+        raise HTTPException(404)
+    stored = str(db.get("template_sha256") or "").lower()
+    if updateguard.sha256_ok(stored):
+        try:
+            got = updateguard.sha256_file(path, updateguard.MAX_RELEASE_BYTES)
+        except (OSError, ValueError):
+            raise HTTPException(503, "قالب با checksum هم‌خوان نیست")
+        if not updateguard.same_digest(got, stored):
+            raise HTTPException(503, "قالب با checksum هم‌خوان نیست")
+    return FileResponse(path, filename="ViraVPN-template.apk", media_type="application/vnd.android.package-archive")
 
 @app.get("/admin/about", response_class=HTMLResponse)
 def about(req: Request):
@@ -310,6 +482,8 @@ def about(req: Request):
 @app.post("/admin/update")
 def do_update(req: Request):
     need(req)
-    try: m = updater.run_update()
-    except Exception as e: m = "خطا: " + str(e)
-    return RedirectResponse("/admin/about?msg=" + m, 303)
+    try:
+        m = updater.run_update()
+    except Exception as e:
+        m = "خطا: " + updateguard.redact(str(e))[:200]
+    return redir("/admin/about", m)
