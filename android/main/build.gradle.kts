@@ -36,8 +36,8 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 300
-        versionName = "0.3.0"
+        versionCode = 301
+        versionName = "0.3.1"
         applicationId = (project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
         manifestPlaceholders["viraAppName"] = (project.findProperty("viraAppName") ?: "ویرا وی‌پی‌ان").toString()
         buildConfigField("String", "VIRA_BACKEND", "\"" + (project.findProperty("viraBackendUrl") ?: "https://vpn.example.com").toString() + "\"")
