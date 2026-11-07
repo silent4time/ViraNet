@@ -50,8 +50,10 @@ class MainActivity : Activity(), VpnStatus.StateListener {
         c.addView(card(tv(title(), 18f, true), tv("نسخه نصب‌شده: " + fa(Updater.currentName(this)) + " (" + fa(Updater.currentCode(this)) + ")")))
         gap(c); val st = tv("در حال بررسی نسخه جدید…"); c.addView(st)
         thread {
-            val u = try { Updater.check(this, force = true) } catch (e: Exception) { null }
+            var err: String? = null
+            val u = try { Updater.check(this, force = true) } catch (e: Exception) { err = e.message ?: "بررسی نسخه ناموفق بود"; null }
             runOnUiThread {
+                if (err != null) { st.text = err; return@runOnUiThread }
                 if (u == null) { st.text = "شما آخرین نسخه را دارید ✅"; return@runOnUiThread }
                 st.text = "نسخه جدید " + fa(u.name) + " آماده است" + (if (u.notes.isNotBlank()) "\n\n" + u.notes else "")
                 gap(c)

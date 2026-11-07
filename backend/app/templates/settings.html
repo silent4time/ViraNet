@@ -2,7 +2,10 @@
 <div class="card"><h3>اپلیکیشن</h3><label>نام اپ</label><input name="app_name" value="{{s.app_name}}">
 <label>شناسه بسته (package) — فقط برای ساخت قالب از سورس؛ سازنده آفلاین آن را تغییر نمی‌دهد</label><input name="app_package" dir="ltr" value="{{s.app_package}}">
 <label>آدرس عمومی همین بک‌اند (در سازنده آفلاین داخل APK قرار می‌گیرد)</label><input name="backend_public_url" dir="ltr" value="{{s.backend_public_url}}">
-<label>توکن GitHub برای بررسی/دریافت ریلیزها (خالی = از /etc/viravpn/token)</label><input name="github_token" dir="ltr" type="password" value="{{s.github_token}}">
+<label>توکن GitHub برای بررسی/دریافت ریلیز {% if s.github_token_set %}(ذخیره شده؛ خالی بگذارید تا تغییر نکند){% else %}(خالی = استفاده از فایل سرور){% endif %}</label>
+<input name="github_token" dir="ltr" type="password" autocomplete="new-password" value="">
+{% if s.github_token_set %}<label><input type="checkbox" name="clear_github_token" value="1" style="width:auto"> حذف توکن ذخیره‌شده در پنل</label>{% endif %}
+<p>توکن را Fine-grained بسازید، فقط برای همین ریپو، با دسترسی Contents فقط خواندنی. این پنل سطح دسترسی واقعی توکن را از GitHub اثبات نمی‌کند. ترجیح با فایل <span dir="ltr">/etc/viravpn/token</span> با دسترسی ۶۰۰ یا ۴۰۰ است (فایل معمولی، نه لینک). توکن داخل APK، سازنده، پاسخ عمومی، لاگ و آدرس ریدایرکت قرار نمی‌گیرد.</p>
 <label>لینک دانلود APK قالب</label><input name="template_apk_url" dir="ltr" value="{{s.template_apk_url}}">
 <label>آیکون اپ (PNG مربعی ۵۱۲×۵۱۲)</label><input type="file" name="app_icon" accept="image/png">
 <label>متن پشتیبانی</label><textarea name="support_text">{{s.support_text}}</textarea></div>
@@ -12,7 +15,7 @@
 <option value="telegram" {{'selected' if s.bot_platform=='telegram'}}>تلگرام</option><option value="bale" {{'selected' if s.bot_platform=='bale'}}>بله</option></select>
 <label>توکن ربات</label><input name="bot_token" dir="ltr" value="{{s.bot_token}}"><label>شناسه چت مدیر (chat id)</label><input name="admin_chat_id" dir="ltr" value="{{s.admin_chat_id}}"></div>
 <div class="card"><h3>درگاه NV Panel</h3><label>آدرس درگاه</label><input name="gateway_url" dir="ltr" value="{{s.gateway_url}}">
-<label>توکن API درگاه {% if s.gateway_token %}(تنظیم شده؛ خالی بگذارید تا تغییر نکند){% endif %}</label><input name="gateway_token" dir="ltr" type="password">
+<label>توکن API درگاه {% if s.gateway_token_set %}(تنظیم شده؛ خالی بگذارید تا تغییر نکند){% endif %}</label><input name="gateway_token" dir="ltr" type="password" autocomplete="new-password">
 <label>گروه پیش‌فرض برای محصولات بدون نگاشت</label><select name="default_group">{% for g in groups %}<option value="{{g.code}}" {{'selected' if s.default_group==g.code}}>{{g.title}}</option>{% endfor %}</select></div>
 </div><button>ذخیره تنظیمات</button></form><br>
 <form class="i" method="post" action="/admin/test/gateway"><button>تست اتصال درگاه</button></form>

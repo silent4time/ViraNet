@@ -6,7 +6,8 @@ from . import db
 
 def _c():
     url = db.get("gateway_url").rstrip("/")
-    return httpx.Client(base_url=url, timeout=120,
+    # trust_env is off so an ambient HTTP(S)_PROXY cannot see the gateway token.
+    return httpx.Client(base_url=url, timeout=120, trust_env=False,
                         headers={"Authorization": f"Bearer {db.get('gateway_token')}"})
 
 def _j(r):

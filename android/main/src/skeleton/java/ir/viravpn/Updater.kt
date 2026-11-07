@@ -15,10 +15,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** In-app update: the backend publishes the APK (GitHub token never in the app). */
+/** In-app update. The GitHub token is never in the app; downloads stay on the configured backend. */
 object Updater {
     data class Info(val code: Long, val name: String, val notes: String, val url: String, val sha256: String)
     private const val TTL = 6 * 3600 * 1000L
+    private const val MAX_APK = 100L * 1024 * 1024
+    private const val MAX_META = 64 * 1024
 
     fun currentCode(c: Context): Long { val p = c.packageManager.getPackageInfo(c.packageName, 0)
         return if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong() }
@@ -29,14 +31,16 @@ object Updater {
         val sp = c.getSharedPreferences("vira", 0)
         var txt = sp.getString("upd_json", null)
         if (force || txt == null || System.currentTimeMillis() - sp.getLong("upd_at", 0) > TTL) {
-            txt = try { val h = URL(Config.backendUrl + "/app/version").openConnection() as HttpURLConnection
-                h.connectTimeout = 15000; h.readTimeout = 20000
-                if (h.responseCode != 200) return null; h.inputStream.bufferedReader().readText() } catch (e: Exception) { if (force) throw e; return null }
+            txt = try { readVersion() } catch (e: Exception) { if (force) throw e; return null }
             sp.edit().putString("upd_json", txt).putLong("upd_at", System.currentTimeMillis()).apply()
         }
-        val j = JSONObject(txt!!)
+        val j = try { JSONObject(txt!!) } catch (e: Exception) {
+            sp.edit().remove("upd_json").remove("upd_at").apply()
+            if (force) throw Exception("پاسخ نسخه نامعتبر است")
+            return null
+        }
         val i = Info(j.optLong("version_code"), j.optString("version_name"), j.optString("notes"),
-            j.optString("url").let { if (it.startsWith("http")) it else Config.backendUrl + it }, j.optString("sha256"))
+            j.optString("url"), j.optString("sha256"))
         return if (i.code > currentCode(c)) i else null
     }
 
@@ -59,16 +63,116 @@ object Updater {
             c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             throw Exception("اجازه نصب از این برنامه را بدهید و دوباره «به‌روزرسانی» را بزنید")
         }
-        val dir = File(c.cacheDir, "updates").apply { mkdirs() }; val f = File(dir, "update.apk")
-        val h = URL(u.url).openConnection() as HttpURLConnection; h.connectTimeout = 15000; h.readTimeout = 60000
-        if (h.responseCode != 200) throw Exception("دانلود ناموفق بود (${h.responseCode})")
-        val md = MessageDigest.getInstance("SHA-256")
-        h.inputStream.use { i -> f.outputStream().use { o -> val buf = ByteArray(65536)
-            while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n); o.write(buf, 0, n) } } }
-        val got = md.digest().joinToString("") { "%02x".format(it) }
-        if (u.sha256.isNotBlank() && !got.equals(u.sha256, true)) { f.delete(); throw Exception("فایل دانلودشده سالم نیست (checksum)") }
+        if (!u.sha256.matches(Regex("^[0-9a-fA-F]{64}$"))) throw Exception("اطلاعات به‌روزرسانی ناقص است")
+        val dir = File(c.cacheDir, "updates").apply { mkdirs() }
+        val f = File(dir, "update.apk")
+        var conn: HttpURLConnection? = null
+        try {
+            var current = safeUrl(u.url, "/download/")
+            var redirects = 0
+            while (true) {
+                val h = current.openConnection() as HttpURLConnection
+                conn = h
+                h.instanceFollowRedirects = false
+                h.connectTimeout = 15000
+                h.readTimeout = 60000
+                h.setRequestProperty("Accept", "application/vnd.android.package-archive")
+                val code = h.responseCode
+                if (code in 300..399) {
+                    val loc = h.getHeaderField("Location") ?: throw Exception("دانلود ناموفق بود")
+                    h.disconnect()
+                    if (++redirects > 3) throw Exception("دانلود ناموفق بود")
+                    current = safeUrl(resolve(current, loc), "/download/")
+                    continue
+                }
+                if (code != 200) throw Exception("دانلود ناموفق بود ($code)")
+                val md = MessageDigest.getInstance("SHA-256")
+                var total = 0L
+                h.inputStream.use { i -> f.outputStream().use { o ->
+                    val buf = ByteArray(65536)
+                    while (true) {
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_APK) throw Exception("فایل به‌روزرسانی بیش از حد بزرگ است")
+                        md.update(buf, 0, n)
+                        o.write(buf, 0, n)
+                    }
+                } }
+                val got = md.digest().joinToString("") { "%02x".format(it) }
+                if (!got.equals(u.sha256, true)) throw Exception("فایل دانلودشده سالم نیست (checksum)")
+                break
+            }
+        } catch (e: Exception) {
+            f.delete()
+            throw e
+        } finally { conn?.disconnect() }
         val uri = FileProvider.getUriForFile(c, c.packageName + ".viraupdate", f)
         c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun readVersion(): String {
+        var current = safeUrl("/app/version", "/app/version")
+        var conn: HttpURLConnection? = null
+        var redirects = 0
+        try {
+            while (true) {
+                val h = current.openConnection() as HttpURLConnection
+                conn = h
+                h.instanceFollowRedirects = false
+                h.connectTimeout = 15000
+                h.readTimeout = 20000
+                h.setRequestProperty("Accept", "application/json")
+                val code = h.responseCode
+                if (code in 300..399) {
+                    val loc = h.getHeaderField("Location") ?: throw Exception("بررسی نسخه ناموفق بود")
+                    h.disconnect()
+                    if (++redirects > 2) throw Exception("بررسی نسخه ناموفق بود")
+                    current = safeUrl(resolve(current, loc), "/app/version")
+                    continue
+                }
+                if (code != 200) throw Exception("بررسی نسخه ناموفق بود ($code)")
+                val out = java.io.ByteArrayOutputStream()
+                h.inputStream.use { i ->
+                    val buf = ByteArray(4096)
+                    while (out.size() <= MAX_META) {
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        if (out.size() + n > MAX_META) throw Exception("پاسخ نسخه بیش از حد بزرگ است")
+                        out.write(buf, 0, n)
+                    }
+                }
+                return out.toString(Charsets.UTF_8.name())
+            }
+        } finally { conn?.disconnect() }
+    }
+
+    /** Same host as the baked-in backend. http may upgrade to https; the reverse is rejected. */
+    private fun safeUrl(raw: String, pathNeed: String): URL {
+        val base = URL(Config.backendUrl.trimEnd('/') + "/")
+        val abs = if (raw.startsWith("https://") || raw.startsWith("http://")) URL(raw) else URL(base, raw)
+        if (abs.userInfo != null) throw Exception("آدرس دانلود نامعتبر است")
+        val upgrade = base.protocol == "http" && abs.protocol == "https"
+        if (!abs.host.equals(base.host, true) || !(abs.protocol.equals(base.protocol, true) || upgrade))
+            throw Exception("آدرس دانلود نامعتبر است")
+        val port = if (abs.port == -1) abs.defaultPort else abs.port
+        val bport = if (base.port == -1) base.defaultPort else base.port
+        if (port != bport && !(upgrade && port == 443)) throw Exception("آدرس دانلود نامعتبر است")
+        val path = abs.path ?: ""
+        val low = path.lowercase()
+        if (pathNeed == "/app/version") {
+            val basePath = base.path.trimEnd('/')
+            if (path.trimEnd('/') != basePath + "/app/version") throw Exception("آدرس دانلود نامعتبر است")
+        } else if (!path.startsWith(base.path.trimEnd('/') + "/download/")) {
+            throw Exception("آدرس دانلود نامعتبر است")
+        }
+        if (low.contains("..") || low.contains("%2e") || low.contains("\\") || low.contains("%5c"))
+            throw Exception("آدرس دانلود نامعتبر است")
+        return abs
+    }
+
+    private fun resolve(base: URL, loc: String): String {
+        return if (loc.startsWith("https://") || loc.startsWith("http://") || loc.startsWith("/")) loc else URL(base, loc).toString()
     }
 }

@@ -13,7 +13,9 @@ die(){ echo -e "${R}✘ $*${N}"; exit 1; }
 [ "$(id -u)" = 0 ] || die "با کاربر root اجرا کنید (sudo -i)"
 
 load(){ DOMAIN=""; PORT=8100; EMAIL=""; GATEWAY_URL="http://127.0.0.1:8090"; GH_TOKEN="${GH_TOKEN:-}"; WEB="";
-  [ -f "$CONF" ] && . "$CONF"; [ -f "$ETC/token" ] && [ -z "${GH_TOKEN}" ] && GH_TOKEN=$(cat "$ETC/token"); true; }
+  [ -f "$CONF" ] && . "$CONF"; token_file_ok
+  if [ -z "${GH_TOKEN}" ] && [ -f "$ETC/token" ] && [ ! -L "$ETC/token" ]; then GH_TOKEN=$(cat "$ETC/token"); token_shape_ok; fi
+  true; }
 save(){ mkdir -p "$ETC"; cat >"$CONF" <<C
 DOMAIN="$DOMAIN"
 PORT="$PORT"
@@ -21,25 +23,110 @@ EMAIL="$EMAIL"
 GATEWAY_URL="$GATEWAY_URL"
 WEB="$WEB"
 C
-  if [ -n "$GH_TOKEN" ]; then umask 077; echo "$GH_TOKEN" >"$ETC/token"; fi; chmod 600 "$ETC"/* ; }
+  if [ -n "${GH_TOKEN:-}" ]; then token_shape_ok; umask 077; printf '%s\n' "$GH_TOKEN" >"$ETC/token"; fi
+  chmod 600 "$ETC"/* 2>/dev/null || true; }
 ask(){ local v; read -r -p "$1 [$2]: " v </dev/tty || true; echo "${v:-$2}"; }
 
 # ------------------------------------------------------------ code
-latest_tag(){ local a=(); [ -n "$GH_TOKEN" ] && a=(-H "Authorization: Bearer $GH_TOKEN")
-  curl -fsSL "${a[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-    | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true; }
+# توکن فقط Fine-grained برای همین ریپو و Contents: Read-only توصیه می‌شود.
+# این اسکریپت سطح دسترسی واقعی توکن را از GitHub اثبات نمی‌کند.
+token_file_ok(){
+  local f="$ETC/token"
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
+  if [ -L "$f" ]; then die "فایل توکن نباید لینک نمادین باشد ($f)"; fi
+  local mode; mode=$(stat -c '%a' "$f" 2>/dev/null || echo bad)
+  case "$mode" in
+    600|400) ;;
+    *) die "دسترسی $f باید 600 یا 400 باشد (اکنون: $mode). chmod 600 '$f'" ;;
+  esac
+}
+token_shape_ok(){
+  [ -z "${GH_TOKEN:-}" ] && return 0
+  [[ "$GH_TOKEN" =~ ^[A-Za-z0-9_]{10,300}$ ]] || die "قالب توکن GitHub نامعتبر است"
+}
+repo_ok(){
+  [[ "$REPO" =~ ^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$ ]] || die "نام ریپو نامعتبر است"
+  local o="${REPO%%/*}" n="${REPO##*/}"
+  if [ "$o" = "." ] || [ "$o" = ".." ] || [ "$n" = "." ] || [ "$n" = ".." ]; then die "نام ریپو نامعتبر است"; fi
+  case "$o$n" in *..*) die "نام ریپو نامعتبر است";; esac
+}
+# توکن داخل آدرس git یا آرگومان‌های فرآیند قرار نمی‌گیرد.
+git_with_token(){
+  if [ -z "${GH_TOKEN:-}" ]; then "$@"; return; fi
+  token_shape_ok
+  local ask rc
+  ask=$(mktemp)
+  chmod 700 "$ask"
+  GH_TOKEN="$GH_TOKEN" ASK_PATH="$ask" python3 - <<'PY' || { rm -f "$ask"; die "آماده‌سازی دریافت سورس ناموفق بود"; }
+import os, shlex, stat
+tok = os.environ.get("GH_TOKEN", "")
+path = os.environ["ASK_PATH"]
+if not tok or any(c in tok for c in "\r\n\x00"):
+    raise SystemExit(1)
+script = (
+    "#!/bin/sh\n"
+    "case \"$1\" in\n"
+    "  *sername*) printf '%s\\n' 'x-access-token' ;;\n"
+    "  *) printf '%s\\n' " + shlex.quote(tok) + " ;;\n"
+    "esac\n"
+)
+with open(path, "w", encoding="utf-8") as fh:
+    fh.write(script)
+os.chmod(path, stat.S_IRWXU)
+PY
+  env -u GH_TOKEN GIT_ASKPASS="$ask" GIT_TERMINAL_PROMPT=0 "$@" && rc=0 || rc=$?
+  rm -f "$ask"
+  return "$rc"
+}
+latest_tag(){
+  repo_ok; token_shape_ok
+  local cfg out
+  cfg=$(mktemp)
+  chmod 600 "$cfg"
+  python3 - "$cfg" "$REPO" "${GH_TOKEN:-}" <<'PY' || { rm -f "$cfg"; die "آماده‌سازی درخواست نسخه ناموفق بود"; }
+import sys
+cfg, repo, tok = sys.argv[1], sys.argv[2], sys.argv[3]
+allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+if tok and (len(tok) < 10 or len(tok) > 300 or any(c not in allowed for c in tok)):
+    raise SystemExit(1)
+owner, _, name = repo.partition("/")
+if not name or "/" in name or ".." in owner or ".." in name or owner in (".", "..") or name in (".", ".."):
+    raise SystemExit(1)
+lines = [
+    "silent", "show-error", "fail",
+    "header = \"Accept: application/vnd.github+json\"",
+    "header = \"User-Agent: viravpn-updater\"",
+    "header = \"X-GitHub-Api-Version: 2022-11-28\"",
+]
+if tok:
+    lines.append('header = "Authorization: Bearer %s"' % tok)
+lines.append('url = "https://api.github.com/repos/%s/releases/latest"' % repo)
+open(cfg, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+PY
+  out=$(curl --proto '=https' --proto-redir '=https' --max-redirs 0 --config "$cfg" 2>/dev/null \
+    | python3 -c 'import sys,json
+try:
+    print((json.load(sys.stdin) or {}).get("tag_name") or "")
+except Exception:
+    print("")' || true)
+  rm -f "$cfg"
+  printf '%s' "$out"
+}
 fetch(){
   local ref="${1:-$BRANCH}"
+  repo_ok
   local url="https://github.com/$REPO.git"
-  [ -n "$GH_TOKEN" ] && url="https://x-access-token:${GH_TOKEN}@github.com/$REPO.git"
   if [ -d "$SRC/.git" ]; then
-    git -C "$SRC" remote set-url origin "$url"; git -C "$SRC" fetch -q --depth 1 origin "$ref" || die "دریافت $ref ناموفق بود"; git -C "$SRC" reset -q --hard FETCH_HEAD
+    git -C "$SRC" remote set-url origin "$url"
+    git_with_token git -c credential.helper= -C "$SRC" fetch -q --depth 1 origin "$ref" || die "دریافت $ref ناموفق بود"
+    git -C "$SRC" reset -q --hard FETCH_HEAD
   else
-    rm -rf "$SRC"; git clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$SRC" || die "دریافت سورس ناموفق بود (GH_TOKEN درست است؟)"
+    rm -rf "$SRC"
+    git_with_token git -c credential.helper= clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$SRC" || die "دریافت سورس ناموفق بود (توکن را بررسی کنید)"
     git -C "$SRC" sparse-checkout set backend tools install.sh README-fa.md VERSION CHANGELOG-fa.md
   fi
-  git -C "$SRC" remote set-url origin "https://github.com/$REPO.git"   # token not stored in .git/config
-  install -m 755 "$SRC/install.sh" "$CLI"; ok "سورس دریافت شد: $ref — نسخه $(cat "$SRC/VERSION" 2>/dev/null)"
+  git -C "$SRC" remote set-url origin "$url"   # token not stored in .git/config
+  install -m 755 "$SRC/install.sh" "$CLI"; ok "سورس دریافت شد: $ref — نسخه $(cat "$SRC/VERSION" 2>/dev/null || echo '?')"
 }
 pydeps(){ [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"; "$VENV/bin/pip" -q install --upgrade pip; "$VENV/bin/pip" -q install -r "$SRC/backend/requirements.txt"; ok "پکیج‌های پایتون نصب شد"; }
 setkv(){ VIRA_DATA_DIR=$DATA "$VENV/bin/python" - "$@" <<'P'
