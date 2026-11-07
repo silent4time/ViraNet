@@ -90,6 +90,14 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(updateguard.UrlRejected):
                 updateguard.validate_redirect(base, bad, REPO)
 
+    def test_legacy_database_name_is_kept(self):
+        from app import db
+        legacy = pathlib.Path(tempfile.mkdtemp())
+        (legacy / "viravpn.db").write_bytes(b"")
+        self.assertEqual(db._resolve_db_path(legacy).name, "viravpn.db")
+        fresh = pathlib.Path(tempfile.mkdtemp())
+        self.assertEqual(db._resolve_db_path(fresh).name, "viranet.db")
+
     def test_sums_parser(self):
         digest = "ab" * 32
         text = "%s *ViraVPN-template.apk\n%s  other.bin\n" % (digest, "cd" * 32)
@@ -278,6 +286,13 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertIn("600", info["error"])
         self.assertNotIn(TOKEN, info["error"])
+
+    def test_old_template_asset_name_still_resolves(self):
+        digest = "ab" * 32
+        got, name = updater._template_digest("%s  ViraVPN-template.apk\n" % digest)
+        self.assertEqual((got, name), (digest, "ViraVPN-template.apk"))
+        got, name = updater._template_digest("%s  viranet-template.apk\n" % digest)
+        self.assertEqual((got, name), (digest, "viranet-template.apk"))
 
     def test_shell_command_is_quoted(self):
         cmd = updater.update_shell("/tmp/evil; touch pwned", "/tmp/log; id")

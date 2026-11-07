@@ -1,4 +1,4 @@
-package ir.viravpn
+package ir.viranet
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,7 +15,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** In-app update. The GitHub token is never in the app; downloads stay on the configured backend. */
+/** In-app update for viranet. The GitHub token is never in the app; downloads stay on the configured backend. */
 object Updater {
     data class Info(val code: Long, val name: String, val notes: String, val url: String, val sha256: String)
     private const val TTL = 6 * 3600 * 1000L

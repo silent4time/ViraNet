@@ -5,7 +5,7 @@
 <label>توکن GitHub برای بررسی/دریافت ریلیز {% if s.github_token_set %}(ذخیره شده؛ خالی بگذارید تا تغییر نکند){% else %}(خالی = استفاده از فایل سرور){% endif %}</label>
 <input name="github_token" dir="ltr" type="password" autocomplete="new-password" value="">
 {% if s.github_token_set %}<label><input type="checkbox" name="clear_github_token" value="1" style="width:auto"> حذف توکن ذخیره‌شده در پنل</label>{% endif %}
-<p>توکن را Fine-grained بسازید، فقط برای همین ریپو، با دسترسی Contents فقط خواندنی. این پنل سطح دسترسی واقعی توکن را از GitHub اثبات نمی‌کند. ترجیح با فایل <span dir="ltr">/etc/viravpn/token</span> با دسترسی ۶۰۰ یا ۴۰۰ است (فایل معمولی، نه لینک). توکن داخل APK، سازنده، پاسخ عمومی، لاگ و آدرس ریدایرکت قرار نمی‌گیرد.</p>
+<p>توکن را Fine-grained بسازید، فقط برای همین ریپو، با دسترسی Contents فقط خواندنی. این پنل سطح دسترسی واقعی توکن را از GitHub اثبات نمی‌کند. ترجیح با فایل <span dir="ltr">/etc/viranet/token</span> است؛ فایل قبلی <span dir="ltr">/etc/viravpn/token</span> هم خوانده می‌شود. دسترسی باید ۶۰۰ یا ۴۰۰ باشد (فایل معمولی، نه لینک). توکن داخل APK، سازنده، پاسخ عمومی، لاگ و آدرس ریدایرکت قرار نمی‌گیرد.</p>
 <label>لینک دانلود APK قالب</label><input name="template_apk_url" dir="ltr" value="{{s.template_apk_url}}">
 <label>آیکون اپ (PNG مربعی ۵۱۲×۵۱۲)</label><input type="file" name="app_icon" accept="image/png">
 <label>متن پشتیبانی</label><textarea name="support_text">{{s.support_text}}</textarea></div>

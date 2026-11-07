@@ -1,4 +1,4 @@
-package ir.viravpn
+package ir.viranet
 
 import android.content.ComponentName
 import android.content.Context
@@ -23,7 +23,7 @@ object Vpn {
         p.mUsername = user
         p.mPassword = pass
         ProfileManager.setTemporaryProfile(ctx, p)
-        VPNLaunchHelper.startOpenVpn(p, ctx.applicationContext, "ViraVPN", true)
+        VPNLaunchHelper.startOpenVpn(p, ctx.applicationContext, "viranet", true)
     }
 
     fun stop(ctx: Context) {

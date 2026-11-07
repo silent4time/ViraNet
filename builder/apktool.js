@@ -1,4 +1,4 @@
-/* ViraVPN offline APK patcher + signer (v1 JAR + APK Signature Scheme v2).
+/* viranet offline APK patcher + signer (v1 JAR + APK Signature Scheme v2).
    Pure JS, WebCrypto + Compression Streams only; runs in modern browsers (file://) and Node 18+.
    Spec refs: https://source.android.com/docs/security/features/apksigning/v2 ,
    JAR spec (signed JAR file), PKCS#7 RFC 2315, X.509 RFC 5280. */
@@ -173,9 +173,10 @@ async function generateKey(cn) {
   const sig = await rsaSign(kp.privateKey, tbs);
   const cert = SEQ(tbs, ALG(SHA256RSA), der(3, concat([new Uint8Array([0]), sig])));
   const pkcs8 = new Uint8Array(await subtle.exportKey('pkcs8', kp.privateKey));
-  return { format: 'viravpn-signing-key-v1', cn, created: new Date().toISOString(), pkcs8: b64(pkcs8), cert: b64(cert) };
+  return { format: 'viranet-signing-key-v1', cn, created: new Date().toISOString(), pkcs8: b64(pkcs8), cert: b64(cert) };
 }
 async function importKey(k) {
+  if (k.format !== 'viranet-signing-key-v1' && k.format !== 'viravpn-signing-key-v1') throw new Error('فایل کلید معتبر نیست');
   const priv = await subtle.importKey('pkcs8', unb64(k.pkcs8), RSAPARAMS, false, ['sign']);
   const cert = unb64(k.cert);
   const tbs = derChildren(derChildren(cert)[0].body)[0].body; const f = derChildren(tbs);
@@ -189,7 +190,7 @@ function mfLine(s) { const b = te.encode(s); if (b.length <= 70) return s + '\r\
   let out = '', cur = s; out += td.decode(te.encode(cur).subarray(0, 70)) + '\r\n'; let rest = te.encode(cur).subarray(70);
   while (rest.length) { out += ' ' + td.decode(rest.subarray(0, 69)) + '\r\n'; rest = rest.subarray(69); } return out; }
 async function v1Files(entries, key) {
-  let mf = 'Manifest-Version: 1.0\r\nCreated-By: ViraVPN offline builder\r\n\r\n';
+  let mf = 'Manifest-Version: 1.0\r\nCreated-By: viranet offline builder\r\n\r\n';
   let sfE = '';
   for (const en of entries) {
     const d = b64(await sha256(await entryData(en)));
@@ -197,8 +198,8 @@ async function v1Files(entries, key) {
     mf += sec; sfE += mfLine('Name: ' + en.name) + 'SHA-256-Digest: ' + b64(await sha256(te.encode(sec))) + '\r\n\r\n';
   }
   const mfB = te.encode(mf);
-  const mainSec = te.encode('Manifest-Version: 1.0\r\nCreated-By: ViraVPN offline builder\r\n\r\n');
-  const sf = te.encode('Signature-Version: 1.0\r\nCreated-By: ViraVPN offline builder\r\nSHA-256-Digest-Manifest: ' + b64(await sha256(mfB)) +
+  const mainSec = te.encode('Manifest-Version: 1.0\r\nCreated-By: viranet offline builder\r\n\r\n');
+  const sf = te.encode('Signature-Version: 1.0\r\nCreated-By: viranet offline builder\r\nSHA-256-Digest-Manifest: ' + b64(await sha256(mfB)) +
     '\r\nSHA-256-Digest-Manifest-Main-Attributes: ' + b64(await sha256(mainSec)) + '\r\nX-Android-APK-Signed: 2\r\n\r\n' + sfE);
   const sig = await rsaSign(key.priv, sf);
   const signerInfo = SEQ(INT(1), SEQ(key.issuer, key.serial), ALG(SHA256), ALG(RSA), der(4, sig));
@@ -237,7 +238,7 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   const byName = Object.fromEntries(entries.map(e => [e.name, e]));
   // config.json
   const cfgE = byName['assets/config.json'];
-  if (!cfgE) throw new Error('این APK قالب ویرا نیست (assets/config.json ندارد)');
+  if (!cfgE) throw new Error('این APK قالب viranet نیست (assets/config.json ندارد)');
   const cfg = JSON.parse(td.decode(await entryData(cfgE)));
   const oldName = cfg.app_name;
   Object.assign(cfg, opts.config || {});
