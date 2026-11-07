@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -24,7 +25,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-class MainActivity : Activity(), VpnStatus.StateListener {
+class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountListener {
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vira", Context.MODE_PRIVATE) }
     private lateinit var font: Typeface
@@ -37,10 +38,25 @@ class MainActivity : Activity(), VpnStatus.StateListener {
     private val paper = Color.parseColor("#F4F7FB")
     private val line = Color.parseColor("#E3E8EE")
     private var pending: JSONObject? = null
+    private var selectedId = -1
     private var selectedName: String? = null
     private var stopping = false
     private var vpnState: ConnectionStatus = ConnectionStatus.LEVEL_NOTCONNECTED
     private var stateText: TextView? = null
+    private var circleView: TextView? = null
+    private var speedInView: TextView? = null
+    private var speedOutView: TextView? = null
+    private var totalInView: TextView? = null
+    private var totalOutView: TextView? = null
+    private var tunnelView: TextView? = null
+    private var sampleIn = -1L
+    private var sampleOut = -1L
+    private var sampleAt = 0L
+    private var downBps = -1.0
+    private var upBps = -1.0
+    private var totalIn = -1L
+    private var totalOut = -1L
+    private var tunnelIp: String? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -55,8 +71,16 @@ class MainActivity : Activity(), VpnStatus.StateListener {
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("vira_about", false)) showAbout() }
 
-    override fun onResume() { super.onResume(); VpnStatus.addStateListener(this) }
-    override fun onPause() { VpnStatus.removeStateListener(this); super.onPause() }
+    override fun onResume() {
+        super.onResume()
+        VpnStatus.addStateListener(this)
+        VpnStatus.addByteCountListener(this)
+    }
+    override fun onPause() {
+        VpnStatus.removeByteCountListener(this)
+        VpnStatus.removeStateListener(this)
+        super.onPause()
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun fa(n: Any?) = n.toString().map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString("")
@@ -203,8 +227,6 @@ class MainActivity : Activity(), VpnStatus.StateListener {
         }, { e -> if (e.contains("اشتباه")) showLogin(e) })
     }
 
-    private fun busy(): Boolean = selectedName != null && !stopping && vpnState != ConnectionStatus.LEVEL_NOTCONNECTED
-            && vpnState != ConnectionStatus.LEVEL_AUTH_FAILED
     private fun stateLabel(): String = when {
         stopping -> "در حال قطع"
         vpnState == ConnectionStatus.LEVEL_CONNECTED -> "متصل" + (selectedName?.let { " به $it" } ?: "")
@@ -215,7 +237,138 @@ class MainActivity : Activity(), VpnStatus.StateListener {
         else -> "قطع"
     }
 
+    private var circleName = ""
+    private var circleOvpn = ""
+
+    private fun metricValue() = tv("—", 16f, true).apply { textDirection = View.TEXT_DIRECTION_LTR }
+    private fun pair(aTitle: String, a: TextView, bTitle: String, b: TextView) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        fun col(title: String, value: TextView) = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tv(title, 12f, false, muted))
+            addView(value)
+        }
+        addView(col(aTitle, a), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(Space(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
+        addView(col(bTitle, b), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
+    private fun flagOf(code: String): String {
+        val c = code.trim().uppercase()
+        if (!c.matches(Regex("[A-Z]{2}"))) return "🌐"
+        val base = 0x1F1E6
+        return String(Character.toChars(base + c[0].code - 'A'.code)) + String(Character.toChars(base + c[1].code - 'A'.code))
+    }
+    private fun rateText(bps: Double): String {
+        if (bps < 0 || bps.isNaN()) return "—"
+        return when {
+            bps >= 1024 * 1024 -> fa(String.format(java.util.Locale.US, "%.1f", bps / (1024 * 1024))) + " مگابایت/ث"
+            bps >= 1024 -> fa(String.format(java.util.Locale.US, "%.1f", bps / 1024)) + " کیلوبایت/ث"
+            else -> fa(String.format(java.util.Locale.US, "%.0f", bps)) + " بایت/ث"
+        }
+    }
+    private fun totalText(n: Long): String {
+        if (n < 0) return "—"
+        return when {
+            n >= 1024L * 1024 * 1024 -> fa(String.format(java.util.Locale.US, "%.2f", n / (1024.0 * 1024 * 1024))) + " گیگابایت"
+            n >= 1024L * 1024 -> fa(String.format(java.util.Locale.US, "%.1f", n / (1024.0 * 1024))) + " مگابایت"
+            n >= 1024 -> fa(String.format(java.util.Locale.US, "%.0f", n / 1024.0)) + " کیلوبایت"
+            else -> fa(n) + " بایت"
+        }
+    }
+    private fun looksLikeIp(s: String): Boolean {
+        val v4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(s) ?: return s.count { it == ':' } >= 2 &&
+            s.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' }
+        return v4.groupValues.drop(1).all { it.toInt() in 0..255 }
+    }
+    private fun tunnelFromState(state: String?, msg: String?): String? {
+        if (state != "CONNECTED") return null
+        val parts = (msg ?: "").split(',')
+        if (parts.size < 2) return null
+        val local = parts[1].trim()
+        return if (looksLikeIp(local)) local else null
+    }
+    private fun serverById(servers: JSONArray, id: Int): JSONObject? {
+        for (i in 0 until servers.length()) {
+            val s = servers.optJSONObject(i) ?: continue
+            if (s.optInt("id") == id) return s
+        }
+        return null
+    }
+    private fun ensureSelection(servers: JSONArray) {
+        if (serverById(servers, selectedId) != null) return
+        if (selectedName != null) {
+            for (i in 0 until servers.length()) {
+                val s = servers.optJSONObject(i) ?: continue
+                if (s.optString("name") == selectedName) { selectedId = s.optInt("id"); return }
+            }
+        }
+        for (i in 0 until servers.length()) {
+            val s = servers.optJSONObject(i) ?: continue
+            if (s.optString("ovpn").isNotBlank()) { selectedId = s.optInt("id"); return }
+        }
+        selectedId = servers.optJSONObject(0)?.optInt("id") ?: -1
+    }
+    private fun sessionOn(name: String): Boolean {
+        if (name.isBlank() || selectedName != name) return false
+        if (stopping) return true
+        return vpnState != ConnectionStatus.LEVEL_NOTCONNECTED && vpnState != ConnectionStatus.LEVEL_AUTH_FAILED
+    }
+    private fun resetTraffic() {
+        sampleIn = -1L; sampleOut = -1L; sampleAt = 0L
+        downBps = -1.0; upBps = -1.0; totalIn = -1L; totalOut = -1L; tunnelIp = null
+        paintMetrics()
+    }
+    private fun paintMetrics() {
+        val on = vpnState == ConnectionStatus.LEVEL_CONNECTED
+        speedInView?.text = if (on) rateText(downBps) else "—"
+        speedOutView?.text = if (on) rateText(upBps) else "—"
+        totalInView?.text = if (on) totalText(totalIn) else "—"
+        totalOutView?.text = if (on) totalText(totalOut) else "—"
+        tunnelView?.text = when {
+            !on -> "—"
+            tunnelIp.isNullOrBlank() -> "نامشخص"
+            else -> tunnelIp
+        }
+    }
+    private fun paintStatus() {
+        stateText?.text = stateLabel()
+        stateText?.setTextColor(when (vpnState) {
+            ConnectionStatus.LEVEL_CONNECTED -> teal
+            ConnectionStatus.LEVEL_AUTH_FAILED, ConnectionStatus.LEVEL_NONETWORK -> danger
+            else -> navy
+        })
+    }
+    private fun paintCircle(name: String = circleName, ovpn: String = circleOvpn) {
+        circleName = name; circleOvpn = ovpn
+        val v = circleView ?: return
+        val live = sessionOn(name)
+        v.text = if (live) "قطع" else "اتصال"
+        v.isEnabled = live || ovpn.isNotBlank()
+        v.alpha = if (v.isEnabled) 1f else 0.45f
+        (v.background as? GradientDrawable)?.setColor(if (live) danger else teal)
+        v.contentDescription = if (live) "قطع" else "اتصال"
+    }
+    override fun updateByteCount(`in`: Long, out: Long, diffIn: Long, diffOut: Long) {
+        ui.post {
+            if (vpnState != ConnectionStatus.LEVEL_CONNECTED) return@post
+            val now = SystemClock.elapsedRealtime()
+            if (sampleIn >= 0 && (`in` < sampleIn || out < sampleOut)) {
+                sampleIn = -1L; sampleOut = -1L; sampleAt = 0L; downBps = -1.0; upBps = -1.0
+            }
+            if (sampleIn >= 0 && now > sampleAt) {
+                val dt = (now - sampleAt) / 1000.0
+                if (dt in 0.2..30.0) {
+                    downBps = (`in` - sampleIn).coerceAtLeast(0) / dt
+                    upBps = (out - sampleOut).coerceAtLeast(0) / dt
+                }
+            }
+            sampleIn = `in`; sampleOut = out; sampleAt = now; totalIn = `in`; totalOut = out
+            paintMetrics()
+        }
+    }
+
     private fun showHome(r: JSONObject): Unit = page("اتصال") { c ->
+        circleView = null; speedInView = null; speedOutView = null; totalInView = null; totalOutView = null; tunnelView = null
         val statusColor = when {
             vpnState == ConnectionStatus.LEVEL_CONNECTED -> teal
             vpnState == ConnectionStatus.LEVEL_AUTH_FAILED || vpnState == ConnectionStatus.LEVEL_NONETWORK -> danger
@@ -224,61 +377,101 @@ class MainActivity : Activity(), VpnStatus.StateListener {
         }
         stateText = tv(stateLabel(), 18f, true, statusColor)
         val account = r.optString("status", "")
+        val servers = if (r.has("servers")) r.optJSONArray("servers") else null
+        if (servers == null) {
+            c.addView(card(
+                tv("وضعیت اتصال", 13f, true, navy), stateText!!,
+                tv("فهرست سرور این حساب در دسترس نیست. اتصال انجام نمی‌شود.", 15f, true, danger)
+            ))
+            return@page
+        }
+        if (servers.length() == 0) {
+            c.addView(card(stateText!!, tv("سرور فعالی برای این حساب ثبت نشده است.", 15f, true, danger)))
+            return@page
+        }
+        ensureSelection(servers)
+        val chosen = serverById(servers, selectedId)
+        val chosenName = chosen?.optString("name").orEmpty()
+        val chosenOvpn = chosen?.optString("ovpn").orEmpty()
+        val chosenCount = chosen?.optInt("config_count") ?: 0
+        speedInView = metricValue()
+        speedOutView = metricValue()
+        totalInView = metricValue()
+        totalOutView = metricValue()
+        tunnelView = metricValue().apply { textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
+        val circle = TextView(this).apply {
+            typeface = bold; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(teal) }
+            contentDescription = "اتصال یا قطع"
+        }
+        circleView = circle
+        circle.setOnClickListener {
+            val live = sessionOn(chosenName)
+            if (live) {
+                stopping = true; Vpn.stop(this); selectedName = null; paintCircle(chosenName, chosenOvpn); paintStatus()
+            } else connect(chosenName, chosenOvpn, r)
+        }
+        val circleWrap = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            addView(circle, LinearLayout.LayoutParams(dp(132), dp(132)).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        }
+        val flag = flagOf(chosen?.optString("country").orEmpty())
+        val countryLine = if (flag == "🌐") "کشور ثبت نشده" else "کشور از تنظیم مدیر"
         c.addView(card(
             tv("وضعیت اتصال", 13f, true, navy),
             stateText!!,
+            circleWrap,
+            tv(flag + "  " + chosenName, 16f, true),
+            tv(countryLine, 12f, false, muted),
+            pair("سرعت دریافت", speedInView!!, "سرعت ارسال", speedOutView!!),
+            pair("مجموع دریافت", totalInView!!, "مجموع ارسال", totalOutView!!),
+            tv("آی‌پی تونل", 12f, false, muted),
+            tunnelView!!,
+            tv("آی‌پی عمومی: خوانده نمی‌شود", 13f, false, muted),
             tv("حساب: " + (prefs.getString("user", "") ?: ""), 14f),
             tv("وضعیت اشتراک: " + if (account.isBlank()) "نامشخص" else account, 14f,
                 color = if (account == "فعال") teal else ink),
             tv("انقضا: " + fa(r.optString("expire_at_jalali", "—")), 14f, false, muted)
         ))
+        if (chosenOvpn.isBlank()) {
+            gap(c, 8)
+            val note = if (chosenCount >= 2) "این ردیف بیش از یک پیکربندی ذخیره‌شده دارد و از اینجا وصل نمی‌شود."
+            else "پیکربندی این ردیف برای اتصال فرستاده نشده است."
+            c.addView(tv(note, 13f, false, danger))
+        }
         gap(c)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(btn("تمدید") { showBuy("renew") }, LinearLayout.LayoutParams(0, dp(48), 1f))
         actions.addView(Space(this), LinearLayout.LayoutParams(dp(8), 1))
         actions.addView(btn("خروج", muted) {
-            Vpn.stop(this); selectedName = null; stopping = false
+            Vpn.stop(this); selectedName = null; selectedId = -1; stopping = false; resetTraffic()
             prefs.edit().remove("cache").remove("pass").apply(); showLogin()
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         c.addView(actions); gap(c)
-        val servers = if (r.has("servers")) r.optJSONArray("servers") else null
-        if (servers == null) {
-            c.addView(tv("فهرست سرور این حساب در دسترس نیست. اتصال انجام نمی‌شود.", 15f, true, danger))
-            return@page
-        }
-        if (servers.length() == 0) {
-            c.addView(tv("سرور فعالی برای این حساب ثبت نشده است.", 15f, true, danger))
-            return@page
-        }
         c.addView(tv("سرورهای این حساب", 13f, true, navy))
         for (i in 0 until servers.length()) {
             val s = servers.optJSONObject(i) ?: continue
             val name = s.optString("name")
-            val ovpn = s.optString("ovpn")
-            if (name.isBlank() || ovpn.isBlank()) continue
-            val mine = selectedName == name && (busy() || vpnState == ConnectionStatus.LEVEL_CONNECTED || stopping)
+            if (name.isBlank()) continue
+            val id = s.optInt("id")
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = stroke(if (mine) teal else line)
-                setPadding(dp(14), dp(10), dp(10), dp(10)); minimumHeight = dp(64)
+                background = stroke(if (id == selectedId) teal else line)
+                setPadding(dp(14), dp(10), dp(14), dp(10)); minimumHeight = dp(56)
+                isClickable = true
+                setOnClickListener { selectedId = id; showHome(r) }
             }
-            row.addView(tv(name, 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
-            val action = btn(if (mine && !stopping && vpnState != ConnectionStatus.LEVEL_NOTCONNECTED) "قطع" else "اتصال",
-                if (mine && vpnState == ConnectionStatus.LEVEL_CONNECTED) danger else teal) {}
-            action.setOnClickListener {
-                if (mine && vpnState != ConnectionStatus.LEVEL_NOTCONNECTED && vpnState != ConnectionStatus.LEVEL_AUTH_FAILED) {
-                    stopping = true; Vpn.stop(this); selectedName = null
-                    showHome(r)
-                } else connect(name, ovpn, r)
-            }
-            row.addView(action)
+            row.addView(tv(flagOf(s.optString("country")) + "  " + name, 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
             c.addView(row); gap(c, 8)
         }
+        paintCircle(chosenName, chosenOvpn)
+        paintMetrics()
     }
 
     private fun connect(name: String, ovpn: String, account: JSONObject) {
         if (ovpn.isBlank()) { toast("پیکربندی این سرور در دسترس نیست"); return }
         stopping = false
+        resetTraffic()
         Vpn.stop(this)
         pending = JSONObject().put("name", name).put("ovpn", ovpn)
         val ask = VpnService.prepare(this)
@@ -307,14 +500,15 @@ class MainActivity : Activity(), VpnStatus.StateListener {
 
     override fun updateState(state: String?, log: String?, res: Int, level: ConnectionStatus?, i: Intent?) {
         ui.post {
+            val was = vpnState
             vpnState = level ?: vpnState
-            if (vpnState == ConnectionStatus.LEVEL_NOTCONNECTED || vpnState == ConnectionStatus.LEVEL_AUTH_FAILED) stopping = false
-            stateText?.text = stateLabel()
-            stateText?.setTextColor(when (vpnState) {
-                ConnectionStatus.LEVEL_CONNECTED -> teal
-                ConnectionStatus.LEVEL_AUTH_FAILED, ConnectionStatus.LEVEL_NONETWORK -> danger
-                else -> navy
-            })
+            if (was == ConnectionStatus.LEVEL_CONNECTED && vpnState != ConnectionStatus.LEVEL_CONNECTED) resetTraffic()
+            if (vpnState == ConnectionStatus.LEVEL_CONNECTED && state == "CONNECTED") tunnelFromState(state, log)?.let { tunnelIp = it }
+            if (vpnState == ConnectionStatus.LEVEL_NOTCONNECTED || vpnState == ConnectionStatus.LEVEL_AUTH_FAILED) {
+                stopping = false
+                if (sampleIn >= 0 || tunnelIp != null) resetTraffic()
+            }
+            paintStatus(); paintCircle(); paintMetrics()
         }
     }
     override fun setConnectedVPN(uuid: String?) {}

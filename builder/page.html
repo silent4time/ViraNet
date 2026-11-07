@@ -2,49 +2,154 @@
 <title>سازنده آفلاین viranet</title><style>
 @font-face{font-family:Vazirmatn;src:url(data:font/ttf;base64,__FONT__) format('truetype');font-weight:400}
 @font-face{font-family:Vazirmatn;src:url(data:font/ttf;base64,__FONTB__) format('truetype');font-weight:700}
-*{font-family:Vazirmatn;box-sizing:border-box}body{margin:0;background:#0f172a;color:#e2e8f0;line-height:1.9}
-.w{max-width:860px;margin:auto;padding:20px}h1{font-weight:700;color:#38bdf8}.c{background:#1e293b;border-radius:14px;padding:18px;margin:14px 0}
-label{display:block;margin-top:10px;font-weight:700}input{width:100%;padding:9px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#fff;margin-top:4px}
-input[type=text]{direction:ltr}#name{direction:rtl}button{background:#0ea5e9;color:#fff;border:0;border-radius:10px;padding:10px 18px;margin:8px 0 0 8px;cursor:pointer;font-weight:700}
-button.g{background:#334155}#log{white-space:pre-wrap;background:#020617;border-radius:8px;padding:10px;min-height:60px}.n{display:inline-flex;width:30px;height:30px;border-radius:50%;background:#0ea5e9;align-items:center;justify-content:center;margin-left:8px}
-.ok{color:#4ade80}.er{color:#f87171}svg{max-width:100%}</style></head><body><div class="w">
-<p style="text-align:center"><img alt="viranet" src="data:image/png;base64,__LOGO__" style="max-width:100%;height:auto"></p>
-<h1>🛠️ سازنده آفلاین viranet</h1>
-<p>این صفحه بدون اینترنت و بدون نصب هیچ برنامه‌ای کار می‌کند. APK قالب را می‌گیرد، آدرس سرور و نام و آیکون شما را داخلش می‌گذارد و با کلید خودتان امضا می‌کند (امضای v1 و v2).</p>
-<div class="c"><h3>📖 راهنمای تصویری</h3>
-<svg viewBox="0 0 820 130" xmlns="http://www.w3.org/2000/svg" font-family="Vazirmatn" font-size="15" fill="#e2e8f0">
-<g><rect x="640" y="20" width="170" height="80" rx="12" fill="#0369a1"/><text x="725" y="55" text-anchor="middle">۱. APK قالب</text><text x="725" y="80" text-anchor="middle" font-size="12">(از صفحه ریلیز)</text></g>
-<path d="M630 60h-40" stroke="#38bdf8" stroke-width="3" marker-end="url(#a)"/>
-<g><rect x="430" y="20" width="160" height="80" rx="12" fill="#0369a1"/><text x="510" y="55" text-anchor="middle">۲. کلید امضا</text><text x="510" y="80" text-anchor="middle" font-size="12">(بساز یا بارگذاری کن)</text></g>
-<path d="M420 60h-40" stroke="#38bdf8" stroke-width="3" marker-end="url(#a)"/>
-<g><rect x="220" y="20" width="160" height="80" rx="12" fill="#0369a1"/><text x="300" y="55" text-anchor="middle">۳. آدرس و نام</text><text x="300" y="80" text-anchor="middle" font-size="12">(+ آیکون اختیاری)</text></g>
-<path d="M210 60h-40" stroke="#38bdf8" stroke-width="3" marker-end="url(#a)"/>
-<g><rect x="10" y="20" width="160" height="80" rx="12" fill="#15803d"/><text x="90" y="55" text-anchor="middle">۴. ساخت APK</text><text x="90" y="80" text-anchor="middle" font-size="12">(دانلود و نصب)</text></g>
-<defs><marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#38bdf8"/></marker></defs></svg>
-<ul><li><b>کلید را گم نکنید.</b> اندروید آپدیت را فقط وقتی قبول می‌کند که با <b>همان کلید</b> قبلی امضا شده باشد. فایل کلید را بعد از ساخت در جای امنی نگه دارید و دفعه بعد همان را بارگذاری کنید.</li>
-<li>آدرس سرور همان دامنه‌ای است که موقع نصب بک‌اند داده‌اید، مثل <code>https://app.example.com</code>.</li>
-<li>شماره نسخه به‌طور خودکار از تاریخ و ساعت ساخته می‌شود (همیشه بزرگ‌تر از قبلی)؛ اپ‌های نصب‌شده با همین شماره نسخه جدید را تشخیص می‌دهند و به کاربر اعلان می‌دهند.</li>
-<li>آیکون باید PNG مربع باشد (مثلاً ۵۱۲×۵۱۲).</li>
-<li>اگر نسخه قبلی با کلید دیگری نصب شده، اول آن را حذف کنید.</li></ul></div>
-<div class="c"><span class="n">۱</span><b>فایل APK قالب</b><input type="file" id="apk" accept=".apk"></div>
-<div class="c"><span class="n">۲</span><b>کلید امضا</b><br>
-<button id="gen">🔑 ساخت کلید جدید (و دانلود)</button> یا <label>بارگذاری فایل کلید قبلی (viranet-key.json یا viravpn-key.json)<input type="file" id="keyf" accept=".json"></label><div id="ks"></div></div>
-<div class="c"><span class="n">۳</span><b>تنظیمات اپ</b>
-<label>آدرس بک‌اند (پنل)<input type="text" id="url" placeholder="https://app.example.com"></label>
+*{font-family:Vazirmatn,sans-serif;box-sizing:border-box}body{margin:0;background:#F4F7FB;color:#1C2833;line-height:1.85}
+.w{max-width:880px;margin:auto;padding:20px}h1{color:#16324F;font-weight:700;font-size:26px}
+.c{background:#fff;border:1px solid #E3E8EE;border-radius:16px;padding:16px 18px;margin:12px 0}
+label{display:block;margin-top:10px;font-weight:700;color:#16324F}input,select,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid #E3E8EE;background:#F7F9FB;color:#1C2833;margin-top:4px}
+input[type=text],input[type=number],textarea{direction:ltr}#name,#holder,#bank,#support{direction:rtl}
+button{background:#0F6E6B;color:#fff;border:0;border-radius:12px;padding:10px 16px;margin:8px 8px 0 0;cursor:pointer;font-weight:700;min-height:44px}
+button.navy{background:#16324F}button.ghost{background:#5C6B7A}button.danger{background:#9B2335}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:140px}
+#log{white-space:pre-wrap;background:#F4F7FB;border-radius:10px;padding:10px;min-height:48px}
+.ok{color:#0F6E6B}.er{color:#9B2335}.muted{color:#5C6B7A;font-weight:400}
+.n{display:inline-flex;width:28px;height:28px;border-radius:50%;background:#0F6E6B;color:#fff;align-items:center;justify-content:center;margin-left:8px}
+.steps{display:flex;gap:10px;flex-wrap:wrap}.step{flex:1;min-width:140px;border-radius:16px;color:#fff;padding:14px;min-height:78px}
+.step b{display:block}.step span{display:block;font-size:13px;font-weight:400}
+.step.navy{background:#16324F}.step.teal{background:#0F6E6B}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #E3E8EE;padding:6px;text-align:right}
+code{direction:ltr;unicode-bidi:isolate}
+</style></head><body><div class="w">
+<p style="text-align:center"><img alt="viranet" src="data:image/png;base64,__LOGO__" style="width:220px;height:auto"></p>
+<h1>سازنده آفلاین viranet</h1>
+<p>همین صفحه را با Chrome یا Firefox از روی رایانه باز کنید. اینترنت، Node، جاوا و Android SDK لازم نیست. اگر قالب داخل فایل باشد، هر بار APK جدا نمی‌خواهید.</p>
+<div class="c"><h3>راهنمای کوتاه</h3>
+<div class="steps">
+<div class="step navy"><b>۱. قالب</b><span>داخل همین فایل</span></div>
+<div class="step teal"><b>۲. کلید امضا</b><span>قبلی یا پشتیبان تازه</span></div>
+<div class="step navy"><b>۳. آدرس و پروفایل</b><span>دو گروه، بدون کلید جعلی</span></div>
+<div class="step teal"><b>۴. APK امضاشده</b><span>به‌اضافه پرونده پنل</span></div>
+</div>
+<ul>
+<li>شناسه نصب <code>ir.viravpn.app</code> ثابت می‌ماند. سازنده آن را عوض نمی‌کند.</li>
+<li>کلید امضا را جایی بیرون از این صفحه نگه دارید. کلید تازه با نصب قبلی سازگار نیست و به شبکه فرستاده نمی‌شود.</li>
+<li><code>versionCode</code> باید از قالب و از هر نسخه‌ای که روی گوشی است بزرگ‌تر باشد.</li>
+<li>قیمت و کارت فقط برای ورود به پنل است. خود APK مجوز خرید نمی‌شود.</li>
+<li>فایل‌های <code>.ovpn</code> واقعی این محصول گواهی و کلید کلاینت را داخل خود دارند و <code>tls-auth</code> یا کلید اشتراکی IKE ندارند. اگر فایلی به کلید استاتیک OpenVPN اشاره کرد، همان فایل را کنارش بگذارید.</li>
+<li>کد کشور را خودتان وارد کنید. از نام میزبان ساخته نمی‌شود. خالی یعنی بدون پرچم.</li>
+<li>دو پیکربندی s7 را هر دو در گروه قدیمی با یک شماره ردیف بگذارید. اپ یکی را به‌جای دیگری انتخاب نمی‌کند.</li>
+</ul></div>
+<div class="c"><span class="n">۱</span><b>قالب</b>
+<p id="emb" class="muted">در حال دیدن قالب همراه…</p>
+<label>جایگزینی قالب (اختیاری اگر قالب همراه باشد)<input type="file" id="apk" accept=".apk"></label></div>
+<div class="c"><span class="n">۲</span><b>کلید امضا</b>
+<p class="muted">اگر اپ منتشرشده دارید، همان کلید قبلی را بارگذاری کنید. ساخت کلید تازه فقط برای نصب جدید است و به‌روزرسانی را می‌شکند.</p>
+<button id="gen" type="button">ساخت کلید تازه و دانلود پشتیبان</button>
+<label>بارگذاری viranet-key.json یا viravpn-key.json<input type="file" id="keyf" accept=".json,application/json"></label>
+<div id="ks"></div></div>
+<div class="c"><span class="n">۳</span><b>نمایش اپ</b>
+<label>آدرس بک‌اند<input type="text" id="url" placeholder="https://vpn.example.com"></label>
 <label>نام اپ<input id="name" value="viranet"></label>
-<label>شماره نسخه (versionCode) — هر بار باید بزرگ‌تر از قبل باشد<input type="text" id="vcode"></label>
-<label>نام نسخه (versionName)<input type="text" id="vname" placeholder="مثلاً 1.0.1"></label>
-<label>آیکون (اختیاری، PNG)<input type="file" id="icon" accept="image/png"></label></div>
-<div class="c"><span class="n">۴</span><button id="go">🚀 ساخت و امضای APK</button><div id="log"></div></div>
-</div><script>__JS__</script><script>
-const $=i=>document.getElementById(i);let KEY=null;const L=(m,c)=>{$('log').innerHTML+=`<div class="${c||''}">${m}</div>`};
-function dl(b,n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([b],{type:t}));a.download=n;a.click()}
-$('gen').onclick=async()=>{$('ks').textContent='در حال ساخت کلید…';KEY=await ViraApk.generateKey('viranet');dl(JSON.stringify(KEY),'viranet-key.json','application/json');$('ks').innerHTML='<span class="ok">کلید ساخته و دانلود شد. حتماً نگهش دارید.</span>'};
-$('keyf').onchange=async e=>{try{KEY=JSON.parse(await e.target.files[0].text());if(KEY.format!=='viranet-signing-key-v1'&&KEY.format!=='viravpn-signing-key-v1')throw 0;$('ks').innerHTML='<span class="ok">کلید بارگذاری شد ('+KEY.created.slice(0,10)+')</span>'}catch(_){KEY=null;$('ks').innerHTML='<span class="er">فایل کلید معتبر نیست</span>'}};
-(()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');$('vcode').value=String(d.getFullYear()%100)+z(d.getMonth()+1)+z(d.getDate())+z(d.getHours())})();
-$('apk').onchange=async e=>{try{const i=await ViraApk.templateInfo(new Uint8Array(await e.target.files[0].arrayBuffer()));$('vname').placeholder=i.name||''}catch(_){}};
-$('go').onclick=async()=>{$('log').innerHTML='';try{const f=$('apk').files[0];if(!f)throw new Error('فایل APK قالب را انتخاب کنید');if(!KEY)throw new Error('کلید امضا را بسازید یا بارگذاری کنید');
-const url=$('url').value.trim().replace(/\/+$/,'');if(!/^https?:\/\/[^\s]+$/.test(url))throw new Error('آدرس بک‌اند درست نیست');const name=$('name').value.trim();
-const ic=$('icon').files[0];const vc=parseInt($('vcode').value)||0;if(vc&&vc>2100000000)throw new Error('versionCode خیلی بزرگ است');const out=await ViraApk.buildApk(new Uint8Array(await f.arrayBuffer()),{config:{backend_url:url,app_name:name||undefined},versionCode:vc||undefined,versionName:$('vname').value.trim()||undefined,icon:ic?new Uint8Array(await ic.arrayBuffer()):null},KEY,m=>L(m));
-dl(out,'viranet.apk','application/vnd.android.package-archive');L('فایل viranet.apk دانلود شد','ok')}catch(e){L('خطا: '+e.message,'er')}};
+<div class="row"><label>versionCode<input type="number" id="vcode" min="1" step="1"></label>
+<label>بیشترین کد نصب‌شده، اگر می‌دانید<input type="number" id="installed" min="0" step="1" placeholder="خالی"></label></div>
+<label>versionName<input type="text" id="vname" placeholder="0.4.2"></label>
+<label>آیکون PNG اختیاری<input type="file" id="icon" accept="image/png"></label></div>
+<div class="c"><span class="n">۴</span><b>پروفایل‌های OpenVPN</b>
+<p class="muted">گروه <b>new</b> برای محصول ۱۹ است و گروه <b>old</b> برای بقیه. کلید پنل، درگاه و GitHub اینجا وارد نمی‌شود. متن کلید در این صفحه چاپ نمی‌شود.</p>
+<div class="row"><label>گروه<select id="grp"><option value="new">new محصول ۱۹</option><option value="old">old بقیه</option></select></label>
+<label>نام<input id="sname" style="direction:rtl" placeholder="سرور ۱"></label></div>
+<div class="row"><label>کشور، اختیاری<input id="cc" maxlength="2" placeholder="خالی"></label>
+<label>ردیف، اختیاری<input id="slot" type="number" min="1" max="99" placeholder="خالی"></label></div>
+<label>فایل ovpn<input type="file" id="ovpn" accept=".ovpn,.txt"></label>
+<label>فقط اگر خود ovpn به tls-auth یا tls-crypt بیرونی اشاره کند<input type="file" id="statickey" accept=".key,.txt"></label>
+<button id="addp" class="navy" type="button">افزودن پروفایل</button>
+<table id="plist"><tr><th>گروه</th><th>نام</th><th>remote</th><th></th></tr></table>
+<label><input id="embed" type="checkbox" style="width:auto"> کپی پروفایل داخل APK هم باشد. این کپی قابل استخراج است و اپ برای اتصال از آن استفاده نمی‌کند.</label></div>
+<div class="c"><span class="n">۵</span><b>نمایش پرداخت برای پنل</b>
+<p class="muted">این مقدارها داخل پروندهٔ <code>viranet-setup.json</code> می‌روند تا در پنل وارد شوند. قیمت داخل APK اختیار خرید نمی‌سازد.</p>
+<div class="row"><label>عنوان پلن<input id="ptitle" style="direction:rtl"></label>
+<label>قیمت تومان<input id="pprice" type="number" min="0" value="0"></label>
+<label>نوع<select id="pkind"><option value="both">هر دو</option><option value="new">خرید</option><option value="renew">تمدید</option></select></label></div>
+<button id="addplan" class="navy" type="button">افزودن پلن</button>
+<ul id="plans"></ul>
+<div class="row"><label>شماره کارت<input id="card" placeholder=""></label><label>بانک<input id="bank"></label></div>
+<label>صاحب کارت<input id="holder"></label>
+<label>متن پشتیبانی<input id="support"></label></div>
+<div class="c"><span class="n">۶</span><button id="go" type="button">ساخت APK امضاشده و پرونده پنل</button><div id="log"></div></div>
+</div>
+<script type="text/plain" id="embedded-apk" data-on="__EMBED__">__APK__</script>
+<script>__JS__</script><script>
+const $=i=>document.getElementById(i);
+let KEY=null, EMBEDDED=null, TEMPLATE=null, PROFILES=[], PLANS=[];
+const L=(m,c)=>{$('log').innerHTML+=`<div class="${c||''}">${m}</div>`};
+function dl(b,n,t){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([b],{type:t||'application/octet-stream'}));a.download=n;a.click()}
+function remoteOf(t){const m=String(t).match(/^remote\s+\S+\s+\d+(?:\s+\S+)?/m);return m?m[0]:'remote نامشخص'}
+function paint(){
+  const tb=$('plist'); tb.innerHTML='<tr><th>گروه</th><th>نام</th><th>remote</th><th>کشور</th><th></th></tr>';
+  PROFILES.forEach((p,i)=>{const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${p.group}</td><td></td><td dir="ltr"></td><td dir="ltr"></td><td></td>`;
+    tr.children[1].textContent=p.name; tr.children[2].textContent=remoteOf(p.ovpn); tr.children[3].textContent=p.country||'—';
+    const b=document.createElement('button'); b.type='button'; b.className='danger'; b.textContent='حذف'; b.onclick=()=>{PROFILES.splice(i,1);paint()};
+    tr.children[4].appendChild(b); tb.appendChild(tr);});
+  const ul=$('plans'); ul.innerHTML='';
+  PLANS.forEach((p,i)=>{const li=document.createElement('li'); li.textContent=p.title+' — '+p.price_toman+' تومان ('+p.kind+') ';
+    const b=document.createElement('button'); b.type='button'; b.className='ghost'; b.textContent='حذف'; b.onclick=()=>{PLANS.splice(i,1);paint()};
+    li.appendChild(b); ul.appendChild(li);});
+}
+async function readTemplate(bytes){
+  TEMPLATE=bytes; const info=await ViraApk.templateInfo(bytes);
+  $('emb').textContent='قالب آماده است. versionCode داخل قالب: '+(info.code==null?'نامشخص':info.code)+(info.name?' ، نام نسخه '+info.name:'')+'. شناسه نصب عوض نمی‌شود.';
+  if(!$('vname').value) $('vname').placeholder=info.name||'';
+}
+(async()=>{
+  const raw=($('embedded-apk').textContent||'').replace(/\s+/g,'');
+  const embeddedOn=$('embedded-apk').getAttribute('data-on')==='1';
+  if(embeddedOn && raw.length>1000){
+    try{const bin=atob(raw); const o=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) o[i]=bin.charCodeAt(i); EMBEDDED=o; await readTemplate(o);
+      $('emb').textContent=$('emb').textContent+' قالب داخل همین فایل است.';
+    }catch(e){$('emb').innerHTML='<span class="er">قالب همراه خوانده نشد. یک APK قالب انتخاب کنید. '+e.message+'</span>'}
+  } else $('emb').textContent='قالب داخل این نسخه از صفحه نیست. فایل APK قالب را انتخاب کنید.';
+})();
+$('apk').onchange=async e=>{try{await readTemplate(new Uint8Array(await e.target.files[0].arrayBuffer()))}catch(err){TEMPLATE=null;$('emb').innerHTML='<span class="er">'+err.message+'</span>'}};
+$('gen').onclick=async()=>{
+  if(KEY && !confirm('کلید تازه‌ای ساخته می‌شود. نصب‌هایی که با کلید قبلی امضا شده‌اند این APK را به‌عنوان به‌روزرسانی قبول نمی‌کنند. ادامه می‌دهید؟')) return;
+  $('ks').textContent='در حال ساخت کلید…';
+  try{KEY=await ViraApk.generateKey('viranet'); dl(JSON.stringify(KEY),'viranet-key.json','application/json');
+    $('ks').innerHTML='<span class="ok">پشتیبان کلید دانلود شد. این فایل به شبکه فرستاده نشد. آن را نگه دارید.</span>';
+  }catch(e){KEY=null;$('ks').innerHTML='<span class="er">'+(e&&e.message?e.message:'ساخت کلید ناموفق بود')+'</span>'}
+};
+$('keyf').onchange=async e=>{try{KEY=JSON.parse(await e.target.files[0].text());
+  if(KEY.format!=='viranet-signing-key-v1'&&KEY.format!=='viravpn-signing-key-v1') throw new Error('فایل کلید معتبر نیست');
+  $('ks').innerHTML='<span class="ok">کلید قبلی بارگذاری شد. کلید تازه جایگزین آن نشد.</span>';
+}catch(err){KEY=null;$('ks').innerHTML='<span class="er">'+(err.message||'فایل کلید معتبر نیست')+'</span>'}};
+$('addp').onclick=async()=>{try{
+  const f=$('ovpn').files[0]; if(!f) throw new Error('فایل ovpn را انتخاب کنید');
+  const ovpn=await f.text(); const sk=$('statickey').files[0]?await $('statickey').files[0].text():'';
+  ViraApk.prepareOvpn(ovpn, sk);
+  PROFILES.push({group:$('grp').value,name:$('sname').value.trim()||f.name.replace(/\.ovpn$/,''),country:$('cc').value.trim(),slot:$('slot').value,ovpn,staticKey:sk});
+  $('ovpn').value=''; $('statickey').value=''; paint();
+}catch(e){L(e.message,'er')}};
+$('addplan').onclick=()=>{const title=$('ptitle').value.trim(); if(!title){L('عنوان پلن خالی است','er');return}
+  PLANS.push({title,price_toman:parseInt($('pprice').value,10)||0,kind:$('pkind').value}); $('ptitle').value=''; paint()};
+$('go').onclick=async()=>{
+  $('log').innerHTML='';
+  try{
+    if(!TEMPLATE) throw new Error('قالب APK در دسترس نیست');
+    if(!KEY) throw new Error('کلید امضا را بسازید یا کلید قبلی را بارگذاری کنید');
+    const url=$('url').value.trim().replace(/\/+$/,'');
+    if(!/^https?:\/\/[^\s]+$/.test(url)) throw new Error('آدرس بک‌اند درست نیست');
+    const vc=parseInt($('vcode').value,10);
+    if(!vc || vc>2100000000) throw new Error('versionCode را وارد کنید');
+    const installed=parseInt($('installed').value,10);
+    const opts={config:{backend_url:url,app_name:$('name').value.trim()||'viranet'},versionCode:vc,
+      versionName:$('vname').value.trim()||undefined,minInstalled:installed||0,profiles:PROFILES,plans:PLANS,
+      card_number:$('card').value.trim(),card_holder:$('holder').value.trim(),card_bank:$('bank').value.trim(),
+      support_text:$('support').value.trim(),embedProfiles:$('embed').checked};
+    const ic=$('icon').files[0]; if(ic) opts.icon=new Uint8Array(await ic.arrayBuffer());
+    const setup=ViraApk.setupDocument(opts);
+    const out=await ViraApk.buildApk(TEMPLATE, opts, KEY, m=>L(m));
+    dl(out,'viranet.apk','application/vnd.android.package-archive');
+    dl(JSON.stringify(setup,null,1),'viranet-setup.json','application/json');
+    L('viranet.apk امضاشده و viranet-setup.json دانلود شد. پرونده را در پنل، سرورها، وارد کنید.','ok');
+  }catch(e){L('ساخته نشد: '+(e&&e.message?e.message:'خطای ناشناخته'),'er')}
+};
 </script></body></html>

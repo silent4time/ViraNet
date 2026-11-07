@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY, code TEXT UNIQUE, title TEXT);
 CREATE TABLE IF NOT EXISTS product_map(product_id TEXT PRIMARY KEY, group_code TEXT);
 CREATE TABLE IF NOT EXISTS servers(id INTEGER PRIMARY KEY, group_code TEXT, name TEXT, ovpn TEXT,
-    sort INTEGER DEFAULT 0, enabled INTEGER DEFAULT 1);
+    sort INTEGER DEFAULT 0, enabled INTEGER DEFAULT 1, country TEXT, slot INTEGER);
 CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY, title TEXT, price_toman INTEGER, product TEXT,
     kind TEXT DEFAULT 'both', enabled INTEGER DEFAULT 1, sort INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, token TEXT, kind TEXT, plan_id INTEGER,
@@ -87,9 +87,18 @@ def all_settings():
         s[r["key"]] = json.loads(r["value"])
     return s
 
+def migrate():
+    """Add optional admin-only columns. Empty country and null slot stay valid."""
+    cols = {r["name"] for r in q("PRAGMA table_info(servers)")}
+    if "country" not in cols:
+        q("ALTER TABLE servers ADD COLUMN country TEXT")
+    if "slot" not in cols:
+        q("ALTER TABLE servers ADD COLUMN slot INTEGER")
+
 def init():
     with _lock:
         c = conn(); c.executescript(SCHEMA); c.commit(); c.close()
+    migrate()
     if q("SELECT COUNT(*) n FROM groups", one=True)["n"] == 0:
         seed()
 
@@ -104,7 +113,9 @@ def seed():
         for i in range(1, n + 1):
             f = seed_dir / f"{code}-{i}.ovpn"
             if f.exists():
-                name = "سرور " + "".join(fa[int(d)] for d in str(i))
-                q("INSERT INTO servers(group_code,name,ovpn,sort) VALUES(?,?,?,?)",
-                  (code, name, f.read_text(), i))
+                # Old group keeps both s7 profiles under one user-facing slot. Country stays empty.
+                label = 7 if code == "old" and i >= 7 else i
+                name = "سرور " + "".join(fa[int(d)] for d in str(label))
+                q("INSERT INTO servers(group_code,name,ovpn,sort,country,slot) VALUES(?,?,?,?,?,?)",
+                  (code, name, f.read_text(), i, "", label))
     q("INSERT INTO plans(title,price_toman,product,sort) VALUES('یک ماهه',0,'19',1)")

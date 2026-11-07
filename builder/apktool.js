@@ -4,7 +4,10 @@
    JAR spec (signed JAR file), PKCS#7 RFC 2315, X.509 RFC 5280. */
 (function (G) {
 'use strict';
-const subtle = (G.crypto || globalThis.crypto).subtle;
+const subtle = (G.crypto || globalThis.crypto) && (G.crypto || globalThis.crypto).subtle;
+function needCrypto() {
+  if (!subtle || !subtle.digest || !subtle.sign) throw new Error('WebCrypto در این صفحه در دسترس نیست. Chrome یا Firefox را مستقیم روی همین فایل باز کنید. سازنده فایل امضانشده تحویل نمی‌دهد.');
+}
 const te = new TextEncoder(), td = new TextDecoder();
 
 // ---------- bytes helpers
@@ -165,6 +168,7 @@ function derChildren(b) { const out = []; let p = 0; while (p < b.length) { cons
 const RSAPARAMS = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
 async function rsaSign(key, data) { return new Uint8Array(await subtle.sign('RSASSA-PKCS1-v1_5', key, data)); }
 async function generateKey(cn) {
+  needCrypto();
   const kp = await subtle.generateKey({ ...RSAPARAMS, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['sign', 'verify']);
   const spki = new Uint8Array(await subtle.exportKey('spki', kp.publicKey));
   const serial = (G.crypto || globalThis.crypto).getRandomValues(new Uint8Array(8)); serial[0] &= 0x7f;
@@ -230,18 +234,76 @@ async function v2Block(zip, key) {
 }
 
 // ---------- main
+function prepareOvpn(text, staticKey) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  if (!/^remote\s+\S+\s+\d+/m.test(src)) throw new Error('فایل OpenVPN خط remote ندارد');
+  if (/^tls-crypt-v2\b/m.test(src)) throw new Error('tls-crypt-v2 در این سازنده پشتیبانی نمی‌شود');
+  const ext = src.match(/^(tls-auth|tls-crypt)\s+(\S+)(?:\s+(\S+))?[ \t]*$/m);
+  if (!ext) {
+    if (staticKey && String(staticKey).trim()) throw new Error('این پیکربندی tls-auth یا tls-crypt ندارد. کلید اشتراکی IKE یا L2TP اینجا اعمال نمی‌شود.');
+    return src;
+  }
+  if (ext[2].startsWith('[') || src.includes('<' + ext[1] + '>')) return src;
+  const key = String(staticKey || '').trim();
+  if (!key) throw new Error('این پیکربندی به فایل کلید استاتیک OpenVPN اشاره می‌کند. همان فایل را انتخاب کنید. این کلید، PSK جداگانهٔ آی‌پی‌سک نیست.');
+  if (!/-----BEGIN [A-Za-z0-9 ]+-----/.test(key) || key.length > 20000) throw new Error('فایل کلید استاتیک OpenVPN شناخته نشد');
+  const dir = ext[3] && !/^key-direction\s/m.test(src) ? '\nkey-direction ' + ext[3] : '';
+  const block = '<' + ext[1] + '>\n' + key.replace(/\s+$/, '') + '\n</' + ext[1] + '>' + dir;
+  return src.replace(ext[0], block);
+}
+function setupDocument(opts) {
+  const cfg = opts.config || {};
+  for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) {
+    if (cfg[banned]) throw new Error('توکن یا نشانی درگاه در پروندهٔ اپ قرار نمی‌گیرد');
+  }
+  const profiles = (opts.profiles || []).map(p => {
+    const group = p.group === 'new' ? 'new' : (p.group === 'old' ? 'old' : '');
+    if (!group) throw new Error('گروه سرور باید new یا old باشد');
+    const name = String(p.name || '').trim().slice(0, 80);
+    if (!name) throw new Error('نام سرور خالی است');
+    const country = /^[A-Za-z]{2}$/.test(String(p.country || '').trim()) ? String(p.country).trim().toUpperCase() : '';
+    if (String(p.country || '').trim() && !country) throw new Error('کد کشور باید دو حرف لاتین یا خالی باشد');
+    let slot = null;
+    if (p.slot !== '' && p.slot != null) {
+      slot = Number(p.slot);
+      if (!Number.isInteger(slot) || slot < 1 || slot > 99) throw new Error('شماره ردیف باید از ۱ تا ۹۹ یا خالی باشد');
+    }
+    return { group, name, country, slot, ovpn: prepareOvpn(p.ovpn, p.staticKey) };
+  });
+  const plans = (opts.plans || []).map((p, i) => ({
+    title: String(p.title || '').trim().slice(0, 80),
+    price_toman: Math.max(0, parseInt(p.price_toman, 10) || 0),
+    kind: ['new', 'renew', 'both'].includes(p.kind) ? p.kind : 'both',
+    sort: i + 1
+  })).filter(p => p.title);
+  return {
+    format: 'viranet-setup-v1', app_name: String(cfg.app_name || ''),
+    card_number: String(opts.card_number || ''), card_holder: String(opts.card_holder || ''),
+    card_bank: String(opts.card_bank || ''), support_text: String(opts.support_text || ''),
+    plans, profiles
+  };
+}
+function staleSig(name) {
+  return /^META-INF\/.*\.(SF|RSA|DSA|EC|MF)$/i.test(name);
+}
 async function buildApk(apkBytes, opts, keyObj, log) {
   log = log || (() => {});
+  needCrypto();
   const key = await importKey(keyObj);
   log('خواندن APK…');
-  let entries = readZip(apkBytes).filter(e => !/^META-INF\/[^/]+\.(SF|RSA|DSA|EC|MF)$/i.test(e.name));
+  let entries = readZip(apkBytes).filter(e => !staleSig(e.name));
   const byName = Object.fromEntries(entries.map(e => [e.name, e]));
   // config.json
   const cfgE = byName['assets/config.json'];
   if (!cfgE) throw new Error('این APK قالب viranet نیست (assets/config.json ندارد)');
   const cfg = JSON.parse(td.decode(await entryData(cfgE)));
   const oldName = cfg.app_name;
+  for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) {
+    if (opts.config && opts.config[banned]) throw new Error('توکن یا نشانی درگاه داخل APK نوشته نمی‌شود');
+    delete cfg[banned];
+  }
   Object.assign(cfg, opts.config || {});
+  for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) delete cfg[banned];
   Object.assign(cfgE, await makeEntry('assets/config.json', te.encode(JSON.stringify(cfg, null, 1)), true));
   log('config.json به‌روز شد');
   if (opts.config && opts.config.app_name && oldName && opts.config.app_name !== oldName) {
@@ -254,7 +316,11 @@ async function buildApk(apkBytes, opts, keyObj, log) {
     const m = byName['AndroidManifest.xml']; let x = new Uint8Array(await entryData(m));
     const cur = axmlVersion(x);
     if (opts.versionName && cur.name && opts.versionName !== cur.name) x = axmlReplace(x, cur.name, opts.versionName).data;
-    if (opts.versionCode) { if (opts.versionCode <= cur.code) throw new Error('versionCode باید از ' + cur.code + ' بیشتر باشد'); axmlVersion(x, opts.versionCode); }
+    if (opts.versionCode) {
+      const floor = Math.max(cur.code, Number(opts.minInstalled) || 0);
+      if (!(opts.versionCode > floor)) throw new Error('versionCode باید از ' + floor + ' بیشتر باشد');
+      axmlVersion(x, opts.versionCode);
+    }
     Object.assign(m, await makeEntry('AndroidManifest.xml', x, true));
     log('نسخه: ' + (opts.versionName || cur.name) + ' (' + (opts.versionCode || cur.code) + ')');
   }
@@ -262,6 +328,17 @@ async function buildApk(apkBytes, opts, keyObj, log) {
     const ic = entries.find(e => /\/app_icon\.png$/.test(e.name));
     if (ic) { Object.assign(ic, await makeEntry(ic.name, opts.icon, ic.method === 8)); log('آیکون جایگزین شد'); }
   }
+  if (opts.embedProfiles) {
+    const doc = setupDocument(opts);
+    const payload = { format: 'viranet-profiles-v1', note: 'extractable-not-a-purchase-credential', profiles: doc.profiles };
+    const made = await makeEntry('assets/server-profiles.json', te.encode(JSON.stringify(payload)), true);
+    if (byName['assets/server-profiles.json']) Object.assign(byName['assets/server-profiles.json'], made);
+    else entries.push(made);
+    log('پروفایل‌ها داخل APK گذاشته شد. این متن از APK قابل استخراج است و رمز یا مجوز خرید نیست. اتصال اپ همچنان از بک‌اند همان حساب می‌آید.');
+  }
+  const manifest = byName['AndroidManifest.xml'];
+  const pool = axmlStrings(new Uint8Array(await entryData(manifest)));
+  if (!pool.includes('ir.viravpn.app')) throw new Error('شناسه نصب ir.viravpn.app در مانیفست نیست. سازنده آن را عوض نمی‌کند.');
   log('امضای v1…');
   for (const [n, d] of await v1Files(entries, key)) entries.push(await makeEntry(n, d, true));
   const zip = writeZip(entries);
@@ -272,5 +349,5 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   return concat([zip.body, block, zip.cd, eocd]);
 }
 
-G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace };
+G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument };
 })(typeof window !== 'undefined' ? window : globalThis);

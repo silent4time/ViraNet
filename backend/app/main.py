@@ -1,4 +1,4 @@
-import hashlib, hmac, os, secrets, time, re, pathlib, threading
+import hashlib, hmac, json, os, secrets, time, re, pathlib, threading
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -62,9 +62,55 @@ def group_for(product_id):
     m = db.q("SELECT group_code FROM product_map WHERE product_id=?", (str(product_id),), one=True)
     return m["group_code"] if m else db.get("default_group")
 
+def _country(raw):
+    c = (raw or "").strip().upper()
+    if c == "":
+        return ""
+    if not re.fullmatch(r"[A-Z]{2}", c):
+        return None
+    return c
+
+def _slot(raw):
+    s = str(raw or "").strip()
+    if s == "":
+        return None
+    try:
+        n = int(s)
+    except (TypeError, ValueError):
+        return False
+    if n < 1 or n > 99:
+        return False
+    return n
+
 def servers_of(group):
-    return [{"id": s["id"], "name": s["name"], "ovpn": s["ovpn"]} for s in
-            db.q("SELECT * FROM servers WHERE group_code=? AND enabled=1 ORDER BY sort,id", (group,))]
+    """One app row per slot. A slot with several stored profiles is not auto-picked."""
+    rows = db.q("SELECT * FROM servers WHERE group_code=? AND enabled=1 ORDER BY sort,id", (group,))
+    buckets = []
+    by_slot = {}
+    for s in rows:
+        slot = s.get("slot")
+        if slot is None:
+            buckets.append([s])
+            continue
+        if slot not in by_slot:
+            by_slot[slot] = []
+            buckets.append(by_slot[slot])
+        by_slot[slot].append(s)
+    out = []
+    for bucket in buckets:
+        country = ""
+        for s in bucket:
+            c = (s.get("country") or "").strip().upper()
+            if re.fullmatch(r"[A-Z]{2}", c):
+                country = c
+                break
+        if len(bucket) == 1:
+            s = bucket[0]
+            out.append({"id": s["id"], "name": s["name"], "ovpn": s["ovpn"], "country": country})
+        else:
+            out.append({"id": bucket[0]["id"], "name": bucket[0]["name"], "ovpn": "",
+                        "country": country, "config_count": len(bucket)})
+    return out
 
 def app_token(username, password):
     return hmac.new(SECRET.encode(), f"{username}\0{password}".encode(), hashlib.sha256).hexdigest()
@@ -225,8 +271,8 @@ def test(req: Request, what: str):
 def servers_page(req: Request):
     need(req)
     return render(req, "servers.html", groups=db.q("SELECT * FROM groups"),
-                  servers=db.q("SELECT id,group_code,name,sort,enabled,substr(ovpn,1,0) x, "
-                               "(SELECT 1) y FROM servers ORDER BY group_code,sort,id"),
+                  servers=db.q("SELECT id,group_code,name,sort,enabled,country,slot FROM servers "
+                               "ORDER BY group_code,sort,id"),
                   remotes={s["id"]: (re.search(r"^remote .*$", s["ovpn"], re.M) or [""])[0]
                            for s in db.q("SELECT id,ovpn FROM servers")},
                   pmap=db.q("SELECT * FROM product_map"))
@@ -251,23 +297,107 @@ def pmap_del(req: Request, pid: str):
 
 @app.post("/admin/servers")
 async def server_add(req: Request, group_code: str = Form(...), name: str = Form(...), sort: int = Form(0),
-                     file: UploadFile = File(...)):
+                     file: UploadFile = File(...), country: str = Form(""), slot: str = Form("")):
     need(req); txt = (await file.read()).decode("utf-8", "replace")
     if "remote " not in txt:
         return RedirectResponse("/admin/servers?msg=فایل ovpn معتبر نیست", 303)
-    db.q("INSERT INTO servers(group_code,name,ovpn,sort) VALUES(?,?,?,?)", (group_code, name, txt, sort))
+    cc = _country(country)
+    sl = _slot(slot)
+    if cc is None or sl is False:
+        return RedirectResponse("/admin/servers?msg=کشور باید دو حرف لاتین یا خالی باشد و ردیف عدد ۱ تا ۹۹ یا خالی", 303)
+    db.q("INSERT INTO servers(group_code,name,ovpn,sort,country,slot) VALUES(?,?,?,?,?,?)",
+         (group_code, name, txt, sort, cc, sl))
     return RedirectResponse("/admin/servers?msg=اضافه شد", 303)
 
 @app.post("/admin/servers/{sid}/edit")
 def server_edit(req: Request, sid: int, name: str = Form(...), sort: int = Form(0), group_code: str = Form(...),
-                enabled: str = Form("0")):
-    need(req); db.q("UPDATE servers SET name=?,sort=?,group_code=?,enabled=? WHERE id=?",
-                    (name, sort, group_code, 1 if enabled == "1" else 0, sid))
+                enabled: str = Form("0"), country: str = Form(""), slot: str = Form("")):
+    need(req)
+    cc = _country(country)
+    sl = _slot(slot)
+    if cc is None or sl is False:
+        return RedirectResponse("/admin/servers?msg=کشور باید دو حرف لاتین یا خالی باشد و ردیف عدد ۱ تا ۹۹ یا خالی", 303)
+    db.q("UPDATE servers SET name=?,sort=?,group_code=?,enabled=?,country=?,slot=? WHERE id=?",
+         (name, sort, group_code, 1 if enabled == "1" else 0, cc, sl, sid))
     return RedirectResponse("/admin/servers", 303)
 
 @app.post("/admin/servers/{sid}/delete")
 def server_del(req: Request, sid: int):
     need(req); db.q("DELETE FROM servers WHERE id=?", (sid,)); return RedirectResponse("/admin/servers", 303)
+
+_SETUP_BANNED = ("gateway_token", "github_token", "bot_token", "gateway_url")
+
+def apply_setup(data):
+    """Admin import from the offline builder. Refuses gateway and GitHub secrets."""
+    if not isinstance(data, dict) or data.get("format") != "viranet-setup-v1":
+        raise ValueError("format")
+    if any(data.get(k) for k in _SETUP_BANNED):
+        raise ValueError("privileged")
+    profiles = data.get("profiles") or []
+    plans = data.get("plans") or []
+    if not isinstance(profiles, list) or not isinstance(plans, list):
+        raise ValueError("shape")
+    clean = []
+    for p in profiles:
+        if not isinstance(p, dict):
+            raise ValueError("profile")
+        group = p.get("group")
+        if group not in ("new", "old"):
+            raise ValueError("group")
+        ovpn = p.get("ovpn") or ""
+        if not isinstance(ovpn, str) or len(ovpn) > 200000 or "remote " not in ovpn:
+            raise ValueError("ovpn")
+        cc = _country(p.get("country") or "")
+        sl = _slot("" if p.get("slot") in (None, "") else p.get("slot"))
+        if cc is None or sl is False:
+            raise ValueError("meta")
+        name = str(p.get("name") or "").strip()[:80]
+        if not name:
+            raise ValueError("name")
+        clean.append((group, name, ovpn, cc, sl))
+    plan_rows = []
+    for i, p in enumerate(plans):
+        if not isinstance(p, dict):
+            raise ValueError("plan")
+        title = str(p.get("title") or "").strip()[:80]
+        if not title:
+            continue
+        try:
+            price = int(p.get("price_toman") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("price")
+        if price < 0 or price > 10**12:
+            raise ValueError("price")
+        kind = p.get("kind") if p.get("kind") in ("new", "renew", "both") else "both"
+        plan_rows.append((title, price, kind, i + 1))
+    for k in ("app_name", "card_number", "card_holder", "card_bank", "support_text"):
+        if k in data and data[k] is not None:
+            db.put(k, str(data[k])[:500])
+    if plans:
+        db.q("DELETE FROM plans")
+        for title, price, kind, sort in plan_rows:
+            db.q("INSERT INTO plans(title,price_toman,product,kind,sort,enabled) VALUES(?,?,?,?,?,1)",
+                 (title, price, "", kind, sort))
+    groups = sorted({g for g, *_ in clean})
+    for g in groups:
+        db.q("DELETE FROM servers WHERE group_code=?", (g,))
+    for i, (group, name, ovpn, cc, sl) in enumerate(clean):
+        db.q("INSERT INTO servers(group_code,name,ovpn,sort,country,slot) VALUES(?,?,?,?,?,?)",
+             (group, name, ovpn, i, cc, sl))
+    return len(clean)
+
+@app.post("/admin/setup")
+async def setup_import(req: Request, file: UploadFile = File(...)):
+    need(req)
+    raw = await file.read()
+    if len(raw) > 2_000_000:
+        return redir("/admin/servers", "پروندهٔ آماده‌سازی خیلی بزرگ است")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        apply_setup(data)
+    except (ValueError, json.JSONDecodeError, UnicodeError):
+        return redir("/admin/servers", "پروندهٔ آماده‌سازی پذیرفته نشد")
+    return redir("/admin/servers", "پروندهٔ آماده‌سازی وارد شد")
 
 @app.get("/admin/plans", response_class=HTMLResponse)
 def plans_page(req: Request):
