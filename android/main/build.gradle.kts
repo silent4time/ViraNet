@@ -145,7 +145,11 @@ android {
 
     buildTypes {
         getByName("release") {
-            if (project.hasProperty("icsopenvpnDebugSign")) {
+            if (project.hasProperty("viranetUnsigned")) {
+                // viranet: produce an unsigned release APK; it is signed afterwards with the official key (apksigner).
+                logger.warn("property viranetUnsigned set, release APK is left unsigned")
+                signingConfig = null
+            } else if (project.hasProperty("icsopenvpnDebugSign")) {
                 logger.warn("property icsopenvpnDebugSign set, using debug signing for release")
                 signingConfig = android.signingConfigs.getByName("debug")
             } else {
