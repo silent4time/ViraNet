@@ -49,6 +49,7 @@ code{direction:ltr;unicode-bidi:isolate}
 <div class="c"><span class="n">۳</span><b>نمایش اپ</b>
 <label>آدرس بک‌اند<input type="text" id="url" placeholder="https://vpn.example.com"></label>
 <label>نام اپ<input id="name" value="viranet"></label>
+<label>گروه سرورهای این نسخه<select id="sgroup"><option value="s1s7">s1 تا s7، محصولات دیگر</option><option value="mr">mr، محصول ۱۹</option></select></label>
 <div class="row"><label>versionCode<input type="number" id="vcode" min="1" step="1"></label>
 <label>بیشترین کد نصب‌شده، اگر می‌دانید<input type="number" id="installed" min="0" step="1" placeholder="خالی"></label></div>
 <label>versionName<input type="text" id="vname" placeholder="0.4.2"></label>
@@ -362,6 +363,19 @@ function setupDocument(opts) {
     plans, profiles
   };
 }
+const SERVER_GROUPS = ['mr', 's1s7'];
+// Pin one server pack: "mr" (product 19) or "s1s7" (other products). The other baked pack leaves the APK.
+function pinServerGroup(entries, cfg, log) {
+  log = log || (() => {});
+  if (cfg.server_group == null || cfg.server_group === '') return entries;
+  const g = String(cfg.server_group).trim().toLowerCase();
+  if (!SERVER_GROUPS.includes(g)) throw new Error('گروه سرور باید mr یا s1s7 باشد');
+  cfg.server_group = g;
+  if (!entries.some(e => e.name === 'assets/servers/' + g + '.json')) throw new Error('این قالب بستهٔ سرور گروه ' + g + ' را ندارد. قالب تازه‌تر بسازید.');
+  const drop = SERVER_GROUPS.filter(x => x !== g).map(x => 'assets/servers/' + x + '.json');
+  log('گروه سرور: ' + g);
+  return entries.filter(e => !drop.includes(e.name));
+}
 function staleSig(name) {
   return /^META-INF\/.*\.(SF|RSA|DSA|EC|MF)$/i.test(name);
 }
@@ -383,6 +397,7 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   }
   Object.assign(cfg, opts.config || {});
   for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) delete cfg[banned];
+  entries = pinServerGroup(entries, cfg, log);
   Object.assign(cfgE, await makeEntry('assets/config.json', te.encode(JSON.stringify(cfg, null, 1)), true));
   log('config.json به‌روز شد');
   if (opts.config && opts.config.app_name && oldName && opts.config.app_name !== oldName) {
@@ -428,7 +443,7 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   return concat([zip.body, block, zip.cd, eocd]);
 }
 
-G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument };
+G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument, pinServerGroup };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script><script>
 const $=i=>document.getElementById(i);
@@ -489,11 +504,13 @@ $('go').onclick=async()=>{
     if(!TEMPLATE) throw new Error('قالب APK در دسترس نیست');
     if(!KEY) throw new Error('کلید امضا را بسازید یا کلید قبلی را بارگذاری کنید');
     const url=$('url').value.trim().replace(/\/+$/,'');
-    if(!/^https?:\/\/[^\s]+$/.test(url)) throw new Error('آدرس بک‌اند درست نیست');
+    if(url && !/^https?:\/\/[^\s]+$/.test(url)) throw new Error('آدرس بک‌اند درست نیست');
     const vc=parseInt($('vcode').value,10);
     if(!vc || vc>2100000000) throw new Error('versionCode را وارد کنید');
     const installed=parseInt($('installed').value,10);
-    const opts={config:{backend_url:url,app_name:$('name').value.trim()||'viranet'},versionCode:vc,
+    const conf={app_name:$('name').value.trim()||'viranet',server_group:$('sgroup').value};
+    if(url) conf.backend_url=url;
+    const opts={config:conf,versionCode:vc,
       versionName:$('vname').value.trim()||undefined,minInstalled:installed||0,profiles:PROFILES,plans:PLANS,
       card_number:$('card').value.trim(),card_holder:$('holder').value.trim(),card_bank:$('bank').value.trim(),
       support_text:$('support').value.trim(),embedProfiles:$('embed').checked};

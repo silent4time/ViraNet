@@ -1,5 +1,9 @@
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
 
 /*
@@ -36,8 +40,8 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 402
-        versionName = "0.4.2"
+        versionCode = 403
+        versionName = "0.4.3"
         // applicationId stays ir.viravpn.app so an existing install can upgrade. viraPackage remains a read alias.
         applicationId = (project.findProperty("viranetPackage") ?: project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
         manifestPlaceholders["viraAppName"] = (project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString()
@@ -262,10 +266,68 @@ fun registerGenSwigTask(variantName: String, variantDirName: String): TaskProvid
     return genTask
 }
 
+/*
+ * viranet: assets/config.json and the baked server packs (assets/servers/<group>.json) are generated from
+ * backend/seed at build time. Two versions share one signing identity and applicationId:
+ *   -PviranetServerGroup=mr     product 19 / new accounts: mr.novinland.xyz TCP 1370 + UDP 1360 (two connections)
+ *   -PviranetServerGroup=s1s7   other products: s1..s7.novinland.xyz, s7 = one row with TCP 70 + UDP 71
+ * Without the property both packs are baked and config.json pins "s1s7"; the offline builder can then pin
+ * either group and drops the other pack from the APK. No token or signing material is written here.
+ */
+abstract class BakeViranetAssetsTask : DefaultTask() {
+    @get:InputDirectory abstract val seedDir: DirectoryProperty
+    @get:Input abstract val serverGroup: Property<String>
+    @get:Input abstract val backendUrl: Property<String>
+    @get:Input abstract val appName: Property<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun bake() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively(); out.resolve("servers").mkdirs()
+        val seeds = seedDir.get().asFile
+        val faDigits = "۰۱۲۳۴۵۶۷۸۹"
+        fun fa(n: Int) = n.toString().map { faDigits[it - '0'] }.joinToString("")
+        // Rows of each group: (row number, seed files). s7 is one server with two transports.
+        val packs = linkedMapOf(
+            "mr" to listOf(1 to listOf("new-1"), 2 to listOf("new-2")),
+            "s1s7" to (1..6).map { it to listOf("old-$it") } + listOf(7 to listOf("old-7", "old-8"))
+        )
+        val pinned = serverGroup.get()
+        require(pinned in setOf("", "mr", "s1s7")) { "viranetServerGroup must be mr or s1s7" }
+        for ((group, rows) in packs) {
+            if (pinned.isNotEmpty() && pinned != group) continue
+            val servers = rows.map { (n, files) ->
+                val ovpns = files.map { f ->
+                    val t = seeds.resolve("$f.ovpn").readText()
+                    require("remote " in t && "<ca>" in t) { "seed $f.ovpn is not a usable profile" }
+                    t
+                }
+                mapOf("id" to n, "name" to "سرور " + fa(n), "country" to "", "ovpns" to ovpns)
+            }
+            val doc = mapOf("format" to "viranet-servers-v1", "group" to group, "servers" to servers)
+            out.resolve("servers/$group.json").writeText(groovy.json.JsonOutput.toJson(doc))
+        }
+        val cfg = mapOf("backend_url" to backendUrl.get(), "app_name" to appName.get(),
+            "server_group" to pinned.ifEmpty { "s1s7" })
+        out.resolve("config.json").writeText(groovy.json.JsonOutput.toJson(cfg))
+    }
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
         val execTask = registerGenSwigTask(variant.name, variant.name.replace("-", "/"))
         variant.sources.java?.addGeneratedSourceDirectory(execTask, GenerateSwigTask::outputDir)
+        if (variant.productFlavors.any { it.second == "skeleton" }) {
+            val bake = tasks.register<BakeViranetAssetsTask>("bakeViranetAssets" + variant.name.replaceFirstChar { it.uppercase() }) {
+                seedDir.set(rootProject.layout.projectDirectory.dir("../backend/seed"))
+                serverGroup.set((project.findProperty("viranetServerGroup") ?: "").toString().trim().lowercase())
+                backendUrl.set((project.findProperty("viranetBackendUrl") ?: project.findProperty("viraBackendUrl") ?: "https://vpn.example.com").toString())
+                appName.set((project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString())
+                outputDir.set(layout.buildDirectory.dir("generated/viranet/${variant.name}"))
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(bake, BakeViranetAssetsTask::outputDir)
+        }
     }
 }
 

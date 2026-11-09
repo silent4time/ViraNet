@@ -17,11 +17,14 @@ with mock.patch.object(gateway, "user", return_value=fake_user):
     with mock.patch.dict(fake_user, {"product_id": "7"}):
         old = c.post("/api/login", json={"username": "user1", "password": "Pw1"}).json()["servers"]
         assert len(old) == 7, [s["name"] for s in old]
-        assert sum(1 for s in old if s["ovpn"]) == 6
-        held = [s for s in old if s.get("config_count") == 2 and s["ovpn"] == ""]
-        assert len(held) == 1 and held[0]["country"] == ""
+        assert sum(1 for s in old if s["ovpn"]) == 7
+        s7 = [s for s in old if s.get("config_count") == 2]
+        assert len(s7) == 1 and s7[0]["country"] == "" and len(s7[0]["ovpns"]) == 2
+        rem = [l for l in s7[0]["ovpn"].splitlines() if l.startswith("remote ")]
+        assert rem == ["remote s7.novinland.xyz 71 udp", "remote s7.novinland.xyz 70 tcp"], rem
+        assert "connect-timeout 15" in s7[0]["ovpn"] and s7[0]["ovpn"].count("<ca>") == 1
         assert all(s["country"] == "" for s in old)
-        print("old group:", len(old), "held configs:", held[0]["config_count"])
+        print("old group:", len(old), "s7 transports:", rem)
 sent = []
 with mock.patch.object(bot, "call", side_effect=lambda m, **d: sent.append((m, d)) or {"ok": True, "result": {"message_id": 5}}):
     o = c.post("/api/orders", json={"kind": "new", "plan_id": 1, "tracking": "123456", "card_last4": "1234"}).json()
@@ -59,7 +62,11 @@ with mock.patch.object(gateway, "user", return_value=fake_user):
     assert len(got["servers"]) == 1 and "example.test" in got["servers"][0]["ovpn"] and got["servers"][0]["country"] == ""
     with mock.patch.dict(fake_user, {"product_id": "7"}):
         old = c.post("/api/login", json={"username": "user1", "password": "Pw1"}).json()["servers"]
-        assert len(old) == 1 and old[0]["ovpn"] == "" and old[0]["config_count"] == 2 and old[0]["country"] == ""
+        assert len(old) == 1 and old[0]["ovpn"] == sample + "#a\n" and old[0]["config_count"] == 2 and old[0]["country"] == ""
+        assert len(old[0]["ovpns"]) == 2
+assert main.merge_ovpn([sample, sample.replace("PLACEHOLDER", "OTHER").replace("1194 udp", "70 tcp")]) is None
+two = main.merge_ovpn([sample, sample.replace("1194 udp", "70 tcp")])
+assert [l for l in two.splitlines() if l.startswith("remote")] == ["remote example.test 1194 udp", "remote example.test 70 tcp"]
 cfg = c.get("/api/config").json()
 assert cfg["card_number"] == "0000" and cfg["plans"][0]["title"] == "نمونه" and "gateway" not in cfg
 print("setup import OK")

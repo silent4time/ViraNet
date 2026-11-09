@@ -26,6 +26,7 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountListener {
+    private companion object { const val FALLBACK_MS = 35_000L }
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vira", Context.MODE_PRIVATE) }
     private lateinit var font: Typeface
@@ -193,17 +194,18 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             }
             go.isEnabled = false; go.text = "در حال ورود…"
             err.visibility = View.GONE
-            work({ Api.login(name, secret) }, { r ->
-                if (!r.has("servers")) {
-                    err.text = "فهرست سرور این حساب در دسترس نیست"; err.visibility = View.VISIBLE
-                    go.isEnabled = true; go.text = "ورود"
-                } else {
+            thread {
+                val r: JSONObject? = try { Api.login(name, secret) } catch (e: ApiError) {
+                    // Backend missing or down: keep the pinned baked servers usable; OpenVPN checks the password itself.
+                    if (e.offline) offlineAccount() else { ui.post {
+                        err.text = e.message; err.visibility = View.VISIBLE; go.isEnabled = true; go.text = "ورود"
+                    }; null }
+                } catch (e: Exception) { offlineAccount() }
+                if (r != null) ui.post {
                     prefs.edit().putString("user", name).putString("pass", secret).putString("cache", r.toString()).apply()
                     showHome(r)
                 }
-            }, {
-                err.text = it; err.visibility = View.VISIBLE; go.isEnabled = true; go.text = "ورود"
-            })
+            }
         }
         val passRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -215,13 +217,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         c.addView(btn("خرید اکانت جدید", navy) { showBuy("new") })
     }
 
+    private fun offlineAccount(): JSONObject = JSONObject().put("offline", true).put("group", Config.serverGroup)
     private fun cached(): JSONObject = try { JSONObject(prefs.getString("cache", "{}")!!) } catch (_: Exception) { JSONObject() }
     private fun refresh() {
         val name = prefs.getString("user", "") ?: ""
         val secret = prefs.getString("pass", "") ?: ""
         if (name.isEmpty() || secret.isEmpty()) return
         work({ Api.login(name, secret) }, { r ->
-            if (!r.has("servers")) return@work
             prefs.edit().putString("cache", r.toString()).apply()
             showHome(r)
         }, { e -> if (e.contains("اشتباه")) showLogin(e) })
@@ -238,7 +240,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     }
 
     private var circleName = ""
-    private var circleOvpn = ""
+    private var circleReady = false
 
     private fun metricValue() = tv("—", 16f, true).apply { textDirection = View.TEXT_DIRECTION_LTR }
     private fun pair(aTitle: String, a: TextView, bTitle: String, b: TextView) = LinearLayout(this).apply {
@@ -304,7 +306,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
         for (i in 0 until servers.length()) {
             val s = servers.optJSONObject(i) ?: continue
-            if (s.optString("ovpn").isNotBlank()) { selectedId = s.optInt("id"); return }
+            if (Servers.connectable(s)) { selectedId = s.optInt("id"); return }
         }
         selectedId = servers.optJSONObject(0)?.optInt("id") ?: -1
     }
@@ -338,12 +340,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             else -> navy
         })
     }
-    private fun paintCircle(name: String = circleName, ovpn: String = circleOvpn) {
-        circleName = name; circleOvpn = ovpn
+    private fun paintCircle(name: String = circleName, ready: Boolean = circleReady) {
+        circleName = name; circleReady = ready
         val v = circleView ?: return
         val live = sessionOn(name)
         v.text = if (live) "قطع" else "اتصال"
-        v.isEnabled = live || ovpn.isNotBlank()
+        v.isEnabled = live || ready
         v.alpha = if (v.isEnabled) 1f else 0.45f
         (v.background as? GradientDrawable)?.setColor(if (live) danger else teal)
         v.contentDescription = if (live) "قطع" else "اتصال"
@@ -377,14 +379,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
         stateText = tv(stateLabel(), 18f, true, statusColor)
         val account = r.optString("status", "")
-        val servers = if (r.has("servers")) r.optJSONArray("servers") else null
-        if (servers == null) {
-            c.addView(card(
-                tv("وضعیت اتصال", 13f, true, navy), stateText!!,
-                tv("فهرست سرور این حساب در دسترس نیست. اتصال انجام نمی‌شود.", 15f, true, danger)
-            ))
-            return@page
-        }
+        val servers = Servers.rowsFor(this, r)
         if (servers.length() == 0) {
             c.addView(card(stateText!!, tv("سرور فعالی برای این حساب ثبت نشده است.", 15f, true, danger)))
             return@page
@@ -392,8 +387,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         ensureSelection(servers)
         val chosen = serverById(servers, selectedId)
         val chosenName = chosen?.optString("name").orEmpty()
-        val chosenOvpn = chosen?.optString("ovpn").orEmpty()
-        val chosenCount = chosen?.optInt("config_count") ?: 0
+        val chosenProfiles = Servers.profilesOf(chosen)
+        val chosenReady = chosenProfiles.isNotEmpty()
         speedInView = metricValue()
         speedOutView = metricValue()
         totalInView = metricValue()
@@ -408,8 +403,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         circle.setOnClickListener {
             val live = sessionOn(chosenName)
             if (live) {
-                stopping = true; Vpn.stop(this); selectedName = null; paintCircle(chosenName, chosenOvpn); paintStatus()
-            } else connect(chosenName, chosenOvpn, r)
+                stopping = true; cancelFallback(); Vpn.stop(this); selectedName = null; paintCircle(chosenName, chosenReady); paintStatus()
+            } else connect(chosenName, chosenProfiles, r)
         }
         val circleWrap = LinearLayout(this).apply {
             gravity = Gravity.CENTER
@@ -433,18 +428,21 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 color = if (account == "فعال") teal else ink),
             tv("انقضا: " + fa(r.optString("expire_at_jalali", "—")), 14f, false, muted)
         ))
-        if (chosenOvpn.isBlank()) {
+        if (!chosenReady) {
             gap(c, 8)
-            val note = if (chosenCount >= 2) "این ردیف بیش از یک پیکربندی ذخیره‌شده دارد و از اینجا وصل نمی‌شود."
-            else "پیکربندی این ردیف برای اتصال فرستاده نشده است."
-            c.addView(tv(note, 13f, false, danger))
+            c.addView(tv("پیکربندی این ردیف برای اتصال فرستاده نشده است.", 13f, false, danger))
+        }
+        val backendGroup = r.optString("group")
+        if (!r.optBoolean("offline") && backendGroup.isNotBlank() && !Servers.backendMatches(backendGroup, Config.serverGroup)) {
+            gap(c, 8)
+            c.addView(tv("این حساب برای گروه دیگری از سرورهاست و ممکن است با این نسخه وصل نشود.", 13f, false, danger))
         }
         gap(c)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(btn("تمدید") { showBuy("renew") }, LinearLayout.LayoutParams(0, dp(48), 1f))
         actions.addView(Space(this), LinearLayout.LayoutParams(dp(8), 1))
         actions.addView(btn("خروج", muted) {
-            Vpn.stop(this); selectedName = null; selectedId = -1; stopping = false; resetTraffic()
+            cancelFallback(); Vpn.stop(this); selectedName = null; selectedId = -1; stopping = false; resetTraffic()
             prefs.edit().remove("cache").remove("pass").apply(); showLogin()
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         c.addView(actions); gap(c)
@@ -464,16 +462,17 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             row.addView(tv(flagOf(s.optString("country")) + "  " + name, 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
             c.addView(row); gap(c, 8)
         }
-        paintCircle(chosenName, chosenOvpn)
+        paintCircle(chosenName, chosenReady)
         paintMetrics()
     }
 
-    private fun connect(name: String, ovpn: String, account: JSONObject) {
-        if (ovpn.isBlank()) { toast("پیکربندی این سرور در دسترس نیست"); return }
+    private fun connect(name: String, profiles: List<String>, account: JSONObject) {
+        if (profiles.isEmpty()) { toast("پیکربندی این سرور در دسترس نیست"); return }
         stopping = false
+        cancelFallback()
         resetTraffic()
         Vpn.stop(this)
-        pending = JSONObject().put("name", name).put("ovpn", ovpn)
+        pending = JSONObject().put("name", name).put("ovpns", JSONArray(profiles))
         val ask = VpnService.prepare(this)
         if (ask != null) startActivityForResult(ask, 70) else onActivityResult(70, RESULT_OK, null)
         showHome(account)
@@ -485,7 +484,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             try {
                 selectedName = p.getString("name")
                 vpnState = ConnectionStatus.LEVEL_START
-                Vpn.start(this, selectedName!!, p.getString("ovpn"), prefs.getString("user", "")!!, prefs.getString("pass", "")!!)
+                val list = p.getJSONArray("ovpns")
+                val profiles = (0 until list.length()).map { list.getString(it) }
+                // Same server, several transports (s7: TCP 70 + UDP 71): one profile with every remote, OpenVPN
+                // walks them itself. Profiles that cannot share a session are tried one after another instead.
+                attempts = OvpnMerge.merge(profiles)?.let { listOf(it) } ?: profiles
+                attemptAt = 0
+                startAttempt()
                 if (prefs.contains("cache")) showHome(cached())
             } catch (e: Exception) {
                 selectedName = null
@@ -498,10 +503,31 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         pending = null
     }
 
+    private var attempts: List<String> = emptyList()
+    private var attemptAt = 0
+    private val fallback = Runnable { nextAttempt() }
+    private fun cancelFallback() { ui.removeCallbacks(fallback); attempts = emptyList(); attemptAt = 0 }
+    private fun startAttempt() {
+        val name = selectedName ?: return
+        val ovpn = attempts.getOrNull(attemptAt) ?: return
+        try { Vpn.start(this, name, ovpn, prefs.getString("user", "")!!, prefs.getString("pass", "")!!) }
+        catch (e: Exception) { if (attempts.size < 2) throw e }
+        ui.removeCallbacks(fallback)
+        if (attempts.size > 1) ui.postDelayed(fallback, FALLBACK_MS)
+    }
+    private fun nextAttempt() {
+        if (attempts.size < 2 || selectedName == null || stopping) return
+        if (vpnState == ConnectionStatus.LEVEL_CONNECTED || vpnState == ConnectionStatus.LEVEL_AUTH_FAILED) return
+        attemptAt = (attemptAt + 1) % attempts.size
+        Vpn.stop(this)
+        ui.postDelayed({ if (selectedName != null && !stopping) startAttempt() }, 1500)
+    }
+
     override fun updateState(state: String?, log: String?, res: Int, level: ConnectionStatus?, i: Intent?) {
         ui.post {
             val was = vpnState
             vpnState = level ?: vpnState
+            if (vpnState == ConnectionStatus.LEVEL_CONNECTED || vpnState == ConnectionStatus.LEVEL_AUTH_FAILED) ui.removeCallbacks(fallback)
             if (was == ConnectionStatus.LEVEL_CONNECTED && vpnState != ConnectionStatus.LEVEL_CONNECTED) resetTraffic()
             if (vpnState == ConnectionStatus.LEVEL_CONNECTED && state == "CONNECTED") tunnelFromState(state, log)?.let { tunnelIp = it }
             if (vpnState == ConnectionStatus.LEVEL_NOTCONNECTED || vpnState == ConnectionStatus.LEVEL_AUTH_FAILED) {
