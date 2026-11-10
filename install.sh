@@ -218,7 +218,7 @@ detect_web(){
   elif systemctl is-active -q apache2 2>/dev/null || [ -d /etc/apache2/sites-available ]; then WEB=apache
   elif systemctl is-active -q caddy 2>/dev/null || [ -f /etc/caddy/Caddyfile ]; then WEB=caddy
   else WEB=nginx; apt-get install -y -qq nginx >/dev/null; fi; ok "وب‌سرور: $WEB"; }
-certbot_need(){ command -v certbot >/dev/null || apt-get install -y -qq certbot "python3-certbot-$1" >/dev/null;
+certbot_need(){ command -v certbot >/dev/null || NEEDRESTART_MODE=l apt-get install -y -qq certbot "python3-certbot-$1" >/dev/null;
   dpkg -s "python3-certbot-$1" >/dev/null 2>&1 || apt-get install -y -qq "python3-certbot-$1" >/dev/null; }
 cb_mail(){ [ -n "$EMAIL" ] && echo "-m $EMAIL" || echo "--register-unsafely-without-email"; }
 vhost_rm(){ local d="$1"; [ -n "$d" ] || return 0
@@ -255,6 +255,7 @@ V
     ServerName $DOMAIN
     ProxyPreserveHost On
     RequestHeader set X-Forwarded-Proto expr=%{REQUEST_SCHEME}
+    ProxyTimeout 90
     ProxyPass / http://127.0.0.1:$PORT/
     ProxyPassReverse / http://127.0.0.1:$PORT/
 </VirtualHost>
@@ -270,7 +271,9 @@ V
 # ------------------------------------------------------------ actions
 do_install(){
   load; echo "=== نصب بک‌اند viranet ==="
-  apt-get update -qq; apt-get install -y -qq git python3 python3-venv python3-pip curl sqlite3 >/dev/null
+  # Install only what is missing, and never let needrestart bounce other services (nvgw, apache2) on a shared panel server.
+  local need=() p; for p in git python3 python3-venv python3-pip curl sqlite3; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
+  if [ ${#need[@]} -gt 0 ]; then apt-get update -qq; NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-upgrade "${need[@]}" >/dev/null; fi
   DOMAIN=$(ask "ساب‌دامنه پنل (مثلاً app.silentping.site، باید به IP همین سرور اشاره کند)" "$DOMAIN"); [ -n "$DOMAIN" ] || die "دامنه لازم است"
   EMAIL=$(ask "ایمیل برای Let's Encrypt (اختیاری)" "$EMAIL")
   PORT=$(ask "پورت داخلی بک‌اند" "$PORT")
@@ -281,7 +284,7 @@ do_install(){
   chown -R root:root "$APP"; chmod -R go-w "$APP"
   setkv "backend_public_url=https://$DOMAIN"; chown -R "$RUNUSER:$RUNUSER" "$DATA"
   service; [ "${VIRANET_SKIP_WEB:-}" = 1 ] || { detect_web; vhost; }; save
-  echo; ok "نصب تمام شد. پنل مدیریت: https://$DOMAIN/admin  (اولین ورود، حساب مدیر را می‌سازد)"
+  echo; ok "نصب تمام شد. پنل مدیریت: https://$DOMAIN/admin  (حساب مدیر اول فقط از روی خود سرور/تونل SSH ساخته می‌شود)"
   echo "منوی مدیریت: دستور viranet  (دستور قبلی viravpn هم کار می‌کند)"; }
 do_update(){ load; local t; t=$(latest_tag); [ -n "$t" ] || warn "آخرین ریلیز پیدا نشد؛ از شاخه $BRANCH به‌روزرسانی می‌شود"
   local cur; cur=$(cat "$SRC/VERSION" 2>/dev/null || echo 0)
