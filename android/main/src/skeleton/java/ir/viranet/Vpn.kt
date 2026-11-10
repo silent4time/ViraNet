@@ -23,7 +23,8 @@ object Vpn {
     private val modernCiphers = listOf("AES-256-GCM", "AES-128-GCM", "CHACHA20-POLY1305")
 
     /** Parses one .ovpn text into an ics-openvpn profile carrying the service username and password. */
-    fun buildProfile(name: String, ovpn: String, user: String, pass: String): VpnProfile {
+    fun buildProfile(name: String, ovpn: String, user: String, pass: String,
+                     keyPassphrase: String = Config.keyPassphrase): VpnProfile {
         if (ovpn.isBlank()) throw StartError(Fail.NO_PROFILE)
         val p = try {
             val cp = ConfigParser()
@@ -35,11 +36,13 @@ object Vpn {
         p.mName = name
         p.mUsername = user
         p.mPassword = pass
-        // Every baked client key is a passphrase-protected PKCS#8 key ("ENCRYPTED PRIVATE KEY"). Without a key
-        // password ics-openvpn answers OpenVPN's "Need 'Private Key' password" with nothing and the session never
-        // starts. The service account shares one username/password across its servers, so the account password is
-        // offered as the key password. (Confirm on a real account: a wrong value shows as Fail.KEY, not a hang.)
-        if (p.requireTLSKeyPassword() && p.mKeyPassword.isNullOrEmpty()) p.mKeyPassword = pass
+        // Every baked client key is a passphrase-protected PKCS#8 key ("ENCRYPTED PRIVATE KEY"). Its passphrase is
+        // the operator's build-time key_passphrase (config.json), not the account password. Without it OpenVPN would
+        // wait for "Need 'Private Key' password" forever, so fail early with the key message instead.
+        if (p.requireTLSKeyPassword() && p.mKeyPassword.isNullOrEmpty()) {
+            if (keyPassphrase.isEmpty()) throw StartError(Fail.KEY, "no key_passphrase configured")
+            p.mKeyPassword = keyPassphrase
+        }
         keepProfileCipher(p)
         return p
     }
@@ -53,7 +56,10 @@ object Vpn {
         val c = p.mCipher?.trim()?.uppercase().orEmpty()
         if (c.isEmpty() || !p.mDataCiphers.isNullOrBlank() || p.mCompatMode > 0) return
         p.mDataCiphers = (modernCiphers + c).distinct().joinToString(":")
-        if (c !in modernCiphers && c != "BF-CBC" && c != "NONE") {
+        // Fallback for every profile cipher, GCM included: the MikroTik servers do not negotiate (NCP). Measured with
+        // OpenVPN 2.6 against s2 (cipher AES-128-GCM): without data-ciphers-fallback the server resets the session
+        // right after the TLS handshake; with it the handshake reaches the username/password check.
+        if (c != "NONE") {
             val extra = "data-ciphers-fallback $c"
             val custom = p.mCustomConfigOptions.orEmpty()
             if (!custom.contains("data-ciphers-fallback")) {

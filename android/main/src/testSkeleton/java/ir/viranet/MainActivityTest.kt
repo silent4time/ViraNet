@@ -36,8 +36,17 @@ class MainActivityTest {
     private val app: Context = ApplicationProvider.getApplicationContext()
     private val prefs get() = app.getSharedPreferences("vira", Context.MODE_PRIVATE)
 
-    @Before fun clean() { prefs.edit().clear().commit(); ShadowVpnService.setPrepareResult(null) }
-    @After fun done() { Config.loadJson("{}") }
+    @Before fun clean() {
+        prefs.edit().clear().commit(); ShadowVpnService.setPrepareResult(null)
+        useConfig("https://vpn.example.com")
+    }
+    @After fun done() { Config.frozen = false; Config.loadJson("{}") }
+
+    /** Dummy key passphrase only; the activity keeps this config instead of the baked asset. */
+    private fun useConfig(backend: String) {
+        Config.loadJson(JSONObject().put("backend_url", backend).put("server_group", "s1s7").put("key_passphrase", "dummy-key-pass").toString())
+        Config.frozen = true
+    }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
     private fun texts(v: View, out: MutableList<String> = ArrayList()): List<String> {
@@ -60,7 +69,7 @@ class MainActivityTest {
         throw AssertionError("timeout waiting for $what")
     }
     private fun loggedIn(): MainActivity {
-        prefs.edit().putString("user", "user1").putString("pass", "p").putString("cache", Login.offlineAccount().toString()).commit()
+        prefs.edit().putString("user", "user1").putString("pass", "p").putString("cache", JSONObject().put("group", "old").put("status", "فعال").toString()).commit()
         return Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
     }
 
@@ -85,22 +94,93 @@ class MainActivityTest {
         assertEquals(android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, variation())
     }
 
-    @Test fun offlineLoginWithPlaceholderBackendOpensHomeWithBakedServers() {
-        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        assertFalse(Config.hasBackend) // shipped config.json has the example.com placeholder
+    private fun typeLogin(a: Activity, user: String, pass: String) {
         val edits = ArrayList<View>()
         a.window.decorView.findViewsWithText(edits, "نام کاربری", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
-        (edits.filterIsInstance<EditText>().first()).setText("user1")
+        (edits.filterIsInstance<EditText>().first()).setText(user)
         edits.clear(); a.window.decorView.findViewsWithText(edits, "رمز عبور", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
-        (edits.filterIsInstance<EditText>().first()).setText("secret")
-        clickText(a, "ورود")
-        waitFor("home") { a.screen == "home" }
-        assertEquals("user1", prefs.getString("user", null))
-        assertTrue(JSONObject(prefs.getString("cache", "{}")!!).optBoolean("offline"))
-        val t = all(a)
-        assertTrue(t.contains("سرورها"))
-        assertEquals(7, (1..7).count { n -> t.any { it.endsWith("سرور " + Fmt.fa(n)) } })
-        assertTrue(t.contains("برای اتصال، دکمه را بزنید."))
+        (edits.filterIsInstance<EditText>().first()).setText(pass)
+    }
+
+    /** Local stand-in for the viranet backend: user1/right is valid; [gate] holds the reply to observe "checking". */
+    private fun backend(gate: java.util.concurrent.CountDownLatch? = null, status: Int = 0): com.sun.net.httpserver.HttpServer {
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/api/login") { ex ->
+            val body = JSONObject(ex.requestBody.bufferedReader().readText())
+            gate?.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            val ok = body.optString("username") == "user1" && body.optString("password") == "right"
+            val code = if (status != 0) status else if (ok) 200 else 401
+            val out = (if (code == 200) JSONObject().put("username", "user1").put("group", "old").put("status", "فعال") else JSONObject().put("detail", "no")).toString().toByteArray()
+            ex.sendResponseHeaders(code, out.size.toLong()); ex.responseBody.use { it.write(out) }
+        }
+        srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        srv.start(); useConfig("http://127.0.0.1:${srv.address.port}")
+        return srv
+    }
+
+    @Test fun placeholderBackendDoesNotLogIn() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertFalse(Config.hasBackend)
+        typeLogin(a, "user1", "any-password"); clickText(a, "ورود")
+        waitFor("error") { all(a).contains(Login.MSG_NO_BACKEND) }
+        assertEquals("login", a.screen); assertFalse(prefs.contains("cache"))
+    }
+
+    @Test fun backendConfirmedLoginShowsCheckingThenHome() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val srv = backend(gate)
+        try {
+            val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            typeLogin(a, "user1", "right"); clickText(a, "ورود")
+            idle()
+            assertTrue(all(a).contains(Login.MSG_CHECKING)); assertTrue(all(a).contains(Login.MSG_CHECKING_HINT))
+            assertEquals("login", a.screen)
+            gate.countDown()
+            waitFor("home") { a.screen == "home" }
+            assertEquals("user1", prefs.getString("user", null))
+            assertFalse(JSONObject(prefs.getString("cache", "{}")!!).optBoolean("offline"))
+            val t = all(a)
+            assertTrue(t.contains("سرورها"))
+            assertEquals(7, (1..7).count { n -> t.any { it.endsWith("سرور " + Fmt.fa(n)) } })
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun wrongPasswordIsRefused() {
+        val srv = backend()
+        try {
+            val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            typeLogin(a, "user1", "wrong"); clickText(a, "ورود")
+            waitFor("error") { all(a).contains("نام کاربری یا رمز عبور اشتباه است.") }
+            assertEquals("login", a.screen); assertFalse(prefs.contains("cache"))
+            assertTrue(all(a).contains("ورود"))
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun backendDownRefusesFirstLogin() {
+        val srv = backend(status = 502)
+        try {
+            val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            typeLogin(a, "user1", "right"); clickText(a, "ورود")
+            waitFor("error") { all(a).contains(Login.MSG_UNREACHABLE) }
+            assertEquals("login", a.screen); assertFalse(prefs.contains("cache"))
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun oldOfflineSessionMustLogInAgain() {
+        prefs.edit().putString("user", "user1").putString("pass", "p").putString("cache", Login.offlineAccount().toString()).commit()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get(); idle()
+        assertEquals("login", a.screen)
+    }
+
+    @Test fun confirmedSessionConnectsWhileBackendIsDown() {
+        useConfig("http://127.0.0.1:1") // backend configured but nothing listens
+        val a = loggedIn()
+        assertEquals("home", a.screen)
+        byDesc(a, "اتصال").performClick(); idle()
+        assertEquals(MainActivity.Phase.CONNECTING, a.phase)
+        assertNotNull(shadowOf(a.application).nextStartedService)
+        Thread.sleep(300); idle()
+        assertEquals("cached session survives an unreachable backend", "home", a.screen)
     }
 
     @Test fun emptyLoginShowsPersianError() {

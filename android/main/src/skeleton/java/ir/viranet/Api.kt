@@ -7,7 +7,7 @@ import java.net.URL
 
 /** [code] is the HTTP status, or 0 when the backend could not be reached at all. */
 class ApiError(msg: String, val code: Int = 0) : Exception(msg) {
-    /** Backend missing, unreachable or failing upstream: the pinned baked servers still work offline. */
+    /** Backend missing, unreachable or failing upstream (no definite answer about the account). */
     val offline: Boolean get() = code <= 0 || code >= 500
     /** This build has no real backend address (empty or the example.com placeholder). */
     val notConfigured: Boolean get() = code == NOT_CONFIGURED
@@ -23,10 +23,10 @@ class ApiError(msg: String, val code: Int = 0) : Exception(msg) {
 object Api {
     private val base get() = Config.backendUrl
 
-    private fun req(method: String, path: String, body: JSONObject? = null): JSONObject {
+    private fun req(method: String, path: String, body: JSONObject? = null, readMs: Int = 150000): JSONObject {
         if (!Config.hasBackend) throw ApiError(ApiError.MSG_NOT_CONFIGURED, ApiError.NOT_CONFIGURED)
         val c = try { URL(base + path).openConnection() as HttpURLConnection } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
-        c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 150000
+        c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = readMs
         c.setRequestProperty("Accept", "application/json")
         val code = try {
             if (body != null) {
@@ -42,7 +42,9 @@ object Api {
     }
 
     fun config() = req("GET", "/api/config")
-    fun login(u: String, p: String) = req("POST", "/api/login", JSONObject().put("username", u).put("password", p))
+    /** NV Panel lookups behind the backend can take up to ~55 s, so login waits up to 70 s for the answer. */
+    const val LOGIN_READ_TIMEOUT_MS = 70_000
+    fun login(u: String, p: String) = req("POST", "/api/login", JSONObject().put("username", u).put("password", p), LOGIN_READ_TIMEOUT_MS)
     fun order(kind: String, planId: Int, tracking: String, last4: String, u: String, p: String) =
         req("POST", "/api/orders", JSONObject().put("kind", kind).put("plan_id", planId).put("tracking", tracking)
             .put("card_last4", last4).put("username", u).put("password", p))

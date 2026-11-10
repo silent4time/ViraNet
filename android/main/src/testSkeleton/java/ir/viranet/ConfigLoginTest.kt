@@ -34,30 +34,84 @@ class ConfigLoginTest {
         cfg("https://vpn.example.com", ""); assertEquals("s1s7", Config.serverGroup)
     }
 
-    @Test fun offlineLoginWithPlaceholderNeverCallsBackend() {
+    @Test fun placeholderBackendNeverLogsIn() {
         cfg("https://vpn.example.com", "mr")
         val r = Login.attempt("user1", "secret") { _, _ -> fail("backend must not be called"); JSONObject() }
-        assertTrue(r is Login.Outcome.Ok)
-        r as Login.Outcome.Ok
-        assertTrue(r.offline)
-        assertTrue(r.account.optBoolean("offline"))
-        assertEquals("mr", r.account.optString("group"))
+        assertEquals(Login.Outcome.Rejected(Login.MSG_NO_BACKEND), r)
     }
 
-    @Test fun unreachableOrBrokenBackendFallsBackOffline() {
+    @Test fun unreachableOrBrokenBackendDoesNotLogIn() {
         cfg("https://panel.viranet.test")
-        for (e in listOf(ApiError(ApiError.MSG_UNREACHABLE), ApiError("bad gateway", 502), RuntimeException("x"))) {
+        for (e in listOf(ApiError(ApiError.MSG_UNREACHABLE), ApiError("bad gateway", 502), ApiError("x", 503), RuntimeException("x"),
+                java.net.SocketTimeoutException("read timed out"))) {
             val r = Login.attempt("u", "p") { _, _ -> throw e }
-            assertTrue("$e", r is Login.Outcome.Ok && r.offline)
+            assertEquals("$e", Login.Outcome.Rejected(Login.MSG_UNREACHABLE), r)
         }
     }
 
-    @Test fun definiteBackendRejectionBlocksLogin() {
+    @Test fun wrongPasswordIsRejectedWithFixedMessage() {
         cfg("https://panel.viranet.test")
-        val r = Login.attempt("u", "p") { _, _ -> throw ApiError("نام کاربری یا رمز اشتباه است", 401) }
-        assertEquals(Login.Outcome.Rejected("نام کاربری یا رمز اشتباه است"), r)
-        val ok = Login.attempt(" u ", "p") { user, _ -> assertEquals("u", user); JSONObject().put("status", "فعال") }
+        val r = Login.attempt("u", "any-password") { _, _ -> throw ApiError("whatever the backend said", 401) }
+        assertEquals(Login.Outcome.Rejected("نام کاربری یا رمز عبور اشتباه است."), r)
+        val other = Login.attempt("u", "p") { _, _ -> throw ApiError("اشتراک منقضی شده است", 403) }
+        assertEquals(Login.Outcome.Rejected("اشتراک منقضی شده است"), other)
+    }
+
+    @Test fun confirmedLoginReturnsBackendAccount() {
+        cfg("https://panel.viranet.test")
+        val ok = Login.attempt(" u ", "p") { user, _ -> assertEquals("u", user); JSONObject().put("status", "فعال").put("offline", true) }
         assertTrue(ok is Login.Outcome.Ok && !ok.offline)
+        ok as Login.Outcome.Ok
+        assertFalse("backend reply can not mark itself offline", ok.account.optBoolean("offline"))
+        assertTrue(Login.isConfirmedSession(ok.account))
+        assertFalse("old 0.4.4 offline session is not reused", Login.isConfirmedSession(Login.offlineAccount()))
+        assertFalse(Login.isConfirmedSession(JSONObject()))
+    }
+
+    /** The real HTTP contract: POST /api/login {"username","password"} -> 200 account JSON / 401 {"detail"}. */
+    @Test fun loginContractOverHttp() {
+        val seen = java.util.concurrent.atomic.AtomicReference<JSONObject>()
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/api/login") { ex ->
+            val body = JSONObject(ex.requestBody.bufferedReader().readText()); seen.set(body)
+            val okUser = ex.requestMethod == "POST" && body.optString("username") == "user1" && body.optString("password") == "right"
+            val out = (if (okUser) JSONObject().put("username", "user1").put("group", "old").put("status", "فعال").put("expire_at_jalali", "1405/09/01")
+                       else JSONObject().put("detail", "invalid")).toString().toByteArray()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(if (okUser) 200 else 401, out.size.toLong()); ex.responseBody.use { it.write(out) }
+        }
+        srv.createContext("/down") { ex -> ex.sendResponseHeaders(502, -1); ex.close() }
+        srv.start()
+        try {
+            cfg("http://127.0.0.1:${srv.address.port}")
+            val ok = Login.attempt("user1", "right")
+            assertTrue(ok is Login.Outcome.Ok)
+            assertEquals("user1", seen.get().getString("username")); assertEquals("right", seen.get().getString("password"))
+            assertEquals("فعال", (ok as Login.Outcome.Ok).account.optString("status"))
+            assertEquals(Login.Outcome.Rejected(Login.MSG_WRONG), Login.attempt("user1", "wrong"))
+            cfg("http://127.0.0.1:${srv.address.port}/down")
+            assertEquals(Login.Outcome.Rejected(Login.MSG_UNREACHABLE), Login.attempt("user1", "right"))
+        } finally { srv.stop(0) }
+        cfg("http://127.0.0.1:1") // nothing listens
+        assertEquals(Login.Outcome.Rejected(Login.MSG_UNREACHABLE), Login.attempt("user1", "right"))
+    }
+
+    /** Optional live check (VIRANET_LIVE_BACKEND=https://...): an unknown user is refused by the real backend. */
+    @Test fun liveBackendRejectsUnknownUser() {
+        val url = System.getenv("VIRANET_LIVE_BACKEND")
+        org.junit.Assume.assumeTrue(!url.isNullOrBlank())
+        cfg(url!!)
+        assertTrue(Config.hasBackend)
+        val user = "zz-viranet-nouser-" + (1000..9999).random()
+        val r = Login.attempt(user, "probe-invalid")
+        println("live login $user -> $r")
+        assertEquals(Login.Outcome.Rejected(Login.MSG_WRONG), r)
+        val raw = try { Api.login(user, "probe-invalid"); null } catch (e: ApiError) { e }
+        assertEquals(401, raw?.code)
+    }
+
+    @Test fun loginWaitsLongEnoughForNvPanel() {
+        assertTrue(Api.LOGIN_READ_TIMEOUT_MS in 65_000..80_000)
     }
 
     @Test fun emptyInputIsExplained() {

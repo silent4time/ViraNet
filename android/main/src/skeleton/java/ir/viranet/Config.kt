@@ -7,7 +7,10 @@ import org.json.JSONObject
 /** Runtime config read from assets/config.json (patched by the offline APK builder). */
 object Config {
     @Volatile private var j: JSONObject = JSONObject()
+    /** Tests only: when true, [load] keeps the JSON given to [loadJson] instead of reading the APK asset. */
+    @Volatile internal var frozen = false
     fun load(ctx: Context) {
+        if (frozen) return
         j = try { JSONObject(ctx.assets.open("config.json").bufferedReader().readText()) } catch (e: Exception) { JSONObject() }
     }
     /** Same as [load] from a JSON text (tests and the offline builder use the identical format). */
@@ -16,6 +19,13 @@ object Config {
     }
     val backendUrl: String get() = j.optString("backend_url").ifBlank { BuildConfig.VIRA_BACKEND }.trimEnd('/')
     val appName: String get() = j.optString("app_name")
+
+    /**
+     * Passphrase of the encrypted PKCS#8 client keys inside the .ovpn profiles (one value for all servers). Set at
+     * build time (-PviranetKeyPassphrase or env VIRANET_OVPN_KEY_PASSPHRASE) or by the offline builder; never in git.
+     * Unrelated to the service account password. Empty when not configured.
+     */
+    val keyPassphrase: String get() = j.optString("key_passphrase")
 
     /** Pinned server pack of this build: "mr" (product 19, two connections) or "s1s7" (all other products). */
     val serverGroup: String get() = Servers.normalizeGroup(j.optString("server_group"))

@@ -111,6 +111,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         activeName = prefs.getString("active_name", null)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         if (loggedIn()) { account = cached(); showHome(); refresh() } else showLogin()
+
         if (Config.hasBackend) thread {
             val up = try { Updater.check(this) } catch (_: Exception) { null }
             if (up != null) runOnUiThread { Updater.notify(this, up) }
@@ -151,7 +152,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
     }
 
-    private fun loggedIn() = prefs.contains("user") && prefs.contains("pass") && prefs.contains("cache")
+    /** Only a session confirmed by the backend before is reused; an old 0.4.4 offline account must log in again. */
+    private fun loggedIn() = prefs.contains("user") && prefs.contains("pass") && prefs.contains("cache") && Login.isConfirmedSession(cached())
     private fun cached(): JSONObject = try { JSONObject(prefs.getString("cache", "{}")!!) } catch (_: Exception) { JSONObject() }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
     private fun dp(v: Int) = u.dp(v)
@@ -304,10 +306,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         u.gap(card, 12)
         val go = u.primary("ورود") {}
         card.addView(go, lp(MATCH, WRAP))
+        val checking = u.text(Login.MSG_CHECKING_HINT, 13f, false, P.muted).apply { gravity = Gravity.CENTER; visibility = View.GONE; setPaddingRelative(0, dp(8), 0, 0) }
+        card.addView(checking, lp(MATCH, WRAP))
         fun submit() {
             val name = user.text.toString().trim(); val secret = pass.text.toString()
             Login.inputProblem(name, secret)?.let { err.text = it; errRow.visibility = View.VISIBLE; return }
-            go.isEnabled = false; go.text = "در حال ورود…"; go.alpha = 0.85f; errRow.visibility = View.GONE
+            go.isEnabled = false; go.text = Login.MSG_CHECKING; go.alpha = 0.85f; errRow.visibility = View.GONE
+            checking.visibility = View.VISIBLE
             thread {
                 val r = Login.attempt(name, secret)
                 ui.post {
@@ -317,7 +322,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                             account = r.account; showHome()
                         }
                         is Login.Outcome.Rejected -> {
-                            err.text = r.message; errRow.visibility = View.VISIBLE
+                            err.text = r.message; errRow.visibility = View.VISIBLE; checking.visibility = View.GONE
                             go.isEnabled = true; go.text = "ورود"; go.alpha = 1f
                         }
                     }
@@ -348,7 +353,11 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         if (name.isEmpty() || secret.isEmpty()) return
         thread {
             val r = try { Api.login(name, secret) } catch (e: ApiError) {
-                if (!e.offline && e.code in 400..499) ui.post { if (phase != Phase.CONNECTED) showLogin(e.message) }
+                // A definite "wrong password / not allowed" from the backend ends the cached session; offline/5xx keeps it so the VPN still works.
+                if (e.code == 401 || e.code == 403) ui.post {
+                    prefs.edit().remove("cache").apply()
+                    if (phase != Phase.CONNECTED) showLogin(Login.rejection(e))
+                }
                 null
             } catch (_: Exception) { null }
             if (r != null) ui.post {

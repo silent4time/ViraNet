@@ -24,6 +24,11 @@ import org.robolectric.annotation.Config as RConfig
 class BakedProfileTest {
     private val ctx: Context = ApplicationProvider.getApplicationContext()
     private val testPass = "T3st-only-pass"
+    /** Dummy key passphrase: only checks wiring, it does not open the real keys. */
+    private val dummyKeyPass = "dummy-key-passphrase-for-tests"
+
+    @org.junit.Before fun dummyConfig() = Config.loadJson(JSONObject().put("key_passphrase", dummyKeyPass).toString())
+    @org.junit.After fun resetConfig() = Config.loadJson("{}")
 
     private fun rows(group: String) = Servers.baked(ctx, group)
 
@@ -79,7 +84,7 @@ class BakedProfileTest {
             val dc = Regex("""(?m)^data-ciphers (\S+)$""").find(cfg)?.groupValues?.get(1)
             assertTrue("$label data-ciphers has $cipher: $dc", dc != null && dc.split(':').contains(cipher))
             assertTrue("$label still prefers GCM", dc!!.startsWith("AES-256-GCM:AES-128-GCM"))
-            if (!cipher.endsWith("GCM")) assertTrue("$label fallback", cfg.contains("data-ciphers-fallback $cipher"))
+            assertTrue("$label fallback (GCM too: servers do not negotiate)", cfg.contains("data-ciphers-fallback $cipher"))
             assertTrue(label, cfg.contains("auth-user-pass"))
             assertTrue(label, cfg.contains("management-query-passwords"))
             assertFalse("$label password must never be written into the config", cfg.contains(testPass))
@@ -94,16 +99,71 @@ class BakedProfileTest {
         assertFalse(p.mConnections[1].mUseUdp); assertEquals("70", p.mConnections[1].mServerPort)
     }
 
-    /** Regression: the keys are passphrase protected; before 0.4.4 the app left the key password empty. */
-    @Test fun encryptedClientKeyGetsAPasswordSoOpenVpnDoesNotStall() {
+    /** Regression: the keys are passphrase protected; 0.4.3 gave no key password, 0.4.4 wrongly used the account password. */
+    @Test fun encryptedClientKeyUsesConfiguredPassphraseNotAccountPassword() {
         for ((label, ovpn) in allProfiles()) {
             val cp = de.blinkt.openvpn.core.ConfigParser(); cp.parseConfig(java.io.StringReader(ovpn))
             val raw = cp.convertProfile(); raw.mUsername = "user1"; raw.mPassword = testPass
             assertTrue("$label key is encrypted", raw.requireTLSKeyPassword())
-            assertEquals("$label: old 0.4.3 path asked for a key password", R.string.private_key_password, raw.needUserPWInput(null, null))
+            assertEquals("$label: without a key password OpenVPN would ask for one", R.string.private_key_password, raw.needUserPWInput(null, null))
             val p = Vpn.buildProfile("سرور", ovpn, "user1", testPass)
-            assertEquals(label, testPass, p.getPasswordPrivateKey())
+            assertEquals(label, dummyKeyPass, p.mKeyPassword)
+            assertEquals(label, dummyKeyPass, p.getPasswordPrivateKey())
             assertEquals(label, testPass, p.getPasswordAuth())
+            assertEquals(label, 0, p.needUserPWInput(null, null))
+            assertFalse("$label key passphrase must not be written into the config", p.getConfigFile(ctx, false).contains(dummyKeyPass))
+        }
+    }
+
+    @Test fun missingKeyPassphraseFailsAsKeyError() {
+        Config.loadJson("{}")
+        assertEquals("", Config.keyPassphrase)
+        for ((label, ovpn) in allProfiles()) {
+            try { Vpn.buildProfile("سرور", ovpn, "user1", testPass); fail("$label must not start without key passphrase") }
+            catch (e: Vpn.StartError) { assertEquals(label, Fail.KEY, e.kind) }
+        }
+        val ovpn = allProfiles().first().second
+        try { Vpn.start(ctx, "x", ovpn, "user1", testPass); fail("start must fail") } catch (e: Vpn.StartError) { assertEquals(Fail.KEY, e.kind) }
+        assertFalse(ConnectText.failure(Fail.KEY).contains("رمز حساب باز"))
+    }
+
+    @Test fun explicitKeyPassphraseArgumentWins() {
+        val p = Vpn.buildProfile("سرور", allProfiles().first().second, "u", "p", keyPassphrase = "other-dummy")
+        assertEquals("other-dummy", p.mKeyPassword)
+    }
+
+    /**
+     * Optional, runs only when VIRANET_OVPN_KEY_PASSPHRASE is set: every baked key really opens with it (openssl).
+     * Prints only OK/FAIL per profile; the passphrase reaches openssl through its environment, never argv or output.
+     */
+    @Test fun realPassphraseOpensEveryBakedKey() {
+        org.junit.Assume.assumeTrue(!System.getenv("VIRANET_OVPN_KEY_PASSPHRASE").isNullOrEmpty())
+        val bad = ArrayList<String>()
+        val raw = ArrayList<Pair<String, String>>()
+        for (g in listOf("mr", "s1s7")) { val r = rows(g); for (i in 0 until r.length()) Servers.profilesOf(r.getJSONObject(i)).forEachIndexed { k, t -> raw.add("$g/${r.getJSONObject(i).optInt("id")}.$k" to t) } }
+        assertEquals(10, raw.size)
+        for ((label, ovpn) in raw) for ((i, one) in Regex("(?s)<key>\\s*(.*?)\\s*</key>").findAll(ovpn).withIndex()) {
+            val f = java.io.File.createTempFile("viranet-key", ".pem"); f.setReadable(false, false); f.setReadable(true, true)
+            try {
+                f.writeText(one.groupValues[1] + "\n")
+                val pr = ProcessBuilder("openssl", "pkey", "-in", f.path, "-passin", "env:VIRANET_OVPN_KEY_PASSPHRASE", "-noout")
+                    .redirectErrorStream(true).start()
+                pr.inputStream.readBytes()
+                val ok = pr.waitFor() == 0
+                println("key $label#$i: " + if (ok) "OK" else "FAIL")
+                if (!ok) bad.add("$label#$i")
+            } finally { f.delete() }
+        }
+        assertTrue("keys that did not open: $bad", bad.isEmpty())
+    }
+
+    /** Writes ics-openvpn's generated config (dummy secrets) for a CLI check, only when VIRANET_DUMP_GENERATED_DIR is set. */
+    @Test fun dumpGeneratedConfigsForCli() {
+        val dir = System.getenv("VIRANET_DUMP_GENERATED_DIR")
+        org.junit.Assume.assumeTrue(!dir.isNullOrEmpty())
+        for ((label, ovpn) in allProfiles()) {
+            val p = Vpn.buildProfile("سرور", ovpn, "user1", testPass)
+            java.io.File(dir!!, label.replace('/', '-') + ".conf").writeText(p.getConfigFile(ctx, false))
         }
     }
 
@@ -122,13 +182,21 @@ class BakedProfileTest {
         assertEquals("AES-256-GCM", p.mDataCiphers); assertFalse(p.mUseCustomConfig)
         val g = VpnProfile("g"); g.mCipher = "AES-128-GCM"
         Vpn.keepProfileCipher(g)
-        assertEquals("AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305", g.mDataCiphers); assertFalse(g.mUseCustomConfig)
+        assertEquals("AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305", g.mDataCiphers)
+        assertTrue(g.mUseCustomConfig); assertTrue(g.mCustomConfigOptions.contains("data-ciphers-fallback AES-128-GCM"))
+        val n = VpnProfile("n"); n.mCipher = "none"
+        Vpn.keepProfileCipher(n); assertFalse(n.mUseCustomConfig)
     }
 
     @Test fun offlineAccountListsBakedRows() {
         Config.loadJson(JSONObject().put("server_group", "mr").toString())
         try {
             assertEquals(2, Servers.rowsFor(ctx, Login.offlineAccount()).length())
+            // Backend rows are ignored: connecting never depends on the backend.
+            val fromBackend = JSONObject().put("group", "new").put("servers", org.json.JSONArray().put(JSONObject().put("id", 9).put("name", "x").put("ovpn", "client\nremote evil.example 1 tcp\n")))
+            val rows = Servers.rowsFor(ctx, fromBackend)
+            assertEquals(2, rows.length())
+            assertTrue((0 until 2).all { Servers.profilesOf(rows.getJSONObject(it))[0].contains("mr.novinland.xyz") })
         } finally { Config.loadJson("{}") }
     }
 }

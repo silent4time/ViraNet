@@ -1,0 +1,21 @@
+// node builder/test-config.mjs : config.json merging (key_passphrase, banned tokens) with dummy values only.
+import assert from 'assert'; import './apktool.js';
+const A = globalThis.ViraApk;
+const DUMMY = 'dummy-passphrase-not-real';
+let cfg = A.applyConfig({ backend_url: 'https://vpn.example.com', key_passphrase: '' }, { key_passphrase: DUMMY + '\n', app_name: 'viranet' });
+assert.strictEqual(cfg.key_passphrase, DUMMY);
+cfg = A.applyConfig({ key_passphrase: 'from-template' }, { key_passphrase: '' });
+assert.strictEqual(cfg.key_passphrase, 'from-template', 'empty field keeps template value');
+cfg = A.applyConfig({ key_passphrase: 'from-template' }, {});
+assert.strictEqual(cfg.key_passphrase, 'from-template');
+cfg = A.applyConfig({}, {});
+assert.strictEqual(cfg.key_passphrase, '');
+assert.throws(() => A.applyConfig({}, { key_passphrase: 'a\nb' }));
+assert.throws(() => A.applyConfig({}, { gateway_token: 'x' }));
+cfg = A.applyConfig({ github_token: 'old' }, { backend_url: 'https://viranet.silentping.site' });
+assert.ok(!('github_token' in cfg)); assert.strictEqual(cfg.backend_url, 'https://viranet.silentping.site');
+const logs = []; A.applyConfig({}, { key_passphrase: DUMMY }, m => logs.push(m));
+assert.ok(logs.length && logs.every(l => !l.includes(DUMMY)), 'passphrase is never logged');
+const setup = A.setupDocument({ config: { app_name: 'x', key_passphrase: DUMMY }, profiles: [], plans: [] });
+assert.ok(!JSON.stringify(setup).includes(DUMMY), 'panel setup file never carries the key passphrase');
+console.log('config merge OK');

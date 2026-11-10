@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
@@ -40,8 +41,8 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 404
-        versionName = "0.4.4"
+        versionCode = 405
+        versionName = "0.4.5"
         // applicationId stays ir.viravpn.app so an existing install can upgrade. viraPackage remains a read alias.
         applicationId = (project.findProperty("viranetPackage") ?: project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
         manifestPlaceholders["viraAppName"] = (project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString()
@@ -288,6 +289,10 @@ abstract class BakeViranetAssetsTask : DefaultTask() {
     @get:Input abstract val serverGroup: Property<String>
     @get:Input abstract val backendUrl: Property<String>
     @get:Input abstract val appName: Property<String>
+    /** Key passphrase of the .ovpn client keys. Internal: only its SHA-256 is a task input, so the value is not kept in task history. */
+    @get:Internal abstract val keyPassphrase: Property<String>
+    @get:Input val keyPassphraseSha256: String get() = MessageDigest.getInstance("SHA-256")
+        .digest(keyPassphrase.getOrElse("").toByteArray()).joinToString("") { "%02x".format(it) }
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
     @TaskAction
@@ -317,8 +322,10 @@ abstract class BakeViranetAssetsTask : DefaultTask() {
             val doc = mapOf("format" to "viranet-servers-v1", "group" to group, "servers" to servers)
             out.resolve("servers/$group.json").writeText(groovy.json.JsonOutput.toJson(doc))
         }
+        val kp = keyPassphrase.getOrElse("")
+        if (kp.isEmpty()) logger.warn("viranet: no key passphrase (-PviranetKeyPassphrase / VIRANET_OVPN_KEY_PASSPHRASE); encrypted .ovpn keys will not open in this build")
         val cfg = mapOf("backend_url" to backendUrl.get(), "app_name" to appName.get(),
-            "server_group" to pinned.ifEmpty { "s1s7" })
+            "server_group" to pinned.ifEmpty { "s1s7" }, "key_passphrase" to kp)
         out.resolve("config.json").writeText(groovy.json.JsonOutput.toJson(cfg))
     }
 }
@@ -333,6 +340,9 @@ androidComponents {
                 serverGroup.set((project.findProperty("viranetServerGroup") ?: "").toString().trim().lowercase())
                 backendUrl.set((project.findProperty("viranetBackendUrl") ?: project.findProperty("viraBackendUrl") ?: "https://vpn.example.com").toString())
                 appName.set((project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString())
+                // Never a literal default: the property wins, else the environment variable, else empty.
+                keyPassphrase.set(providers.gradleProperty("viranetKeyPassphrase")
+                    .orElse(providers.environmentVariable("VIRANET_OVPN_KEY_PASSPHRASE")).orElse(""))
                 outputDir.set(layout.buildDirectory.dir("generated/viranet/${variant.name}"))
             }
             variant.sources.assets?.addGeneratedSourceDirectory(bake, BakeViranetAssetsTask::outputDir)

@@ -49,6 +49,8 @@ code{direction:ltr;unicode-bidi:isolate}
 <div class="c"><span class="n">۳</span><b>نمایش اپ</b>
 <label>آدرس بک‌اند<input type="text" id="url" placeholder="https://vpn.example.com"></label>
 <label>نام اپ<input id="name" value="viranet"></label>
+<label>گذرواژهٔ کلید فایل‌های ovpn<input type="password" id="keypass" autocomplete="off" spellcheck="false" placeholder="اگر خالی بماند، مقدار داخل قالب می‌ماند"></label>
+<p class="muted">همان گذرواژه‌ای که کلید خصوصی داخل فایل‌های ovpn با آن قفل شده است (در OpenVPN رایانه «Private Key password»). ربطی به رمز حساب کاربران ندارد. فقط داخل APK می‌رود، نه در پروندهٔ پنل.</p>
 <label>گروه سرورهای این نسخه<select id="sgroup"><option value="s1s7">s1 تا s7، محصولات دیگر</option><option value="mr">mr، محصول ۱۹</option></select></label>
 <div class="row"><label>versionCode<input type="number" id="vcode" min="1" step="1"></label>
 <label>بیشترین کد نصب‌شده، اگر می‌دانید<input type="number" id="installed" min="0" step="1" placeholder="خالی"></label></div>
@@ -143,6 +145,7 @@ $('go').onclick=async()=>{
     const installed=parseInt($('installed').value,10);
     const conf={app_name:$('name').value.trim()||'viranet',server_group:$('sgroup').value};
     if(url) conf.backend_url=url;
+    const kp=$('keypass').value; if(kp) conf.key_passphrase=kp;
     const opts={config:conf,versionCode:vc,
       versionName:$('vname').value.trim()||undefined,minInstalled:installed||0,profiles:PROFILES,plans:PLANS,
       card_number:$('card').value.trim(),card_holder:$('holder').value.trim(),card_bank:$('bank').value.trim(),
