@@ -8,6 +8,10 @@ REPO="${VIRANET_REPO:-${VIRA_REPO:-silent4time/ViraNet}}"; BRANCH="${VIRANET_BRA
 APP=/opt/viranet; DATA=/var/lib/viranet; ETC=/etc/viranet; CONF=$ETC/viranet.conf
 SVC=viranet; CLI=/usr/local/bin/viranet; PREFIX=viranet
 SRC=$APP/src; VENV=$APP/venv
+RUNUSER=viranet; ENVF=$ETC/viranet.env
+# Non-interactive: VIRANET_YES=1 takes every default (DOMAIN, PORT, ... from the environment).
+# Local source (no GitHub token on the server): VIRANET_LOCAL_SRC=/path/to/checkout bash install.sh install
+LOCAL_SRC="${VIRANET_LOCAL_SRC:-}"
 G='\033[32m'; R='\033[31m'; Y='\033[33m'; N='\033[0m'
 ok(){ echo -e "${G}✔ $*${N}"; }
 warn(){ echo -e "${Y}⚠ $*${N}"; }
@@ -22,11 +26,11 @@ brand_paths(){
     APP=/opt/viravpn; DATA=/var/lib/viravpn; ETC=/etc/viravpn; CONF=$ETC/viravpn.conf
     SVC=viravpn; PREFIX=viravpn
   fi
-  SRC=$APP/src; VENV=$APP/venv
+  SRC=$APP/src; VENV=$APP/venv; ENVF=$ETC/viranet.env
 }
 brand_paths
 
-load(){ brand_paths; DOMAIN=""; PORT=8100; EMAIL=""; GATEWAY_URL="http://127.0.0.1:8090"; GH_TOKEN="${GH_TOKEN:-}"; WEB="";
+load(){ brand_paths; DOMAIN="${DOMAIN:-}"; PORT="${PORT:-8091}"; EMAIL="${EMAIL:-}"; GATEWAY_URL="${GATEWAY_URL:-http://127.0.0.1:8090}"; GH_TOKEN="${GH_TOKEN:-}"; WEB="${WEB:-}";
   [ -f "$CONF" ] && . "$CONF"; token_file_ok
   if [ -z "${GH_TOKEN}" ]; then
     local tf
@@ -44,7 +48,20 @@ WEB="$WEB"
 C
   if [ -n "${GH_TOKEN:-}" ]; then token_shape_ok; umask 077; printf '%s\n' "$GH_TOKEN" >"$ETC/token"; fi
   chmod 600 "$ETC"/* 2>/dev/null || true; }
-ask(){ local v; read -r -p "$1 [$2]: " v </dev/tty || true; echo "${v:-$2}"; }
+ask(){ local v=""; [ "${VIRANET_YES:-}" = 1 ] || read -r -p "$1 [$2]: " v </dev/tty || true; echo "${v:-$2}"; }
+ask_secret(){ local v=""; [ "${VIRANET_YES:-}" = 1 ] || read -r -s -p "$1: " v </dev/tty || true; echo >&2; echo "$v"; }
+# Gateway URL/token live only in $ENVF (mode 600, owner $RUNUSER). The token is never printed.
+# Token input: argument, or NV_GATEWAY_TOKEN_FILE (read from a file so it never appears in argv/history).
+write_env(){ local tok="${1:-}"
+  [ -z "$tok" ] && [ -n "${NV_GATEWAY_TOKEN_FILE:-}" ] && tok=$(tr -d '\r\n' <"$NV_GATEWAY_TOKEN_FILE")
+  [ -z "$tok" ] && [ -f "$ENVF" ] && tok=$(sed -n 's/^NV_GATEWAY_TOKEN=//p' "$ENVF")
+  [ -z "$tok" ] || [[ "$tok" =~ ^[A-Za-z0-9._~+/=-]{8,512}$ ]] || die "قالب توکن gateway نامعتبر است"
+  mkdir -p "$ETC"; local tmp; tmp=$(mktemp "$ETC/.env.XXXXXX"); chmod 600 "$tmp"
+  { echo "NV_GATEWAY_URL=$GATEWAY_URL"; echo "NV_GATEWAY_TOKEN=$tok"
+    { [ -f "$ENVF" ] && grep -E '^VIRANET_ORDERS_ENABLED=' "$ENVF"; } || echo "VIRANET_ORDERS_ENABLED=0"; } >"$tmp"
+  chown "$RUNUSER:$RUNUSER" "$tmp" 2>/dev/null || true; mv -f "$tmp" "$ENVF"; ok "تنظیمات gateway در $ENVF ذخیره شد"; }
+mkuser(){ id -u "$RUNUSER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin "$RUNUSER"
+  mkdir -p "$DATA"; chown -R "$RUNUSER:$RUNUSER" "$DATA"; chmod 750 "$DATA"; }
 
 # ------------------------------------------------------------ code
 # توکن فقط Fine-grained برای همین ریپو و Contents: Read-only توصیه می‌شود.
@@ -135,6 +152,17 @@ except Exception:
 }
 fetch(){
   local ref="${1:-$BRANCH}"
+  if [ -n "$LOCAL_SRC" ]; then
+    [ -f "$LOCAL_SRC/backend/app/main.py" ] || die "سورس محلی معتبر نیست: $LOCAL_SRC"
+    mkdir -p "$SRC"
+    # VPN profiles are baked into the APK; the backend never stores or serves them.
+    tar -C "$LOCAL_SRC" --exclude=backend/seed --exclude=backend/data --exclude='__pycache__' \
+      -cf - backend tools install.sh README-fa.md VERSION CHANGELOG-fa.md | tar -C "$SRC" -xf -
+    rm -rf "$SRC/backend/seed"
+    install -m 755 "$SRC/install.sh" /usr/local/bin/viranet
+    ln -sfn /usr/local/bin/viranet /usr/local/bin/viravpn
+    ok "سورس محلی کپی شد — نسخه $(cat "$SRC/VERSION" 2>/dev/null || echo '?')"; return 0
+  fi
   repo_ok
   local url="https://github.com/$REPO.git"
   if [ -d "$SRC/.git" ]; then
@@ -144,7 +172,7 @@ fetch(){
   else
     rm -rf "$SRC"
     git_with_token git -c credential.helper= clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$SRC" || die "دریافت سورس ناموفق بود (توکن را بررسی کنید)"
-    git -C "$SRC" sparse-checkout set backend tools install.sh README-fa.md VERSION CHANGELOG-fa.md
+    git -C "$SRC" sparse-checkout set --no-cone '/backend/' '!/backend/seed/' '/tools/' '/install.sh' '/README-fa.md' '/VERSION' '/CHANGELOG-fa.md' 
   fi
   git -C "$SRC" remote set-url origin "$url"   # token not stored in .git/config
   install -m 755 "$SRC/install.sh" /usr/local/bin/viranet
@@ -164,12 +192,21 @@ service(){ cat >/etc/systemd/system/$SVC.service <<S
 Description=viranet backend
 After=network-online.target
 [Service]
+User=$RUNUSER
+Group=$RUNUSER
 WorkingDirectory=$SRC/backend
 Environment=VIRANET_DATA_DIR=$DATA
 Environment=VIRA_DATA_DIR=$DATA
-ExecStart=$VENV/bin/uvicorn app.main:app --host 127.0.0.1 --port $PORT --proxy-headers --forwarded-allow-ips=127.0.0.1
+EnvironmentFile=-$ENVF
+ExecStart=$VENV/bin/uvicorn app.main:app --host 127.0.0.1 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-server-header
 Restart=always
 RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=$DATA
+MemoryMax=300M
 [Install]
 WantedBy=multi-user.target
 S
@@ -185,6 +222,8 @@ certbot_need(){ command -v certbot >/dev/null || apt-get install -y -qq certbot 
   dpkg -s "python3-certbot-$1" >/dev/null 2>&1 || apt-get install -y -qq "python3-certbot-$1" >/dev/null; }
 cb_mail(){ [ -n "$EMAIL" ] && echo "-m $EMAIL" || echo "--register-unsafely-without-email"; }
 vhost_rm(){ local d="$1"; [ -n "$d" ] || return 0
+  if [ -f /etc/apache2/sites-available/$d.conf ] && grep -q '# managed-by: viranet' /etc/apache2/sites-available/$d.conf; then
+    a2dissite -q $d.conf $d-le-ssl.conf 2>/dev/null || true; rm -f /etc/apache2/sites-available/$d.conf /etc/apache2/sites-available/$d-le-ssl.conf; fi
   rm -f /etc/nginx/sites-enabled/$PREFIX-$d.conf /etc/nginx/sites-available/$PREFIX-$d.conf /etc/caddy/conf.d/$PREFIX-$d
   [ -f /etc/apache2/sites-available/$PREFIX-$d.conf ] && { a2dissite -q $PREFIX-$d.conf $PREFIX-$d-le-ssl.conf 2>/dev/null || true; rm -f /etc/apache2/sites-available/$PREFIX-$d*.conf; }
   true; }
@@ -209,7 +248,9 @@ V
     nginx -t -q || die "پیکربندی nginx خطا دارد"; systemctl reload nginx
     certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos $(cb_mail) --redirect || warn "گرفتن گواهی SSL ناموفق بود؛ DNS دامنه را بررسی و از منو «تغییر دامنه» را دوباره بزنید";;
   apache) certbot_need apache; a2enmod -q proxy proxy_http headers >/dev/null
-    cat >/etc/apache2/sites-available/$PREFIX-$DOMAIN.conf <<V
+    tar czf /root/backup-apache-$(date +%Y%m%d-%H%M%S).tgz -C / etc/apache2
+    cat >/etc/apache2/sites-available/$DOMAIN.conf <<V
+# managed-by: viranet
 <VirtualHost *:80>
     ServerName $DOMAIN
     ProxyPreserveHost On
@@ -218,7 +259,7 @@ V
     ProxyPassReverse / http://127.0.0.1:$PORT/
 </VirtualHost>
 V
-    a2ensite -q $PREFIX-$DOMAIN.conf; apache2ctl -t || die "پیکربندی apache خطا دارد"; systemctl reload apache2
+    a2ensite -q $DOMAIN.conf; apache2ctl -t || die "پیکربندی apache خطا دارد"; systemctl reload apache2
     certbot --apache -d "$DOMAIN" --non-interactive --agree-tos $(cb_mail) --redirect || warn "گرفتن گواهی SSL ناموفق بود";;
   caddy) mkdir -p /etc/caddy/conf.d
     grep -q 'import conf.d/\*' /etc/caddy/Caddyfile 2>/dev/null || echo 'import conf.d/*' >>/etc/caddy/Caddyfile
@@ -234,16 +275,18 @@ do_install(){
   EMAIL=$(ask "ایمیل برای Let's Encrypt (اختیاری)" "$EMAIL")
   PORT=$(ask "پورت داخلی بک‌اند" "$PORT")
   GATEWAY_URL=$(ask "آدرس gateway پنل NV (روی همین سرور)" "$GATEWAY_URL")
-  local GW_TOKEN; GW_TOKEN=$(ask "توکن gateway (خالی = بعداً در پنل)" "")
-  mkdir -p "$APP" "$DATA"; save; fetch "$(latest_tag)"; pydeps
-  setkv "backend_public_url=https://$DOMAIN" "gateway_url=$GATEWAY_URL" ${GW_TOKEN:+"gateway_token=$GW_TOKEN"}
-  service; detect_web; vhost; save
+  local GW_TOKEN; GW_TOKEN=$(ask_secret "توکن مصرف‌کنندهٔ gateway (نمایش داده نمی‌شود؛ خالی = بدون تغییر)")
+  mkdir -p "$APP"; mkuser; save; write_env "$GW_TOKEN"
+  if [ -n "$LOCAL_SRC" ]; then fetch; else fetch "$(latest_tag)"; fi; pydeps
+  chown -R root:root "$APP"; chmod -R go-w "$APP"
+  setkv "backend_public_url=https://$DOMAIN"; chown -R "$RUNUSER:$RUNUSER" "$DATA"
+  service; [ "${VIRANET_SKIP_WEB:-}" = 1 ] || { detect_web; vhost; }; save
   echo; ok "نصب تمام شد. پنل مدیریت: https://$DOMAIN/admin  (اولین ورود، حساب مدیر را می‌سازد)"
   echo "منوی مدیریت: دستور viranet  (دستور قبلی viravpn هم کار می‌کند)"; }
 do_update(){ load; local t; t=$(latest_tag); [ -n "$t" ] || warn "آخرین ریلیز پیدا نشد؛ از شاخه $BRANCH به‌روزرسانی می‌شود"
   local cur; cur=$(cat "$SRC/VERSION" 2>/dev/null || echo 0)
   [ -n "$t" ] && [ "${t#v}" = "$cur" ] && [ "${1:-}" != force ] && { ok "نسخه $cur آخرین نسخه است"; return 0; }
-  fetch "${t:-$BRANCH}"; pydeps; systemctl restart $SVC; ok "به‌روزرسانی انجام شد ($cur ← ${t#v})"; }
+  if [ -n "$LOCAL_SRC" ]; then fetch; else fetch "${t:-$BRANCH}"; fi; pydeps; chown -R root:root "$APP"; systemctl restart $SVC; ok "به‌روزرسانی انجام شد ($cur ← ${t#v})"; }
 do_backup(){ local f=/root/viranet-backup-$(date +%Y%m%d-%H%M%S).tar.gz
   if [ -f "$DATA/viranet.db" ]; then sqlite3 "$DATA/viranet.db" ".backup '$DATA/backup.db'" 2>/dev/null || true
   elif [ -f "$DATA/viravpn.db" ]; then sqlite3 "$DATA/viravpn.db" ".backup '$DATA/backup.db'" 2>/dev/null || true; fi
@@ -260,13 +303,14 @@ do_domain(){ load; local old=$DOMAIN; DOMAIN=$(ask "دامنه جدید" "$DOMAI
   [ "$old" != "$DOMAIN" ] && vhost_rm "$old"; vhost; setkv "backend_public_url=https://$DOMAIN"; save; systemctl restart $SVC
   warn "اگر آدرس عوض شد، اپ را با سازنده آفلاین و آدرس جدید دوباره بسازید"; }
 do_port(){ load; PORT=$(ask "پورت داخلی جدید" "$PORT"); save; service; vhost; }
-do_gateway(){ load; GATEWAY_URL=$(ask "آدرس gateway" "$GATEWAY_URL"); local t; t=$(ask "توکن gateway (خالی = بدون تغییر)" "")
-  setkv "gateway_url=$GATEWAY_URL" ${t:+"gateway_token=$t"}; save; systemctl restart $SVC; ok "ذخیره شد"; }
+do_gateway(){ load; GATEWAY_URL=$(ask "آدرس gateway" "$GATEWAY_URL"); local t; t=$(ask_secret "توکن مصرف‌کنندهٔ gateway (نمایش داده نمی‌شود؛ خالی = بدون تغییر)")
+  write_env "$t"; save; systemctl restart $SVC; ok "ذخیره شد"; }
 do_uninstall(){ load; [ "$(ask "حذف کامل؟ (yes/no)" no)" = yes ] || return 0
   [ "$(ask "قبلش پشتیبان گرفته شود؟ (yes/no)" yes)" = yes ] && do_backup
   systemctl disable --now $SVC 2>/dev/null || true; rm -f /etc/systemd/system/$SVC.service; systemctl daemon-reload
   vhost_rm "$DOMAIN"; case $WEB in nginx) systemctl reload nginx;; apache) systemctl reload apache2;; caddy) systemctl reload caddy;; esac 2>/dev/null || true
   rm -rf "$APP"; [ "$(ask "داده‌ها (دیتابیس، تنظیمات) هم پاک شود؟ (yes/no)" no)" = yes ] && rm -rf "$DATA" "$ETC"
+  userdel "$RUNUSER" 2>/dev/null || true
   rm -f "$CLI"; ok "حذف شد (پنل NV و gateway دست‌نخورده‌اند)"; }
 menu(){ while true; do load; echo
   echo "========= viranet ========="; echo " دامنه: ${DOMAIN:-—}   پورت: $PORT   وضعیت: $(systemctl is-active $SVC 2>/dev/null)"
@@ -283,7 +327,7 @@ menu(){ while true; do load; echo
 
 case "${1:-}" in
   install) do_install;; update) do_update "${2:-}";; restart) systemctl restart $SVC;; status) systemctl status $SVC --no-pager;;
-  logs) journalctl -u $SVC -f -n 100;; backup) do_backup;; restore) do_restore;; domain) do_domain;; port) do_port;; uninstall) do_uninstall;;
+  logs) journalctl -u $SVC -f -n 100;; gateway) do_gateway;; backup) do_backup;; restore) do_restore;; domain) do_domain;; port) do_port;; uninstall) do_uninstall;;
   "") if [ -f /etc/systemd/system/$SVC.service ]; then menu; else do_install; fi;;
-  *) echo "usage: viranet [install|update [force]|restart|status|logs|backup|restore|domain|port|uninstall]";;
+  *) echo "usage: viranet [install|update [force]|restart|status|logs|gateway|backup|restore|domain|port|uninstall]";;
 esac

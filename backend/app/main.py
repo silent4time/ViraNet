@@ -6,7 +6,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.middleware.sessions import SessionMiddleware
-from . import db, gateway, orders, bot, updater, apkinfo, updateguard
+from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login
 
 HERE = pathlib.Path(__file__).resolve().parent
 db.init()
@@ -27,7 +27,7 @@ _pub_lock = threading.Lock()
 def view_settings():
     s = db.all_settings()
     s["github_token_set"] = bool(str(s.get("github_token") or "").strip())
-    s["gateway_token_set"] = bool(str(s.get("gateway_token") or "").strip())
+    s["gateway_token_set"] = bool(gateway.token())
     # Templates must not receive the raw GitHub or gateway tokens.
     s["github_token"] = ""
     s["gateway_token"] = ""
@@ -183,21 +183,16 @@ def api_config():
             "card_bank": s["card_bank"], "support_text": s["support_text"], "plans": plans}
 
 @app.post("/api/login")
-def api_login(b: LoginIn):
+def api_login(b: LoginIn, req: Request):
+    """Account identification only: checks the password made in NV Panel (read-only lookup through the
+    gateway, server-side) and returns account info + server group. No VPN profiles are served."""
     u = b.username.strip()
-    if not re.fullmatch(r"[A-Za-z0-9_.\-]{2,64}", u):
-        raise HTTPException(400, "نام کاربری نامعتبر است")
-    r = gateway.user(u, True)
-    if not r.get("ok"):
-        if r.get("_http") == 404:
-            raise HTTPException(401, "نام کاربری یا رمز عبور اشتباه است")
-        raise HTTPException(503, "ارتباط با سرور مدیریت برقرار نشد، کمی بعد تلاش کنید")
-    if not hmac.compare_digest(str(r.get("password") or ""), b.password.strip()):
-        raise HTTPException(401, "نام کاربری یا رمز عبور اشتباه است")
-    g = group_for(r.get("product_id"))
-    return {"ok": True, "username": u, "status": r.get("status"), "expire_at_jalali": r.get("expire_at_jalali"),
-            "remaining_days": r.get("remaining_days"), "product": r.get("product"), "group": g,
-            "servers": servers_of(g)}
+    if not re.fullmatch(login.USER_RE, u) or not b.password or len(b.password) > 256:
+        raise HTTPException(401, login.MSG_BAD)
+    try:
+        return login.verify(u, b.password, updateguard.client_ip(req))
+    except login.LoginError as e:
+        raise HTTPException(e.status, e.msg, headers={"Retry-After": str(e.retry)} if e.retry else None)
 
 class OrderIn(BaseModel):
     kind: str            # new | renew
@@ -209,11 +204,16 @@ class OrderIn(BaseModel):
 
 @app.post("/api/orders")
 def api_order(b: OrderIn):
+    # In-app purchase/renewal is switched off until it is reviewed and approved; nothing here may reach
+    # the gateway's /create or /renew (they spend the reseller wallet).
+    if not orders.enabled():
+        raise HTTPException(503, orders.MSG_DISABLED)
     if b.kind not in ("new", "renew") or len(b.tracking.strip()) < 4:
         raise HTTPException(400, "اطلاعات پرداخت کامل نیست")
     if b.kind == "renew":
-        r = gateway.user(b.username.strip(), True)
-        if not r.get("ok") or str(r.get("password")) != b.password.strip():
+        try:
+            login.verify(b.username, b.password, "orders")
+        except login.LoginError:
             raise HTTPException(401, "برای تمدید ابتدا وارد حساب شوید")
     try:
         o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), b.card_last4.strip()[-4:])
@@ -231,7 +231,7 @@ def api_order_status(oid: int, token: str):
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "service": "viranet"}
 
 # ---------------------------------------------------------------- admin panel
 def admin_ok(req):
@@ -258,7 +258,10 @@ def login_page(req: Request):
 @app.post("/admin/login")
 def login_post(req: Request, username: str = Form(...), password: str = Form(...)):
     au = db.get("_admin_user")
-    if not au:  # first run: create admin
+    if not au:  # first run: create admin, only from the server itself (SSH tunnel), never via the public proxy
+        peer = req.client.host if req.client else ""
+        if peer not in ("127.0.0.1", "::1", "testclient") or req.headers.get("x-forwarded-for"):
+            return RedirectResponse("/admin/login?msg=حساب مدیر هنوز ساخته نشده؛ از روی خود سرور بسازید", 303)
         if len(password) < 8:
             return RedirectResponse("/admin/login?msg=رمز حداقل ۸ کاراکتر", 303)
         salt = secrets.token_hex(8); db.put("_admin_user", username); db.put("_admin_salt", salt)
