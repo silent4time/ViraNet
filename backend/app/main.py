@@ -186,8 +186,8 @@ def api_config():
 def api_login(b: LoginIn, req: Request):
     """Account identification only: checks the password made in NV Panel (read-only lookup through the
     gateway, server-side) and returns account info + server group. No VPN profiles are served."""
-    u = b.username.strip()
-    if not re.fullmatch(login.USER_RE, u) or not b.password or len(b.password) > 256:
+    u = login.norm(b.username)
+    if not re.fullmatch(login.USER_RE, u) or not login.norm(b.password) or len(b.password) > 256:
         raise HTTPException(401, login.MSG_BAD)
     try:
         return login.verify(u, b.password, updateguard.client_ip(req))

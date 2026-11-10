@@ -1,5 +1,5 @@
 """Login against NV Panel with a mocked gateway. No real panel, no /create, no /renew."""
-import os, tempfile, json, unittest
+import os, tempfile, json, time, unittest
 os.environ["VIRANET_DATA_DIR"] = tempfile.mkdtemp(prefix="viranet-login-")
 os.environ["NV_GATEWAY_TOKEN"] = "TESTTOKEN-must-never-leak-0123456789abcdef0123"
 from unittest import mock
@@ -123,8 +123,77 @@ class LoginTests(unittest.TestCase):
             for _ in range(3):
                 self.assertEqual(self.post("user1", PANEL_PW).status_code, 200)
             self.assertEqual(g.call_count, 1)
-            # A wrong password never succeeds from the cache.
+            # A wrong password never succeeds from the memo; it is checked live (and rate limited).
             self.assertEqual(self.post("user1", "nope").status_code, 401)
+            self.assertEqual(g.call_count, 2)
+
+    def test_memo_refreshes_in_background_and_drops_changed_password(self):
+        with mock.patch.object(gateway, "user", return_value=rec()) as g:
+            self.assertEqual(self.post("user1", PANEL_PW).status_code, 200)
+        with login._memo_lock:
+            login._memo["user1"]["at"] -= login.REFRESH_AFTER + 1
+        changed = rec(password="NewPw-1")
+        with mock.patch.object(gateway, "user", return_value=changed) as g:
+            self.assertEqual(self.post("user1", PANEL_PW).status_code, 200)   # instant, stale entry
+            for _ in range(50):
+                if g.call_count and "user1" not in login._memo:
+                    break
+                time.sleep(0.02)
+            self.assertNotIn("user1", login._memo)
+            self.assertEqual(self.post("user1", PANEL_PW).status_code, 401)
+            self.assertEqual(self.post("user1", "NewPw-1").status_code, 200)
+
+    def test_memo_expires(self):
+        with mock.patch.object(gateway, "user", return_value=rec()) as g:
+            self.post("user1", PANEL_PW)
+            with login._memo_lock:
+                login._memo["user1"]["at"] -= login.VERIFIED_TTL + 1
+            self.assertEqual(self.post("user1", PANEL_PW).status_code, 200)
+            self.assertEqual(g.call_count, 2)
+
+    def test_persian_digits_and_spaces_match(self):
+        digits = rec(password="123456")
+        with mock.patch.object(gateway, "user", return_value=digits):
+            for typed in ("۱۲۳۴۵۶", "١٢٣٤٥٦", "123456 ", " 123456", "\u200f123456", "１２３４５６"):
+                login.reset()
+                self.assertEqual(self.post("user1", typed).status_code, 200, repr(typed))
+            login.reset()
+            self.assertEqual(self.post("user1", "12345").status_code, 401)
+            self.assertEqual(self.post("user1", "۱۲۳۴۵۷").status_code, 401)
+
+    def test_panel_password_with_space_is_normalised(self):
+        with mock.patch.object(gateway, "user", return_value=rec(password=" 123456 ")):
+            self.assertEqual(self.post("user1", "123456").status_code, 200)
+
+    def test_capitalised_username_retried_lower(self):
+        def fake(u, wp=True):
+            return rec(username="nasrollah") if u == "nasrollah" else {"ok": False, "_http": 404, "code": "not_found"}
+        with mock.patch.object(gateway, "user", side_effect=fake) as g:
+            r = self.post("Nasrollah", PANEL_PW)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["username"], "nasrollah")
+            self.assertEqual([c.args[0] for c in g.call_args_list], ["Nasrollah", "nasrollah"])
+
+    def test_concurrent_logins_share_one_lookup(self):
+        import threading as th
+        def slow(u, wp=True):
+            time.sleep(0.3); return rec()
+        with mock.patch.object(gateway, "user", side_effect=slow) as g:
+            res = []
+            ts = [th.Thread(target=lambda: res.append(login.verify("user1", PANEL_PW, "1.2.3.4"))) for _ in range(4)]
+            [t.start() for t in ts]; [t.join() for t in ts]
+            self.assertEqual(len(res), 4); self.assertEqual(g.call_count, 1)
+
+    def test_status_fields_passed_through(self):
+        with mock.patch.object(gateway, "user", return_value=rec("11", status="منقضی", expired=True, remaining_days=0,
+                                                                 status_badges=["منقضی"])):
+            j = self.post("user1", PANEL_PW).json()
+        self.assertEqual(j["status"], "منقضی"); self.assertTrue(j["expired"]); self.assertEqual(j["remaining_days"], 0)
+        self.assertEqual(j["status_badges"], ["منقضی"]); self.assertEqual(j["group"], "s1s7")
+
+    def test_product_id_list(self):
+        with mock.patch.object(gateway, "user", return_value=rec(["19"])):
+            self.assertEqual(self.post("user1", PANEL_PW).json()["group"], "mr")
 
     def test_limiter_window_expires(self):
         t = {"now": 0.0}

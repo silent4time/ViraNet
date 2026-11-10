@@ -1,19 +1,28 @@
 """App login: verify username + password against NV Panel through the gateway, server-side only.
 
 The gateway (nvpanel-gateway v1.3.5) has no /login. We use the read-only lookup
-GET /user/{username}?with_password=1 (never /create or /renew) and compare the panel password
-with hmac.compare_digest. The panel password and the gateway token never leave this process.
-Failures are rate limited per client IP and per username; successful lookups are cached briefly
-so the panel (slow, up to ~55 s per lookup) is not hit on every app refresh.
+GET /user/{username}?with_password=1 (never /create or /renew). The gateway scrapes the live panel
+(list search + service page, ~4-5 s, up to ~55 s when the panel is slow), so:
+- a verified login is remembered in memory (username -> keyed hash of the password + public info) for
+  VERIFIED_TTL; the same username+password is answered instantly and refreshed in the background when
+  older than REFRESH_AFTER (a changed password or a removed service invalidates it);
+- concurrent lookups for one username share a single gateway call.
+Input is normalised before comparing: Persian/Arabic-Indic digits -> ASCII, NFKC, surrounding whitespace
+and invisible marks removed (phones often type ۱۲۳ or add a trailing space). The panel username match is
+case-sensitive, so a 404 for a username with capitals is retried once in lower case.
+The panel password and the gateway token never leave this process and are never logged.
 """
-import hmac, threading, time
+import hashlib, hmac, logging, secrets, threading, time, unicodedata
 
 from . import gateway
+
+log = logging.getLogger("uvicorn.error")
 
 USER_RE = r"[A-Za-z0-9_.\-]{2,64}"
 FAIL_WINDOW = 600      # seconds
 FAIL_MAX = 5           # failures per window, per IP and per username
-CACHE_TTL = 60         # seconds a successful panel lookup is reused
+VERIFIED_TTL = 6 * 3600   # a verified username+password is accepted from memory this long
+REFRESH_AFTER = 120       # ... and re-checked with the panel in the background after this age
 MAX_INFLIGHT = 6       # concurrent panel lookups (1 CPU server, slow panel)
 MR_PRODUCT = "19"
 
@@ -23,6 +32,22 @@ MSG_UPSTREAM = "ارتباط با سرور مدیریت برقرار نشد، ک
 MSG_BUSY = "سرور مدیریت مشغول است، کمی بعد تلاش کنید"
 MSG_AMBIGUOUS = "این نام کاربری در پنل بیش از یک سرویس دارد. با پشتیبانی تماس بگیرید."
 
+_INVISIBLE = "\u200b\u200c\u200d\u200e\u200f\u2066\u2067\u2068\u2069\u202a\u202b\u202c\u202d\u202e\ufeff\u00ad"
+
+
+def norm(s):
+    """Same text a person means: NFKC, any Unicode decimal digit -> ASCII, no invisible marks, trimmed."""
+    s = unicodedata.normalize("NFKC", str(s or ""))
+    out = []
+    for ch in s:
+        if ch in _INVISIBLE:
+            continue
+        if not ch.isascii() and unicodedata.category(ch) == "Nd":
+            out.append(str(unicodedata.decimal(ch)))
+        else:
+            out.append(ch)
+    return "".join(out).strip()
+
 
 class LoginError(Exception):
     def __init__(self, status, msg, retry=None):
@@ -31,7 +56,7 @@ class LoginError(Exception):
 
 
 class FailureLimiter:
-    """Counts failures only. Bounded memory; check() does not record a hit."""
+    """Counts failures only. Bounded memory; blocked() does not record a hit."""
 
     def __init__(self, window=FAIL_WINDOW, max_fail=FAIL_MAX, max_keys=8192, clock=None):
         self.window, self.max_fail, self.max_keys = float(window), int(max_fail), int(max_keys)
@@ -74,16 +99,24 @@ class FailureLimiter:
 
 
 limiter = FailureLimiter()
-_cache = {}            # username -> (expires, record)
-_cache_lock = threading.Lock()
+_KEY = secrets.token_bytes(32)          # per process: the memo never holds a reusable password hash
+_memo = {}                              # username -> {"h", "info", "at", "refreshing"}
+_memo_lock = threading.Lock()
+_user_locks = {}
 _inflight = [0]
 _inflight_lock = threading.Lock()
+MAX_MEMO = 20000
 
 
 def reset():
     limiter.reset()
-    with _cache_lock:
-        _cache.clear()
+    with _memo_lock:
+        _memo.clear()
+        _user_locks.clear()
+
+
+def _h(password):
+    return hmac.new(_KEY, password.encode(), hashlib.sha256).digest()
 
 
 def group_of(product_id):
@@ -91,28 +124,32 @@ def group_of(product_id):
     return "mr" if str(product_id or "").strip() == MR_PRODUCT else "s1s7"
 
 
-def _cached(username, clock):
-    with _cache_lock:
-        v = _cache.get(username)
-        if v and v[0] > clock():
-            return v[1]
-        _cache.pop(username, None)
-        return None
+def _user_lock(username):
+    with _memo_lock:
+        lk = _user_locks.get(username)
+        if lk is None:
+            if len(_user_locks) > MAX_MEMO:
+                _user_locks.clear()
+            lk = _user_locks[username] = threading.Lock()
+        return lk
 
 
-def _lookup(username):
+def _gateway_user(username):
     with _inflight_lock:
         if _inflight[0] >= MAX_INFLIGHT:
             raise LoginError(503, MSG_BUSY, retry=10)
         _inflight[0] += 1
+    t0 = time.monotonic()
     try:
         r = gateway.user(username, True)
-    except Exception:
+    except Exception as e:
+        log.warning("viranet login: gateway error %s after %.1fs", type(e).__name__, time.monotonic() - t0)
         raise LoginError(503, MSG_UPSTREAM)
     finally:
         with _inflight_lock:
             _inflight[0] -= 1
     code = r.get("_http")
+    log.info("viranet login: gateway /user -> %s in %.1fs", code, time.monotonic() - t0)
     if code == 404 or r.get("code") == "not_found":
         return None
     if code == 409:
@@ -120,39 +157,115 @@ def _lookup(username):
     if code != 200 or not r.get("ok"):
         # 401 (our token), 502 lookup_failed, 504 timeout, anything else: not the user's fault.
         raise LoginError(503, MSG_UPSTREAM)
-    got = r.get("username")
-    if got is not None and str(got) != username:
-        return None
     return r
 
 
-def verify(username, password, ip, clock=time.monotonic):
+def _lookup(username):
+    """Panel record for username, or None. Panel match is case-sensitive: retry lower case once."""
+    rec = _gateway_user(username)
+    if rec is None and username != username.lower():
+        rec = _gateway_user(username.lower())
+        if rec is not None:
+            username = username.lower()
+    if rec is None:
+        return None, username
+    got = rec.get("username")
+    if got is not None and norm(got) != username:
+        return None, username
+    return rec, username
+
+
+def _shape(s):
+    """Non-secret description of a typed value for the log (never the value itself)."""
+    return "len=%d nonascii=%s space=%s" % (len(s), any(not c.isascii() for c in s), any(c.isspace() for c in s))
+
+
+def _remember(username, password, rec):
+    info = public(username, rec)
+    with _memo_lock:
+        if len(_memo) >= MAX_MEMO:
+            _memo.pop(min(_memo, key=lambda k: _memo[k]["at"]))
+        _memo[username] = {"h": _h(password), "info": info, "at": time.monotonic(), "refreshing": False}
+    return info
+
+
+def _refresh(username):
+    """Background re-check of a remembered login: keeps status/expiry fresh, drops it if the
+    password changed or the service is gone. Upstream errors keep the old entry."""
+    try:
+        rec, _ = _lookup(username)
+        with _memo_lock:
+            m = _memo.get(username)
+            if not m:
+                return
+            pw = norm((rec or {}).get("password") or "")
+            if not rec or not pw or not hmac.compare_digest(_h(pw), m["h"]):
+                _memo.pop(username, None)
+                return
+            m["info"] = public(username, rec)
+            m["at"] = time.monotonic()
+    except Exception:
+        pass
+    finally:
+        with _memo_lock:
+            m = _memo.get(username)
+            if m:
+                m["refreshing"] = False
+
+
+def _from_memo(username, password):
+    with _memo_lock:
+        m = _memo.get(username)
+        if not m:
+            return None
+        age = time.monotonic() - m["at"]
+        if age > VERIFIED_TTL or not hmac.compare_digest(_h(password), m["h"]):
+            return None
+        info = dict(m["info"])
+        if age > REFRESH_AFTER and not m["refreshing"]:
+            m["refreshing"] = True
+            threading.Thread(target=_refresh, args=(username,), daemon=True).start()
+        return info
+
+
+def verify(username, password, ip):
     """Return public account info, or raise LoginError. Never returns the panel password."""
-    username = (username or "").strip()
-    password = password or ""
+    raw_pw = password or ""
+    username = norm(username)
+    password = norm(raw_pw)
     ukey, ikey = "u:" + username.lower(), "ip:" + (ip or "unknown")
     wait = max(limiter.blocked(ukey), limiter.blocked(ikey))
     if wait:
         raise LoginError(429, MSG_LIMIT, retry=wait)
 
-    rec = _cached(username, clock)
-    if rec is not None and not hmac.compare_digest(str(rec.get("password") or "").encode(), password.encode()):
-        rec = None   # password may have changed in the panel: look it up again (failures are rate limited)
-    if rec is None:
-        rec = _lookup(username)
-    panel_pw = str((rec or {}).get("password") or "")
-    if not rec or not panel_pw or not hmac.compare_digest(panel_pw.encode(), password.encode()):
-        limiter.fail(ukey)
-        limiter.fail(ikey)
-        raise LoginError(401, MSG_BAD)
-    with _cache_lock:
-        _cache[username] = (clock() + CACHE_TTL, rec)
-    limiter.clear(ukey)
-    return public(username, rec)
+    info = _from_memo(username, password) or _from_memo(username.lower(), password)
+    if info:
+        limiter.clear(ukey)
+        return info
+    with _user_lock(username):
+        # Someone else may have just verified the same login while we waited.
+        info = _from_memo(username, password) or _from_memo(username.lower(), password)
+        if info:
+            return info
+        rec, found_as = _lookup(username)
+        panel_pw = norm((rec or {}).get("password") or "")
+        if not rec or not panel_pw or not hmac.compare_digest(panel_pw.encode(), password.encode()):
+            limiter.fail(ukey)
+            limiter.fail(ikey)
+            if not rec:
+                log.info("viranet login rejected: not_found (user len=%d)", len(username))
+            else:
+                log.info("viranet login rejected: password_mismatch sent[%s] raw_sent[%s] same_len=%s",
+                         _shape(password), _shape(raw_pw), len(password) == len(panel_pw))
+            raise LoginError(401, MSG_BAD)
+        limiter.clear(ukey)
+        return _remember(found_as, password, rec)
 
 
 def public(username, rec):
     pid = rec.get("product_id")
+    if isinstance(pid, list):
+        pid = pid[0] if len(pid) == 1 else None
     out = {
         "ok": True,
         "username": username,
@@ -160,6 +273,7 @@ def public(username, rec):
         "product": rec.get("product"),
         "group": group_of(pid),
         "status": rec.get("status"),
+        "status_badges": rec.get("status_badges"),
         "expired": rec.get("expired"),
         "expire_at": rec.get("expire_at"),
         "expire_at_jalali": rec.get("expire_at_jalali"),
