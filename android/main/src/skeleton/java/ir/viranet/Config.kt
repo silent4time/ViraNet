@@ -10,6 +10,10 @@ object Config {
     fun load(ctx: Context) {
         j = try { JSONObject(ctx.assets.open("config.json").bufferedReader().readText()) } catch (e: Exception) { JSONObject() }
     }
+    /** Same as [load] from a JSON text (tests and the offline builder use the identical format). */
+    fun loadJson(text: String) {
+        j = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
+    }
     val backendUrl: String get() = j.optString("backend_url").ifBlank { BuildConfig.VIRA_BACKEND }.trimEnd('/')
     val appName: String get() = j.optString("app_name")
 

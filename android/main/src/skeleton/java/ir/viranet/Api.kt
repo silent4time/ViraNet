@@ -8,7 +8,15 @@ import java.net.URL
 /** [code] is the HTTP status, or 0 when the backend could not be reached at all. */
 class ApiError(msg: String, val code: Int = 0) : Exception(msg) {
     /** Backend missing, unreachable or failing upstream: the pinned baked servers still work offline. */
-    val offline: Boolean get() = code == 0 || code >= 500
+    val offline: Boolean get() = code <= 0 || code >= 500
+    /** This build has no real backend address (empty or the example.com placeholder). */
+    val notConfigured: Boolean get() = code == NOT_CONFIGURED
+
+    companion object {
+        const val NOT_CONFIGURED = -1
+        const val MSG_NOT_CONFIGURED = "خرید و تمدید از داخل این نسخهٔ برنامه هنوز فعال نشده است. برای خرید یا تمدید اشتراک با پشتیبانی viranet تماس بگیرید."
+        const val MSG_UNREACHABLE = "سرور مدیریت viranet در دسترس نیست. اینترنت را بررسی کنید و کمی بعد دوباره تلاش کنید."
+    }
 }
 
 /** Talks only to the viranet backend (URL baked in at build time). No gateway token in the app. */
@@ -16,8 +24,8 @@ object Api {
     private val base get() = Config.backendUrl
 
     private fun req(method: String, path: String, body: JSONObject? = null): JSONObject {
-        if (!Config.hasBackend) throw ApiError("اتصال به سرور برقرار نشد")
-        val c = try { URL(base + path).openConnection() as HttpURLConnection } catch (e: Exception) { throw ApiError("اتصال به سرور برقرار نشد") }
+        if (!Config.hasBackend) throw ApiError(ApiError.MSG_NOT_CONFIGURED, ApiError.NOT_CONFIGURED)
+        val c = try { URL(base + path).openConnection() as HttpURLConnection } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
         c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 150000
         c.setRequestProperty("Accept", "application/json")
         val code = try {
@@ -26,7 +34,7 @@ object Api {
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
             }
             c.responseCode
-        } catch (e: Exception) { throw ApiError("اتصال به سرور برقرار نشد") }
+        } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
         val txt = try { (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() } catch (e: Exception) { null } ?: "{}"
         val j = try { JSONObject(txt) } catch (e: Exception) { JSONObject() }
         if (code >= 400) throw ApiError(j.optString("detail", "خطای سرور ($code)"), code)

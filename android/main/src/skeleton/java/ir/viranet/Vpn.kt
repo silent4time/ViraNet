@@ -5,35 +5,100 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import de.blinkt.openvpn.R
 import de.blinkt.openvpn.VpnProfile
 import de.blinkt.openvpn.core.ConfigParser
 import de.blinkt.openvpn.core.IOpenVPNServiceInternal
 import de.blinkt.openvpn.core.OpenVPNService
 import de.blinkt.openvpn.core.ProfileManager
 import de.blinkt.openvpn.core.VPNLaunchHelper
+import ir.viranet.ConnectText.Fail
 import java.io.StringReader
 
 /** Embeds ics-openvpn: parse the .ovpn text, inject credentials, start the built-in OpenVPNService. */
 object Vpn {
-    fun start(ctx: Context, name: String, ovpn: String, user: String, pass: String) {
-        val cp = ConfigParser()
-        cp.parseConfig(StringReader(ovpn))
-        val p: VpnProfile = cp.convertProfile()
+    /** A connect attempt that failed before OpenVPN was started; [kind] picks the Persian message. */
+    class StartError(val kind: Fail, detail: String? = null) : Exception(detail ?: kind.name)
+
+    private val modernCiphers = listOf("AES-256-GCM", "AES-128-GCM", "CHACHA20-POLY1305")
+
+    /** Parses one .ovpn text into an ics-openvpn profile carrying the service username and password. */
+    fun buildProfile(name: String, ovpn: String, user: String, pass: String): VpnProfile {
+        if (ovpn.isBlank()) throw StartError(Fail.NO_PROFILE)
+        val p = try {
+            val cp = ConfigParser()
+            cp.parseConfig(StringReader(ovpn))
+            cp.convertProfile()
+        } catch (e: Exception) {
+            throw StartError(Fail.PARSE, e.message)
+        }
         p.mName = name
         p.mUsername = user
         p.mPassword = pass
-        ProfileManager.setTemporaryProfile(ctx, p)
-        VPNLaunchHelper.startOpenVpn(p, ctx.applicationContext, "viranet", true)
+        // Every baked client key is a passphrase-protected PKCS#8 key ("ENCRYPTED PRIVATE KEY"). Without a key
+        // password ics-openvpn answers OpenVPN's "Need 'Private Key' password" with nothing and the session never
+        // starts. The service account shares one username/password across its servers, so the account password is
+        // offered as the key password. (Confirm on a real account: a wrong value shows as Fail.KEY, not a hang.)
+        if (p.requireTLSKeyPassword() && p.mKeyPassword.isNullOrEmpty()) p.mKeyPassword = pass
+        keepProfileCipher(p)
+        return p
+    }
+
+    /**
+     * ics-openvpn drops a plain `cipher X` line unless compat-mode is set, so the generated config only offered
+     * the GCM defaults. Desktop OpenVPN 2.5+/2.6 keeps X usable: it is added to data-ciphers and used as fallback
+     * when the server does not negotiate. Do the same so the app behaves like the .ovpn file on a PC.
+     */
+    fun keepProfileCipher(p: VpnProfile) {
+        val c = p.mCipher?.trim()?.uppercase().orEmpty()
+        if (c.isEmpty() || !p.mDataCiphers.isNullOrBlank() || p.mCompatMode > 0) return
+        p.mDataCiphers = (modernCiphers + c).distinct().joinToString(":")
+        if (c !in modernCiphers && c != "BF-CBC" && c != "NONE") {
+            val extra = "data-ciphers-fallback $c"
+            val custom = p.mCustomConfigOptions.orEmpty()
+            if (!custom.contains("data-ciphers-fallback")) {
+                p.mCustomConfigOptions = (if (custom.isBlank()) "" else custom.trimEnd() + "\n") + extra + "\n"
+                p.mUseCustomConfig = true
+            }
+        }
+    }
+
+    /** Throws [StartError] when ics-openvpn would refuse the profile or would wait for a password prompt. */
+    fun validate(ctx: Context, p: VpnProfile) {
+        val check = p.checkProfile(ctx)
+        if (check != R.string.no_error_found) throw StartError(Fail.PARSE, ctx.getString(check))
+        if (p.needUserPWInput(null, null) != 0) throw StartError(Fail.NO_CREDENTIALS)
+    }
+
+    /**
+     * Starts (or replaces) the VPN. The running session is replaced by OpenVPNService itself, so no separate stop
+     * is sent first: an asynchronous stop could reach the service after the new session started and kill it.
+     */
+    fun start(ctx: Context, name: String, ovpn: String, user: String, pass: String) {
+        if (user.isBlank() || pass.isEmpty()) throw StartError(Fail.NO_CREDENTIALS)
+        val p = buildProfile(name, ovpn, user, pass)
+        validate(ctx, p)
+        try {
+            ProfileManager.setTemporaryProfile(ctx, p)
+            VPNLaunchHelper.startOpenVpn(p, ctx.applicationContext, "viranet", true)
+        } catch (e: StartError) {
+            throw e
+        } catch (e: Exception) {
+            throw StartError(Fail.SERVICE, e.javaClass.simpleName + (e.message?.let { ": $it" } ?: ""))
+        }
     }
 
     fun stop(ctx: Context) {
-        val i = Intent(ctx, OpenVPNService::class.java).setAction(OpenVPNService.START_SERVICE)
-        ctx.applicationContext.bindService(i, object : ServiceConnection {
-            override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
-                try { IOpenVPNServiceInternal.Stub.asInterface(b).stopVPN(false) } catch (_: Exception) {}
-                ctx.applicationContext.unbindService(this)
-            }
-            override fun onServiceDisconnected(n: ComponentName?) {}
-        }, Context.BIND_AUTO_CREATE)
+        val app = ctx.applicationContext
+        val i = Intent(app, OpenVPNService::class.java).setAction(OpenVPNService.START_SERVICE)
+        try {
+            app.bindService(i, object : ServiceConnection {
+                override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
+                    try { IOpenVPNServiceInternal.Stub.asInterface(b).stopVPN(false) } catch (_: Exception) {}
+                    try { app.unbindService(this) } catch (_: Exception) {}
+                }
+                override fun onServiceDisconnected(n: ComponentName?) {}
+            }, Context.BIND_AUTO_CREATE)
+        } catch (_: Exception) {}
     }
 }
