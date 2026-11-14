@@ -307,18 +307,93 @@ function applyConfig(cfg, conf, log) {
   return cfg;
 }
 const SERVER_GROUPS = ['mr', 's1s7'];
-// Pin one server pack: "mr" (product 19) or "s1s7" (other products). The other baked pack leaves the APK.
+const AUTO_GROUP = 'auto';
+// "auto" (0.5.0 unified app): keep every pack, the backend picks the group after login.
+// "mr" (product 19) or "s1s7" (other products): pin one pack; the other baked pack leaves the APK.
 function pinServerGroup(entries, cfg, log) {
   log = log || (() => {});
   if (cfg.server_group == null || cfg.server_group === '') return entries;
   const g = String(cfg.server_group).trim().toLowerCase();
-  if (!SERVER_GROUPS.includes(g)) throw new Error('گروه سرور باید mr یا s1s7 باشد');
+  if (g === AUTO_GROUP) {
+    const miss = SERVER_GROUPS.filter(x => !entries.some(e => e.name === 'assets/servers/' + x + '.json'));
+    if (miss.length) throw new Error('حالت «همهٔ سرورها» قالب ۰.۵.۰ یا تازه‌تر می‌خواهد؛ این قالب بستهٔ ' + miss.join(' و ') + ' را ندارد.');
+    cfg.server_group = AUTO_GROUP;
+    log('گروه سرور: همه (mr و s1 تا s7)؛ بعد از ورود، سرور واسط گروه حساب را تعیین می‌کند');
+    return entries;
+  }
+  if (!SERVER_GROUPS.includes(g)) throw new Error('گروه سرور باید auto، mr یا s1s7 باشد');
   cfg.server_group = g;
   if (!entries.some(e => e.name === 'assets/servers/' + g + '.json')) throw new Error('این قالب بستهٔ سرور گروه ' + g + ' را ندارد. قالب تازه‌تر بسازید.');
   const drop = SERVER_GROUPS.filter(x => x !== g).map(x => 'assets/servers/' + x + '.json');
   log('گروه سرور: ' + g);
   return entries.filter(e => !drop.includes(e.name));
 }
+// Same rule as the app and the Gradle release guard: http(s) with a real host, never example.com.
+const DEFAULT_BACKEND = 'https://viranet.silentping.site';
+function realBackend(url) {
+  const u = String(url || '').trim();
+  if (!/^https?:\/\/[^\s]+$/i.test(u)) return false;
+  const host = u.replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].toLowerCase();
+  return !!host && host !== 'example.com' && !host.endsWith('.example.com');
+}
+
+// ---------- encrypted PKCS#8 (PBES2 / PBKDF2 / AES-CBC) check for the shared ovpn key passphrase
+function derAt(b, p) {
+  const tag = b[p]; let len = b[p + 1], q = p + 2;
+  if (len & 0x80) { const n = len & 0x7f; len = 0; for (let i = 0; i < n; i++) len = len * 256 + b[q + i]; q += n; }
+  return { tag, start: q, end: q + len, tlv: b.subarray(p, q + len) };
+}
+function derKids(b, node) { const out = []; let p = node.start; while (p < node.end) { const k = derAt(b, p); out.push(k); p = k.end; } return out; }
+function hex(b) { return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); }
+const OID_HEX = o => hex(OID(o));
+const PBES2 = '1.2.840.113549.1.5.13', PBKDF2 = '1.2.840.113549.1.5.12';
+const PRF = { '1.2.840.113549.2.7': 'SHA-1', '1.2.840.113549.2.9': 'SHA-256', '1.2.840.113549.2.10': 'SHA-384', '1.2.840.113549.2.11': 'SHA-512' };
+const AES = { '2.16.840.1.101.3.4.1.2': 16, '2.16.840.1.101.3.4.1.42': 32 };
+function oidName(b, node, table) { const h = hex(node.tlv); for (const k of Object.keys(table)) if (OID_HEX(k) === h) return k; return null; }
+function pemDer(pem) { return unb64(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')); }
+async function openEncryptedPkcs8(pem, pass) {
+  const b = pemDer(pem);
+  const top = derAt(b, 0), [alg, data] = derKids(b, top), [oid, params] = derKids(b, alg);
+  if (hex(oid.tlv) !== OID_HEX(PBES2)) throw new Error('unsupported');
+  const [kdf, enc] = derKids(b, params), [kOid, kParams] = derKids(b, kdf);
+  if (hex(kOid.tlv) !== OID_HEX(PBKDF2)) throw new Error('unsupported');
+  const kp = derKids(b, kParams);
+  const salt = b.slice(kp[0].start, kp[0].end);
+  let iter = 0; for (let i = kp[1].start; i < kp[1].end; i++) iter = iter * 256 + b[i];
+  let hash = 'SHA-1';
+  for (const k of kp.slice(2)) if (k.tag === 0x30) { const name = oidName(b, derKids(b, k)[0], PRF); if (!name) throw new Error('unsupported'); hash = PRF[name]; }
+  const [eOid, ivN] = derKids(b, enc); const aes = oidName(b, eOid, AES); if (!aes) throw new Error('unsupported');
+  const base = await subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  const key = await subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash }, base, { name: 'AES-CBC', length: AES[aes] * 8 }, false, ['decrypt']);
+  let plain;
+  try { plain = new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv: b.slice(ivN.start, ivN.end) }, key, b.slice(data.start, data.end))); }
+  catch (e) { return false; }                                     // bad padding = wrong passphrase
+  if (plain[0] !== 0x30) return false;
+  try { return derAt(plain, 0).end === plain.length; } catch (e) { return false; }
+}
+function collectStrings(v, out) {
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) v.forEach(x => collectStrings(x, out));
+  else if (v && typeof v === 'object') Object.values(v).forEach(x => collectStrings(x, out));
+  return out;
+}
+const ENC_KEY_RE = /-----BEGIN ENCRYPTED PRIVATE KEY-----[\s\S]*?-----END ENCRYPTED PRIVATE KEY-----/g;
+// Count how many baked client keys (assets/servers/*.json) open with this passphrase. Never logs the passphrase.
+async function checkKeyPassphrase(entries, pass) {
+  needCrypto();
+  const keys = new Set();
+  for (const e of entries.filter(e => /^assets\/servers\/[^/]+\.json$/.test(e.name))) {
+    let doc; try { doc = JSON.parse(td.decode(await entryData(e))); } catch (err) { continue; }
+    for (const s of collectStrings(doc, [])) for (const m of s.match(ENC_KEY_RE) || []) keys.add(m);
+  }
+  let ok = 0, unsupported = 0;
+  for (const k of keys) {
+    try { if (pass && await openEncryptedPkcs8(k, pass)) ok++; } catch (e) { unsupported++; }
+  }
+  return { total: keys.size, ok, unsupported };
+}
+async function verifyKeyPassphrase(apkBytes, pass) { return checkKeyPassphrase(readZip(apkBytes), pass); }
+
 function staleSig(name) {
   return /^META-INF\/.*\.(SF|RSA|DSA|EC|MF)$/i.test(name);
 }
@@ -356,9 +431,20 @@ async function buildApk(apkBytes, opts, keyObj, log) {
     Object.assign(m, await makeEntry('AndroidManifest.xml', x, true));
     log('نسخه: ' + (opts.versionName || cur.name) + ' (' + (opts.versionCode || cur.code) + ')');
   }
+  if (!realBackend(cfg.backend_url))
+    throw new Error('نشانی سرور مدیریت (بک‌اند) واقعی نیست' + (cfg.backend_url ? ' (' + cfg.backend_url + ')' : '') +
+      '. با این APK ورود ممکن نیست و پیام «ورود در این نسخه فعال نیست» می‌آید. نشانی درست مثل ' + DEFAULT_BACKEND + ' را وارد کنید.');
+  {
+    const kc = await checkKeyPassphrase(entries, cfg.key_passphrase || '');
+    if (kc.total && kc.unsupported) throw new Error('قالب کلیدی با رمزنگاری ناشناخته دارد؛ گذرواژه بررسی نشد.');
+    if (kc.total && kc.ok !== kc.total)
+      throw new Error('گذرواژهٔ کلید فایل‌های ovpn درست نیست: ' + kc.ok + ' از ' + kc.total + ' کلید باز شد. بدون گذرواژهٔ درست هیچ سروری وصل نمی‌شود.');
+    log(kc.total ? 'گذرواژهٔ کلید بررسی شد: هر ' + kc.total + ' کلید باز شد' : 'هشدار: کلید رمزداری در بستهٔ سرورها پیدا نشد');
+  }
   if (opts.icon) {
-    const ic = entries.find(e => /\/app_icon\.png$/.test(e.name));
-    if (ic) { Object.assign(ic, await makeEntry(ic.name, opts.icon, ic.method === 8)); log('آیکون جایگزین شد'); }
+    // Since 0.4.8 the launcher icon is an adaptive icon (background/foreground/monochrome layers, renamed by the
+    // resource shrinker). Swapping one PNG would leave round/themed icons on the old artwork, so it is refused.
+    throw new Error('آیکون سفارشی از نسخهٔ ۰.۴.۸ پشتیبانی نمی‌شود: آیکون اپ adaptive است و با یک PNG درست عوض نمی‌شود. آیکون را در سورس با tools/make-launcher-icon.py بسازید.');
   }
   if (opts.embedProfiles) {
     const doc = setupDocument(opts);
@@ -381,5 +467,6 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   return concat([zip.body, block, zip.cd, eocd]);
 }
 
-G.ViraApk = { applyConfig, buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument, pinServerGroup };
+G.ViraApk = { applyConfig, buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument, pinServerGroup,
+  realBackend, verifyKeyPassphrase, checkKeyPassphrase, DEFAULT_BACKEND };
 })(typeof window !== 'undefined' ? window : globalThis);
