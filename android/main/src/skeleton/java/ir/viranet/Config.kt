@@ -12,4 +12,15 @@ object Config {
     }
     val backendUrl: String get() = j.optString("backend_url").ifBlank { BuildConfig.VIRA_BACKEND }.trimEnd('/')
     val appName: String get() = j.optString("app_name")
+
+    /** Pinned server pack of this build: "mr" (product 19, two connections) or "s1s7" (all other products). */
+    val serverGroup: String get() = Servers.normalizeGroup(j.optString("server_group"))
+
+    /** False while the backend URL is empty or still the template placeholder; the app then works from baked servers. */
+    val hasBackend: Boolean get() {
+        val u = backendUrl
+        if (!u.startsWith("https://") && !u.startsWith("http://")) return false
+        val host = u.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
+        return host.isNotBlank() && host != "example.com" && !host.endsWith(".example.com")
+    }
 }

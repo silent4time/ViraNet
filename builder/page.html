@@ -49,6 +49,7 @@ code{direction:ltr;unicode-bidi:isolate}
 <div class="c"><span class="n">۳</span><b>نمایش اپ</b>
 <label>آدرس بک‌اند<input type="text" id="url" placeholder="https://vpn.example.com"></label>
 <label>نام اپ<input id="name" value="viranet"></label>
+<label>گروه سرورهای این نسخه<select id="sgroup"><option value="s1s7">s1 تا s7، محصولات دیگر</option><option value="mr">mr، محصول ۱۹</option></select></label>
 <div class="row"><label>versionCode<input type="number" id="vcode" min="1" step="1"></label>
 <label>بیشترین کد نصب‌شده، اگر می‌دانید<input type="number" id="installed" min="0" step="1" placeholder="خالی"></label></div>
 <label>versionName<input type="text" id="vname" placeholder="0.4.2"></label>
@@ -136,11 +137,13 @@ $('go').onclick=async()=>{
     if(!TEMPLATE) throw new Error('قالب APK در دسترس نیست');
     if(!KEY) throw new Error('کلید امضا را بسازید یا کلید قبلی را بارگذاری کنید');
     const url=$('url').value.trim().replace(/\/+$/,'');
-    if(!/^https?:\/\/[^\s]+$/.test(url)) throw new Error('آدرس بک‌اند درست نیست');
+    if(url && !/^https?:\/\/[^\s]+$/.test(url)) throw new Error('آدرس بک‌اند درست نیست');
     const vc=parseInt($('vcode').value,10);
     if(!vc || vc>2100000000) throw new Error('versionCode را وارد کنید');
     const installed=parseInt($('installed').value,10);
-    const opts={config:{backend_url:url,app_name:$('name').value.trim()||'viranet'},versionCode:vc,
+    const conf={app_name:$('name').value.trim()||'viranet',server_group:$('sgroup').value};
+    if(url) conf.backend_url=url;
+    const opts={config:conf,versionCode:vc,
       versionName:$('vname').value.trim()||undefined,minInstalled:installed||0,profiles:PROFILES,plans:PLANS,
       card_number:$('card').value.trim(),card_holder:$('holder').value.trim(),card_bank:$('bank').value.trim(),
       support_text:$('support').value.trim(),embedProfiles:$('embed').checked};

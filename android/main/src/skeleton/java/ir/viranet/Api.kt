@@ -5,24 +5,31 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-class ApiError(msg: String) : Exception(msg)
+/** [code] is the HTTP status, or 0 when the backend could not be reached at all. */
+class ApiError(msg: String, val code: Int = 0) : Exception(msg) {
+    /** Backend missing, unreachable or failing upstream: the pinned baked servers still work offline. */
+    val offline: Boolean get() = code == 0 || code >= 500
+}
 
 /** Talks only to the viranet backend (URL baked in at build time). No gateway token in the app. */
 object Api {
     private val base get() = Config.backendUrl
 
     private fun req(method: String, path: String, body: JSONObject? = null): JSONObject {
-        val c = URL(base + path).openConnection() as HttpURLConnection
+        if (!Config.hasBackend) throw ApiError("اتصال به سرور برقرار نشد")
+        val c = try { URL(base + path).openConnection() as HttpURLConnection } catch (e: Exception) { throw ApiError("اتصال به سرور برقرار نشد") }
         c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 150000
         c.setRequestProperty("Accept", "application/json")
-        if (body != null) {
-            c.doOutput = true; c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
-        }
-        val code = try { c.responseCode } catch (e: Exception) { throw ApiError("اتصال به سرور برقرار نشد") }
-        val txt = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "{}"
+        val code = try {
+            if (body != null) {
+                c.doOutput = true; c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            c.responseCode
+        } catch (e: Exception) { throw ApiError("اتصال به سرور برقرار نشد") }
+        val txt = try { (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() } catch (e: Exception) { null } ?: "{}"
         val j = try { JSONObject(txt) } catch (e: Exception) { JSONObject() }
-        if (code >= 400) throw ApiError(j.optString("detail", "خطای سرور ($code)"))
+        if (code >= 400) throw ApiError(j.optString("detail", "خطای سرور ($code)"), code)
         return j
     }
 

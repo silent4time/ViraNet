@@ -283,6 +283,19 @@ function setupDocument(opts) {
     plans, profiles
   };
 }
+const SERVER_GROUPS = ['mr', 's1s7'];
+// Pin one server pack: "mr" (product 19) or "s1s7" (other products). The other baked pack leaves the APK.
+function pinServerGroup(entries, cfg, log) {
+  log = log || (() => {});
+  if (cfg.server_group == null || cfg.server_group === '') return entries;
+  const g = String(cfg.server_group).trim().toLowerCase();
+  if (!SERVER_GROUPS.includes(g)) throw new Error('گروه سرور باید mr یا s1s7 باشد');
+  cfg.server_group = g;
+  if (!entries.some(e => e.name === 'assets/servers/' + g + '.json')) throw new Error('این قالب بستهٔ سرور گروه ' + g + ' را ندارد. قالب تازه‌تر بسازید.');
+  const drop = SERVER_GROUPS.filter(x => x !== g).map(x => 'assets/servers/' + x + '.json');
+  log('گروه سرور: ' + g);
+  return entries.filter(e => !drop.includes(e.name));
+}
 function staleSig(name) {
   return /^META-INF\/.*\.(SF|RSA|DSA|EC|MF)$/i.test(name);
 }
@@ -304,6 +317,7 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   }
   Object.assign(cfg, opts.config || {});
   for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) delete cfg[banned];
+  entries = pinServerGroup(entries, cfg, log);
   Object.assign(cfgE, await makeEntry('assets/config.json', te.encode(JSON.stringify(cfg, null, 1)), true));
   log('config.json به‌روز شد');
   if (opts.config && opts.config.app_name && oldName && opts.config.app_name !== oldName) {
@@ -349,5 +363,5 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   return concat([zip.body, block, zip.cd, eocd]);
 }
 
-G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument };
+G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument, pinServerGroup };
 })(typeof window !== 'undefined' ? window : globalThis);
