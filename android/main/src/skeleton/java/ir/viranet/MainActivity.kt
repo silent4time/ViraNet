@@ -317,6 +317,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         fun submit() {
             val name = Login.normalizeUser(user.text.toString()); val secret = Login.normalizePass(pass.text.toString())
             Login.inputProblem(name, secret)?.let { err.text = it; errRow.visibility = View.VISIBLE; return }
+            // Same username/password as the last backend-confirmed login: open the dashboard now, verify in background.
+            Login.quickAccount(prefs.getString("cred", null), prefs.getString("last_account", null), name, secret)?.let { a ->
+                val confirmed = a.optString("username").trim().ifBlank { name }
+                prefs.edit().putString("user", confirmed).putString("pass", secret).putString("cache", a.toString()).apply()
+                account = a; showHome(); refresh(); return
+            }
             go.isEnabled = false; go.text = Login.MSG_CHECKING; go.alpha = 0.85f; errRow.visibility = View.GONE
             checking.visibility = View.VISIBLE
             thread {
@@ -326,7 +332,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         is Login.Outcome.Ok -> {
                             // The VPN server gets the username exactly as the backend confirmed it.
                             val confirmed = r.account.optString("username").trim().ifBlank { name }
-                            prefs.edit().putString("user", confirmed).putString("pass", secret).putString("cache", r.account.toString()).apply()
+                            prefs.edit().putString("user", confirmed).putString("pass", secret).putString("cache", r.account.toString())
+                                .putString("cred", Login.credKey(name, secret)).putString("last_account", r.account.toString()).apply()
                             account = r.account; showHome()
                         }
                         is Login.Outcome.Rejected -> {
@@ -350,6 +357,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         root.addView(u.text(versionLabel(), 12f, false, P.faint).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(16), 0, dp(18)) }, lp(MATCH, WRAP))
 
         setScreen("login", scroller(root), null, topTarget = hero, darkTop = true)
+        if (Config.hasBackend) thread { Api.warm() }
     }
 
     // ---------------------------------------------------------------- Home
@@ -363,13 +371,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             val r = try { Api.login(name, secret) } catch (e: ApiError) {
                 // A definite "wrong password / not allowed" from the backend ends the cached session; offline/5xx keeps it so the VPN still works.
                 if (e.code == 401 || e.code == 403) ui.post {
-                    prefs.edit().remove("cache").apply()
+                    prefs.edit().remove("cache").remove("cred").remove("last_account").apply()
                     if (phase != Phase.CONNECTED) showLogin(Login.rejection(e))
                 }
                 null
             } catch (_: Exception) { null }
             if (r != null) ui.post {
-                prefs.edit().putString("cache", r.toString()).apply()
+                prefs.edit().putString("cache", r.toString()).putString("last_account", r.toString()).apply()
                 account = r
                 if (screen == "home") renderHome()
             }
@@ -598,6 +606,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         acc.addView(actions, lp(MATCH, WRAP))
         col.addView(acc, lp(MATCH, WRAP))
         col.addView(u.text(versionLabel(), 12f, false, P.faint).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(16), 0, 0) }, lp(MATCH, WRAP))
+        col.addView(u.link("کپی گزارش اتصال برای پشتیبانی", P.muted, 13f) { copyConnectionLog() }.apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
 
         val scroll = scroller(col)
         setScreen("home", scroll, null)
@@ -731,6 +740,19 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         resetTraffic()
         ui.postDelayed(stopSettle, 4_000)
         renderHome()
+    }
+
+    /** Copies the OpenVPN log (no passwords: OpenVPN masks them) so support can see PUSH_REPLY and the installed routes. */
+    private fun copyConnectionLog() {
+        val items = try { VpnStatus.getlogbuffer() } catch (_: Exception) { emptyArray() }
+        val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+        val text = items.takeLast(400).joinToString("\n") { li ->
+            fmt.format(java.util.Date(li.logtime)) + " " + (try { li.getString(this) } catch (_: Exception) { "" })
+        }
+        val head = "viranet " + (try { Updater.currentName(this) } catch (_: Exception) { "" }) + " · Android " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("viranet-log", Login.redact(head + "\n" + text, prefs.getString("pass", "") ?: "")))
+        toast(if (items.isEmpty()) "گزارشی ثبت نشده است؛ یک بار وصل شوید و دوباره کپی کنید." else "گزارش اتصال کپی شد؛ آن را برای پشتیبانی بفرستید.")
     }
 
     /** Most useful recent OpenVPN log line since this attempt started (connection problems first, then errors). */

@@ -44,6 +44,7 @@ object Vpn {
             p.mKeyPassword = keyPassphrase
         }
         keepProfileCipher(p)
+        routeAllTraffic(p)
         // Fail fast on a dead server: OpenVPN's connect-timeout (= server-poll-timeout) covers the TCP connect and,
         // for UDP, the wait for the first server packet. Its default is 120 s; each transport gets 15 s here.
         for (c in p.mConnections) if (c.mConnectTimeout <= 0) c.mConnectTimeout = OvpnMerge.PER_REMOTE_TIMEOUT
@@ -70,6 +71,49 @@ object Vpn {
                 p.mUseCustomConfig = true
             }
         }
+    }
+
+    /** Gateway that ics-openvpn always puts inside the tunnel (OpenVPNService.addRoute treats it as a VPN route). */
+    const val TUNNEL_GW = "255.255.255.255"
+    /** Public resolvers reached through the tunnel; the MikroTik servers push no DNS. */
+    val TUNNEL_DNS = listOf("1.1.1.1", "8.8.8.8")
+    /** Options appended to every profile so all IPv4 traffic and DNS use the tunnel and IPv6 cannot leak. */
+    val ROUTE_ALL_OPTIONS = listOf(
+        // A pushed redirect-gateway/route-gateway would put routes back on the server's route-gateway (see below).
+        "pull-filter ignore \"redirect-gateway\"",
+        // No IPv6 is set up: the unused address family is then blocked by VpnService instead of bypassing the VPN.
+        "pull-filter ignore \"ifconfig-ipv6\"",
+        "pull-filter ignore \"route-ipv6\"",
+        "route 0.0.0.0 0.0.0.0 $TUNNEL_GW",
+    )
+
+    /**
+     * Root cause of "connected, but traffic and the public IP stay on the normal network" (0.4.6 and older):
+     * `redirect-gateway def1` is imported by ics-openvpn as `route 0.0.0.0 0.0.0.0 vpn_gateway`. With OpenVPN 2 on
+     * Android every ROUTE reaches the app as "... <gateway> dev android-gw", and OpenVPNService.addRoute only keeps a
+     * route inside the VPN when that gateway lies in the tunnel subnet. MikroTik (RouterOS) servers push
+     * `topology subnet`, `ifconfig <ip> <netmask setting>` and `route-gateway <PPP profile local-address>`; that
+     * local-address is not required to be in the client's subnet. When it is not, the default route is recorded as
+     * EXCLUDED (Android 13+: excludeRoute 0.0.0.0/0), and when no route-gateway is pushed OpenVPN drops the route
+     * ("vpn_gateway undefined"). Either way the tunnel comes up but no app traffic enters it.
+     * Fix (upstream engine untouched): route everything with the gateway ics-openvpn always treats as VPN-internal,
+     * ignore pushed redirect-gateway/IPv6, force DNS through the tunnel and keep the unused IPv6 family blocked.
+     */
+    fun routeAllTraffic(p: VpnProfile) {
+        p.mUseDefaultRoute = false
+        p.mUseDefaultRoutev6 = false
+        p.mRoutenopull = false
+        p.mBlockUnusedAddressFamilies = true
+        p.mAllowAppVpnBypass = false
+        p.mAllowedAppsVpnAreDisallowed = true
+        p.mAllowedAppsVpn = HashSet()
+        p.mOverrideDNS = true
+        p.mDNS1 = TUNNEL_DNS[0]
+        p.mDNS2 = TUNNEL_DNS[1]
+        val custom = p.mCustomConfigOptions.orEmpty().lines().filter { it.isNotBlank() }.toMutableList()
+        for (o in ROUTE_ALL_OPTIONS) if (custom.none { it.trim() == o }) custom.add(o)
+        p.mCustomConfigOptions = custom.joinToString("\n") + "\n"
+        p.mUseCustomConfig = true
     }
 
     /** Throws [StartError] when ics-openvpn would refuse the profile or would wait for a password prompt. */
