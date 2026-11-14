@@ -1,4 +1,5 @@
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
@@ -16,6 +17,15 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+/**
+ * viranet: the real account backend. Release builds bake it into assets/config.json unless -PviranetBackendUrl
+ * overrides it; debug builds keep the placeholder so unit tests never reach the network. 0.4.8/0.4.9 were released
+ * with the placeholder (built without -PviranetBackendUrl), so login said «ورود در این نسخه فعال نیست».
+ */
+val viranetReleaseBackend = "https://viranet.silentping.site"
+val viranetPlaceholderBackend = "https://vpn.example.com"
+fun viranetBackendOverride(): String? =
+    (project.findProperty("viranetBackendUrl") ?: project.findProperty("viraBackendUrl"))?.toString()?.trim()?.ifEmpty { null }
 fun obtainTestBuildType(): String {
     var result = "debug";
 
@@ -41,12 +51,12 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 409
-        versionName = "0.4.9"
+        versionCode = 410
+        versionName = "0.4.10"
         // applicationId stays ir.viravpn.app so an existing install can upgrade. viraPackage remains a read alias.
         applicationId = (project.findProperty("viranetPackage") ?: project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
         manifestPlaceholders["viraAppName"] = (project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString()
-        buildConfigField("String", "VIRA_BACKEND", "\"" + (project.findProperty("viranetBackendUrl") ?: project.findProperty("viraBackendUrl") ?: "https://vpn.example.com").toString() + "\"")
+        buildConfigField("String", "VIRA_BACKEND", "\"" + (viranetBackendOverride() ?: viranetPlaceholderBackend) + "\"")
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         externalNativeBuild {
             cmake {
@@ -146,6 +156,7 @@ android {
 
     buildTypes {
         getByName("release") {
+            buildConfigField("String", "VIRA_BACKEND", "\"" + (viranetBackendOverride() ?: viranetReleaseBackend) + "\"")
             if (project.hasProperty("viranetUnsigned")) {
                 // viranet: produce an unsigned release APK; it is signed afterwards with the official key (apksigner).
                 logger.warn("property viranetUnsigned set, release APK is left unsigned")
@@ -289,6 +300,8 @@ abstract class BakeViranetAssetsTask : DefaultTask() {
     @get:Input abstract val serverGroup: Property<String>
     @get:Input abstract val backendUrl: Property<String>
     @get:Input abstract val appName: Property<String>
+    /** Release: fail the build instead of shipping an APK whose login can never work. */
+    @get:Input abstract val requireRealBackend: Property<Boolean>
     /** Key passphrase of the .ovpn client keys. Internal: only its SHA-256 is a task input, so the value is not kept in task history. */
     @get:Internal abstract val keyPassphrase: Property<String>
     @get:Input val keyPassphraseSha256: String get() = MessageDigest.getInstance("SHA-256")
@@ -297,6 +310,12 @@ abstract class BakeViranetAssetsTask : DefaultTask() {
 
     @TaskAction
     fun bake() {
+        val url = backendUrl.get().trim()
+        val host = url.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
+        val real = (url.startsWith("https://") || url.startsWith("http://")) && host.isNotBlank() &&
+            host != "example.com" && !host.endsWith(".example.com")
+        if (requireRealBackend.get() && !real)
+            throw GradleException("viranet: release build without a real backend URL ('$url'); login would show «ورود در این نسخه فعال نیست». Set -PviranetBackendUrl=https://...")
         val out = outputDir.get().asFile
         out.deleteRecursively(); out.resolve("servers").mkdirs()
         val seeds = seedDir.get().asFile
@@ -330,6 +349,37 @@ abstract class BakeViranetAssetsTask : DefaultTask() {
     }
 }
 
+/**
+ * viranet: checks the packaged release APK itself (not the sources): assets/config.json has a real backend URL,
+ * the .ovpn key passphrase and the pinned server pack. Runs after assemble<Variant>Release.
+ */
+abstract class VerifyViranetApkTask : DefaultTask() {
+    @get:InputDirectory abstract val apkDir: DirectoryProperty
+    @get:Input abstract val serverGroup: Property<String>
+
+    @TaskAction
+    fun verify() {
+        val apks = apkDir.get().asFile.listFiles { f -> f.name.endsWith(".apk") }.orEmpty()
+        if (apks.isEmpty()) throw GradleException("viranet verify: no APK in ${apkDir.get().asFile}")
+        for (apk in apks) ZipFile(apk).use { z ->
+            fun text(n: String) = z.getEntry(n)?.let { e -> z.getInputStream(e).readBytes().toString(Charsets.UTF_8) }
+                ?: throw GradleException("viranet verify: ${apk.name} has no $n")
+            @Suppress("UNCHECKED_CAST")
+            val cfg = groovy.json.JsonSlurper().parseText(text("assets/config.json")) as Map<String, Any?>
+            val url = cfg["backend_url"]?.toString().orEmpty()
+            val host = url.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
+            if (!url.startsWith("https://") || host.isBlank() || host == "example.com" || host.endsWith(".example.com"))
+                throw GradleException("viranet verify: ${apk.name} backend_url is '$url' (login would not work)")
+            if (cfg["key_passphrase"]?.toString().isNullOrEmpty())
+                throw GradleException("viranet verify: ${apk.name} has no .ovpn key passphrase")
+            val g = serverGroup.get().ifEmpty { "s1s7" }
+            if (cfg["server_group"] != g) throw GradleException("viranet verify: ${apk.name} server_group ${cfg["server_group"]} != $g")
+            text("assets/servers/$g.json")
+            logger.lifecycle("viranet verify: ${apk.name} OK (backend $host, group $g)")
+        }
+    }
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
         val execTask = registerGenSwigTask(variant.name, variant.name.replace("-", "/"))
@@ -338,7 +388,9 @@ androidComponents {
             val bake = tasks.register<BakeViranetAssetsTask>("bakeViranetAssets" + variant.name.replaceFirstChar { it.uppercase() }) {
                 seedDir.set(rootProject.layout.projectDirectory.dir("../backend/seed"))
                 serverGroup.set((project.findProperty("viranetServerGroup") ?: "").toString().trim().lowercase())
-                backendUrl.set((project.findProperty("viranetBackendUrl") ?: project.findProperty("viraBackendUrl") ?: "https://vpn.example.com").toString())
+                val release = variant.buildType == "release"
+                backendUrl.set(viranetBackendOverride() ?: if (release) viranetReleaseBackend else viranetPlaceholderBackend)
+                requireRealBackend.set(release)
                 appName.set((project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString())
                 // Never a literal default: the property wins, else the environment variable, else empty.
                 keyPassphrase.set(providers.gradleProperty("viranetKeyPassphrase")
@@ -346,6 +398,14 @@ androidComponents {
                 outputDir.set(layout.buildDirectory.dir("generated/viranet/${variant.name}"))
             }
             variant.sources.assets?.addGeneratedSourceDirectory(bake, BakeViranetAssetsTask::outputDir)
+            if (variant.buildType == "release") {
+                val cap = variant.name.replaceFirstChar { it.uppercase() }
+                val verify = tasks.register<VerifyViranetApkTask>("verifyViranetApk$cap") {
+                    apkDir.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK))
+                    serverGroup.set((project.findProperty("viranetServerGroup") ?: "").toString().trim().lowercase())
+                }
+                tasks.configureEach { if (name == "assemble$cap") finalizedBy(verify) }
+            }
         }
     }
 }

@@ -58,7 +58,7 @@ export GH_TOKEN=github_pat_xxx; bash <(curl -fsSL -H "Authorization: token $GH_T
 
 پروفایل‌های هر گروه هنگام ساخت از `backend/seed` در `assets/servers/<group>.json` قرار می‌گیرند. اگر بک‌اند تنظیم نشده یا در دسترس نباشد، اپ با همین پروفایل‌ها و نام کاربری/رمز خود سرویس (auth-user-pass) وصل می‌شود؛ خرید و تمدید همچنان به بک‌اند نیاز دارد. توکن NV Panel، GitHub یا درگاه داخل APK نیست.
 
-ساخت از سورس: `-PviranetServerGroup=mr` یا `-PviranetServerGroup=s1s7` (و در صورت نیاز `-PviranetBackendUrl=...`). بدون این پارامتر هر دو بسته در قالب هستند و `config.json` روی `s1s7` است؛ سازندهٔ آفلاین با انتخاب «گروه سرورهای این نسخه» آن را ثابت می‌کند و بستهٔ گروه دیگر را از APK برمی‌دارد. هر دو نسخه باید با همان کلید امضای رسمی امضا شوند و شناسهٔ نصب `ir.viravpn.app` عوض نمی‌شود.
+ساخت از سورس: `-PviranetServerGroup=mr` یا `-PviranetServerGroup=s1s7` (ساخت release به‌طور پیش‌فرض `https://viranet.silentping.site` را در خود می‌گذارد و با نشانی خالی یا example.com متوقف می‌شود؛ `-PviranetBackendUrl=...` فقط برای تغییر آن است؛ بعد از امضا `python3 tools/audit-release-apk.py <apk> <mr|s1s7>` را اجرا کنید). بدون این پارامتر هر دو بسته در قالب هستند و `config.json` روی `s1s7` است؛ سازندهٔ آفلاین با انتخاب «گروه سرورهای این نسخه» آن را ثابت می‌کند و بستهٔ گروه دیگر را از APK برمی‌دارد. هر دو نسخه باید با همان کلید امضای رسمی امضا شوند و شناسهٔ نصب `ir.viravpn.app` عوض نمی‌شود.
 
 ## صفحه‌های اپ و پیام‌های اتصال
 <p align="center">
