@@ -36,11 +36,14 @@ class MainActivityTest {
     private val app: Context = ApplicationProvider.getApplicationContext()
     private val prefs get() = app.getSharedPreferences("vira", Context.MODE_PRIVATE)
 
+    private val crypto = TestCrypto()
+
     @Before fun clean() {
+        CredStore.crypto = crypto
         prefs.edit().clear().commit(); ShadowVpnService.setPrepareResult(null)
         useConfig("https://vpn.example.com")
     }
-    @After fun done() { Config.frozen = false; Config.loadJson("{}") }
+    @After fun done() { Config.frozen = false; Config.loadJson("{}"); CredStore.crypto = CredStore.KeystoreCrypto }
 
     /** Dummy key passphrase only; the activity keeps this config instead of the baked asset. */
     private fun useConfig(backend: String) {
@@ -69,7 +72,8 @@ class MainActivityTest {
         throw AssertionError("timeout waiting for $what")
     }
     private fun loggedIn(): MainActivity {
-        prefs.edit().putString("user", "user1").putString("pass", "p").putString("cache", JSONObject().put("group", "old").put("status", "فعال").toString()).commit()
+        CredStore.save(app, "user1", "p")
+        prefs.edit().putString("cache", JSONObject().put("group", "old").put("status", "فعال").toString()).commit()
         return Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
     }
 
@@ -137,7 +141,8 @@ class MainActivityTest {
             assertEquals("login", a.screen)
             gate.countDown()
             waitFor("home") { a.screen == "home" }
-            assertEquals("user1", prefs.getString("user", null))
+            assertEquals("user1", (CredStore.load(app) as CredStore.Loaded.Ok).creds.user)
+            assertFalse("no plain password in preferences", prefs.all.values.any { it == "right" })
             assertFalse(JSONObject(prefs.getString("cache", "{}")!!).optBoolean("offline"))
             val t = all(a)
             assertTrue(t.contains("سرورها"))
@@ -247,7 +252,8 @@ class MainActivityTest {
     }
 
     @Test fun rejectionOfExpiredAccountSaysExpired() {
-        prefs.edit().putString("user", "user1").putString("pass", "p")
+        CredStore.save(app, "user1", "p")
+        prefs.edit()
             .putString("cache", JSONObject().put("group", "old").put("status", "منقضی").put("expired", true).toString()).commit()
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
         byDesc(a, "اتصال").performClick(); idle()
@@ -256,7 +262,8 @@ class MainActivityTest {
     }
 
     @Test fun accountOfOtherGroupSaysWhichVersionToInstall() {
-        prefs.edit().putString("user", "user1").putString("pass", "p")
+        CredStore.save(app, "user1", "p")
+        prefs.edit()
             .putString("cache", JSONObject().put("group", "mr").put("status", "فعال").toString()).commit()
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
         val msg = ConnectText.wrongVersion("mr", "s1s7")
@@ -346,5 +353,91 @@ class MainActivityTest {
         a.showBuy("renew")
         waitFor("buy message") { all(a).contains(ApiError.MSG_NOT_CONFIGURED) }
         assertTrue(all(a).contains("تمدید اشتراک"))
+    }
+
+    // ---------------------------------------------------------------- 0.4.9 persistent login
+
+    private fun relaunch() = Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
+
+    @Test fun loginIsRememberedAcrossRestartsUntilLogout() {
+        val srv = backend()
+        try {
+            val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            typeLogin(a, "user1", "right"); clickText(a, "ورود")
+            waitFor("home") { a.screen == "home" }
+            a.finish()
+            val b = relaunch()
+            assertEquals("reopened app skips the login screen", "home", b.screen)
+            assertTrue("username shown", all(b).contains("user1"))
+            assertNotNull(byDesc(b, Login.LOGOUT))
+            // «خروج» asks first; «انصراف» keeps everything.
+            byDesc(b, Login.LOGOUT).performClick(); idle()
+            val d1 = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertTrue(d1.isShowing)
+            assertTrue(texts(d1.window!!.decorView).contains(Login.LOGOUT_BODY))
+            clickIn(d1, "انصراف"); idle()
+            assertEquals("home", b.screen); assertTrue(CredStore.has(app))
+            byDesc(b, Login.LOGOUT).performClick(); idle()
+            clickIn(org.robolectric.shadows.ShadowDialog.getLatestDialog(), Login.LOGOUT); idle()
+            assertEquals("login", b.screen)
+            assertFalse(CredStore.has(app)); assertEquals(CredStore.Loaded.None, CredStore.load(app))
+            assertFalse(prefs.contains("cache")); assertFalse(prefs.contains("cred"))
+            b.finish()
+            assertEquals("after logout the login screen asks again", "login", relaunch().screen)
+        } finally { srv.stop(0) }
+    }
+
+    private fun clickIn(d: android.app.Dialog, t: String) {
+        val l = ArrayList<View>(); d.window!!.decorView.findViewsWithText(l, t, View.FIND_VIEWS_WITH_TEXT)
+        l.first { it.isClickable && (it as TextView).text.toString() == t }.performClick()
+    }
+
+    @Test fun logoutWhileConnectedStopsVpn() {
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("CONNECTED", "SUCCESS,10.8.0.6,x,70", ConnectionStatus.LEVEL_CONNECTED)
+        a.confirmLogout(); idle()
+        clickIn(org.robolectric.shadows.ShadowDialog.getLatestDialog(), Login.LOGOUT); idle()
+        assertEquals("login", a.screen); assertEquals(MainActivity.Phase.IDLE, a.phase)
+        assertFalse(CredStore.has(app))
+    }
+
+    @Test fun backendDownDoesNotKickOutSavedLogin() {
+        val srv = backend(status = 503)
+        try {
+            val a = loggedIn()
+            Thread.sleep(400); idle()
+            assertEquals("home", a.screen); assertFalse(prefs.contains("acct_rejected")); assertTrue(CredStore.has(app))
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun definiteRejectIsShownOnConnectScreenWithRelogin() {
+        val srv = backend(status = 401)
+        try {
+            val a = loggedIn()
+            waitFor("rejected banner") { all(a).contains(Login.MSG_REJECTED_TITLE) }
+            assertEquals("not thrown out", "home", a.screen)
+            assertTrue(all(a).contains(Login.MSG_WRONG))
+            clickText(a, Login.RELOGIN); idle()
+            assertEquals("login", a.screen); assertFalse(CredStore.has(app))
+            assertTrue(all(a).contains(Login.MSG_WRONG))
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun unreadableSavedLoginFallsBackToLogin() {
+        val a0 = loggedIn(); a0.finish()
+        crypto.key = null // keystore key invalidated
+        val a = relaunch()
+        assertEquals("login", a.screen)
+        assertTrue(all(a).contains(Login.MSG_STORE_BROKEN))
+        assertFalse(CredStore.has(app)); assertFalse(prefs.contains("cache"))
+    }
+
+    @Test fun legacyPlainSessionIsMigratedAndStillOpensHome() {
+        prefs.edit().putString("user", "user1").putString("pass", "p").putString("cache", JSONObject().put("group", "old").put("status", "فعال").toString()).commit()
+        val a = relaunch()
+        assertEquals("home", a.screen)
+        assertFalse("plain password removed", prefs.contains("pass"))
+        assertEquals(CredStore.Loaded.Ok(CredStore.Creds("user1", "p")), CredStore.load(app))
     }
 }
