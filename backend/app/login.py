@@ -318,8 +318,15 @@ def verify(username, password, ip):
         return _remember(found_as, password, rec)
 
 
+def _legacy_group(product_id):
+    """Pre-0.5.0 rule, kept byte-for-byte for installed 0.4.x apps: 19 = mr, everything else = s1s7."""
+    return "mr" if str(product_id or "").strip() == MR_PRODUCT else "s1s7"
+
+
 def public(username, rec):
-    pid, grp = resolve_product(rec.get("product_id"))
+    raw = rec.get("product_id")
+    legacy = raw[0] if isinstance(raw, list) and len(raw) == 1 else (None if isinstance(raw, list) else raw)
+    pid, grp = resolve_product(raw)
     cached = False
     if grp:
         _store_last(username, pid, grp)
@@ -330,9 +337,13 @@ def public(username, rec):
     out = {
         "ok": True,
         "username": username,
-        "product_id": pid,
+        # Unchanged for 0.4.x apps (pinned builds compare "group" with their baked pack).
+        "product_id": str(legacy) if legacy is not None else "",
+        "group": _legacy_group(legacy),
+        # 0.5.0 unified app: server-authoritative group ("mr" | "s1s7" | "wireguard" | "" = unknown).
+        "account_group": grp,
+        "account_product_id": pid,
         "product": rec.get("product"),
-        "group": grp,
         "group_cached": True if cached else None,
         "status": rec.get("status"),
         "status_badges": rec.get("status_badges"),

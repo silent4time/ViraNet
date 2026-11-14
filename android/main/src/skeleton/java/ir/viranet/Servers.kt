@@ -73,6 +73,8 @@ object Servers {
      */
     fun accountGroup(account: JSONObject?): String? {
         if (account == null || account.optBoolean("offline") || isWireGuard(account)) return null
+        // 0.5.0 backend: "account_group" is the server-authoritative answer ("" = unknown); "group" stays the 0.4.x rule.
+        if (account.has("account_group")) return knownGroup(account.optString("account_group"))
         if (account.has("product_id") && account.optString("product_id").isBlank()) return null
         return knownGroup(account.optString("group"))
     }
@@ -81,9 +83,10 @@ object Servers {
     val WIREGUARD_PRODUCTS = setOf("59", "61", "66", "67", "68", "69", "73")
     const val WIREGUARD = "wireguard"
 
-    /** The backend says "wireguard" (0.5.0 backend) or, with an older backend, the product id is a WireGuard one. */
+    /** 0.5.0 backend says account_group "wireguard"; an older backend only gives a WireGuard product id. */
     fun isWireGuard(account: JSONObject?): Boolean = account != null &&
-        (account.optString("group").trim().lowercase() == WIREGUARD || account.optString("product_id").trim() in WIREGUARD_PRODUCTS)
+        (account.optString("account_group").trim().lowercase() == WIREGUARD ||
+            (!account.has("account_group") && account.optString("product_id").trim() in WIREGUARD_PRODUCTS))
 
     /** Unified build: the fresh login reply wins, else the group saved with the encrypted login (offline reopen). */
     fun groupForAccount(account: JSONObject?, savedGroup: String?): String? = accountGroup(account) ?: knownGroup(savedGroup)

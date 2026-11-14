@@ -196,17 +196,28 @@ class LoginTests(unittest.TestCase):
             login.reset()
             with mock.patch.object(gateway, "user", return_value=rec(pid, username="fresh%d" % i)):
                 j = self.post("fresh%d" % i, PANEL_PW).json()
-            self.assertEqual(j["group"], "", pid); self.assertEqual(j["product_id"], "", pid)
+            self.assertEqual(j["account_group"], "", pid); self.assertEqual(j["account_product_id"], "", pid)
+            self.assertEqual((j["group"], j["product_id"]), ("s1s7", ""), "0.4.x fields unchanged")
             self.assertNotIn("group_cached", j)
 
     def test_null_product_keeps_last_known_group(self):
         with mock.patch.object(gateway, "user", return_value=rec("19", username="keep1")):
-            self.assertEqual(self.post("keep1", PANEL_PW).json()["group"], "mr")
+            self.assertEqual(self.post("keep1", PANEL_PW).json()["account_group"], "mr")
         login.reset()
         with mock.patch.object(gateway, "user", return_value=rec(None, username="keep1")):
             j = self.post("keep1", PANEL_PW).json()
-        self.assertEqual((j["group"], j["product_id"], j["group_cached"]), ("mr", "19", True))
+        self.assertEqual((j["account_group"], j["account_product_id"], j["group_cached"]), ("mr", "19", True))
+        self.assertEqual((j["group"], j["product_id"]), ("s1s7", ""), "0.4.x fields unchanged")
         self.assertFalse(any("keep1" in str(v) for v in main.db.all_settings()), "username not stored in clear")
+
+    def test_legacy_fields_unchanged_for_04x_apps(self):
+        for i, (pid, legacy) in enumerate([("19", ("19", "mr")), ("11", ("11", "s1s7")), ("59", ("59", "s1s7")),
+                                           (["19"], ("19", "mr")), (["19", "11"], ("", "s1s7")), (None, ("", "s1s7"))]):
+            login.reset()
+            with mock.patch.object(gateway, "user", return_value=rec(pid, username="old%d" % i)):
+                j = self.post("old%d" % i, PANEL_PW).json()
+            self.assertEqual((j["product_id"], j["group"]), legacy, pid)
+        self.assertEqual(j["account_group"], "")
 
     def test_product_lists_and_wireguard(self):
         cases = {("19",): ("19", "mr"), ("19", "11"): ("19", "mr"), ("11", "19"): ("11", "s1s7"),

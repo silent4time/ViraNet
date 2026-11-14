@@ -454,8 +454,8 @@ class MainActivityTest {
         return (0 until rows.length()).flatMap { Servers.profilesOf(rows.getJSONObject(it)) }
             .flatMap { Regex("(?m)^remote\\s+(\\S+)\\s+(\\d+)").findAll(it).map { m -> m.groupValues[1] + ":" + m.groupValues[2] }.toList() }.toSet()
     }
-    private fun loginAs(pid: String, group: String): Pair<MainActivity, com.sun.net.httpserver.HttpServer> {
-        val srv = backend(reply = acct(pid, group), group = Servers.AUTO)
+    private fun loginAs(pid: String, group: String, reply: JSONObject = acct(pid, group)): Pair<MainActivity, com.sun.net.httpserver.HttpServer> {
+        val srv = backend(reply = reply, group = Servers.AUTO)
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         typeLogin(a, "user1", "right"); clickText(a, "ورود")
         waitFor("home or error") { a.screen == "home" || all(a).contains(Login.MSG_UNKNOWN_GROUP) || all(a).contains(Login.MSG_WIREGUARD) }
@@ -529,9 +529,10 @@ class MainActivityTest {
     }
 
     @Test fun unifiedWireGuardAccountGetsItsOwnMessage() {
-        for ((pid, g) in listOf("59" to "wireguard", "73" to "s1s7" /* older backend guessed s1s7 */)) {
+        val v5 = acct("59", "s1s7").put("account_group", "wireguard").put("account_product_id", "59")
+        for (reply in listOf(v5, acct("73", "s1s7") /* 0.4.10 backend: no account_group, guessed s1s7 */)) {
             prefs.edit().clear().commit(); CredStore.clear(app)
-            val (a, srv) = loginAs(pid, g)
+            val (a, srv) = loginAs("", "", reply)
             try {
                 assertEquals("login", a.screen); assertTrue(all(a).contains(Login.MSG_WIREGUARD))
                 assertFalse(CredStore.has(app))
@@ -540,9 +541,22 @@ class MainActivityTest {
     }
 
     @Test fun unifiedCachedGroupFromBackendIsUsed() {
-        val (a, srv) = loginAs("19", "mr")
-        try { assertEquals(2, serverRows(a)) } finally { srv.stop(0) }
-        val j = acct("19", "mr").put("group_cached", true)
-        assertEquals("mr", Servers.accountGroup(j))
+        // 0.5.0 backend, null product_id: legacy fields say s1s7/"", account_group carries the last known group.
+        val reply = acct("", "s1s7").put("account_group", "mr").put("account_product_id", "19").put("group_cached", true)
+        val (a, srv) = loginAs("", "", reply)
+        try { assertEquals("home", a.screen); assertEquals(2, serverRows(a)) } finally { srv.stop(0) }
+    }
+
+    @Test fun unifiedNewBackendUnknownGroupIgnoresLegacyFallback() {
+        val reply = acct("", "s1s7").put("account_group", "").put("account_product_id", "")
+        val (a, srv) = loginAs("", "", reply)
+        try { assertEquals("login", a.screen); assertTrue(all(a).contains(Login.MSG_UNKNOWN_GROUP)) } finally { srv.stop(0) }
+    }
+
+    @Test fun unifiedNewBackendListUsesAccountGroup() {
+        // ["11","19"]: legacy fields "" / s1s7, account_group = first OpenVPN product (11) = s1s7.
+        val reply = acct("", "s1s7").put("account_group", "s1s7").put("account_product_id", "11")
+        val (a, srv) = loginAs("", "", reply)
+        try { assertEquals(7, serverRows(a)) } finally { srv.stop(0) }
     }
 }

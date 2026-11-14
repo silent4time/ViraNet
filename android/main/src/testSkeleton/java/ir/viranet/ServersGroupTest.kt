@@ -31,7 +31,10 @@ class ServersGroupTest {
         assertNull(Servers.accountGroup(acc("11", ""))); assertNull(Servers.accountGroup(acc("11", "x")))
         assertNull(Servers.accountGroup(JSONObject().put("offline", true).put("group", "mr")))
         assertNull(Servers.accountGroup(null))
-        assertNull("WireGuard", Servers.accountGroup(acc("59", "wireguard"))); assertTrue(Servers.isWireGuard(acc("59", "wireguard")))
+        val v5 = { legacyPid: String, legacyG: String, g: String -> acc(legacyPid, legacyG).put("account_group", g) }
+        assertEquals("0.5.0 backend wins over legacy fields", "mr", Servers.accountGroup(v5("", "s1s7", "mr")))
+        assertNull(Servers.accountGroup(v5("11", "s1s7", ""))); assertNull(Servers.accountGroup(v5("59", "s1s7", "wireguard")))
+        assertTrue(Servers.isWireGuard(v5("59", "s1s7", "wireguard"))); assertFalse(Servers.isWireGuard(v5("59", "s1s7", "s1s7")))
         assertNull("older backend: WireGuard product guessed s1s7", Servers.accountGroup(acc("66", "s1s7")))
         assertTrue(Servers.isWireGuard(acc("66", "s1s7"))); assertFalse(Servers.isWireGuard(acc("11", "s1s7")))
         assertEquals("legacy OpenVPN product from backend", "s1s7", Servers.accountGroup(acc("12", "s1s7")))
