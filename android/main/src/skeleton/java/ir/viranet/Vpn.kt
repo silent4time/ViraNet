@@ -110,6 +110,7 @@ object Vpn {
         p.mOverrideDNS = true
         p.mDNS1 = TUNNEL_DNS[0]
         p.mDNS2 = TUNNEL_DNS[1]
+        p.mSearchDomain = "" // ics-openvpn's default search domain (blinkt.de) is not ours
         val custom = p.mCustomConfigOptions.orEmpty().lines().filter { it.isNotBlank() }.toMutableList()
         for (o in ROUTE_ALL_OPTIONS) if (custom.none { it.trim() == o }) custom.add(o)
         p.mCustomConfigOptions = custom.joinToString("\n") + "\n"

@@ -105,6 +105,7 @@ class BakedProfileTest {
             assertTrue("$label pushed redirect-gateway ignored", lines.contains("pull-filter ignore \"redirect-gateway\""))
             assertTrue("$label DNS 1", lines.contains("dhcp-option DNS 1.1.1.1"))
             assertTrue("$label DNS 2", lines.contains("dhcp-option DNS 8.8.8.8"))
+            assertFalse("$label no foreign search domain", lines.any { it.startsWith("dhcp-option DOMAIN") })
             assertTrue("$label no IPv6 config (blocked family)", lines.contains("pull-filter ignore \"ifconfig-ipv6\"") && lines.contains("pull-filter ignore \"route-ipv6\""))
             assertFalse("$label no IPv6 default route without an IPv6 address", lines.any { it.startsWith("route-ipv6") })
             assertFalse("$label no route-nopull", lines.contains("route-nopull"))
