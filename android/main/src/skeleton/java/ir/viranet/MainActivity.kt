@@ -13,25 +13,50 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import de.blinkt.openvpn.R
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.VpnStatus
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-class MainActivity : Activity(), VpnStatus.StateListener {
+class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountListener {
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vira", Context.MODE_PRIVATE) }
     private lateinit var font: Typeface
     private lateinit var bold: Typeface
-    private val primary = Color.parseColor("#3B2FC9")
+    private val navy = Color.parseColor("#16324F")
+    private val teal = Color.parseColor("#0F6E6B")
+    private val ink = Color.parseColor("#1C2833")
+    private val muted = Color.parseColor("#5C6B7A")
+    private val danger = Color.parseColor("#9B2335")
+    private val paper = Color.parseColor("#F4F7FB")
+    private val line = Color.parseColor("#E3E8EE")
     private var pending: JSONObject? = null
-    private var connectedName: String? = null
+    private var selectedId = -1
+    private var selectedName: String? = null
+    private var stopping = false
     private var vpnState: ConnectionStatus = ConnectionStatus.LEVEL_NOTCONNECTED
     private var stateText: TextView? = null
+    private var circleView: TextView? = null
+    private var speedInView: TextView? = null
+    private var speedOutView: TextView? = null
+    private var totalInView: TextView? = null
+    private var totalOutView: TextView? = null
+    private var tunnelView: TextView? = null
+    private var sampleIn = -1L
+    private var sampleOut = -1L
+    private var sampleAt = 0L
+    private var downBps = -1.0
+    private var upBps = -1.0
+    private var totalIn = -1L
+    private var totalOut = -1L
+    private var tunnelIp: String? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -40,207 +65,529 @@ class MainActivity : Activity(), VpnStatus.StateListener {
         font = Typeface.createFromAsset(assets, "fonts/Vazirmatn-Regular.ttf")
         bold = Typeface.createFromAsset(assets, "fonts/Vazirmatn-Bold.ttf")
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
-        if (prefs.contains("user")) { showHome(cached()); refresh() } else showLogin()
+        if (prefs.contains("user") && prefs.contains("cache")) { showHome(cached()); refresh() } else showLogin()
         thread { val u = Updater.check(this); if (u != null) runOnUiThread { Updater.notify(this, u) } }
         if (intent?.getBooleanExtra("vira_about", false) == true) showAbout()
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("vira_about", false)) showAbout() }
 
-    private fun showAbout(): Unit = page("درباره و به‌روزرسانی", back = { if (prefs.contains("cache")) showHome(cached()) else showLogin() }) { c ->
-        c.addView(card(tv(title(), 18f, true), tv("نسخه نصب‌شده: " + fa(Updater.currentName(this)) + " (" + fa(Updater.currentCode(this)) + ")")))
-        gap(c); val st = tv("در حال بررسی نسخه جدید…"); c.addView(st)
+    override fun onResume() {
+        super.onResume()
+        VpnStatus.addStateListener(this)
+        VpnStatus.addByteCountListener(this)
+    }
+    override fun onPause() {
+        VpnStatus.removeByteCountListener(this)
+        VpnStatus.removeStateListener(this)
+        super.onPause()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun fa(n: Any?) = n.toString().map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString("")
+    private fun money(n: Long) = fa(String.format("%,d", n).replace(',', '٬'))
+    private fun tv(t: String, size: Float = 15f, b: Boolean = false, color: Int = ink) =
+        TextView(this).apply {
+            text = t; textSize = size; typeface = if (b) bold else font; setTextColor(color)
+            textDirection = View.TEXT_DIRECTION_RTL
+        }
+    private fun fill(c: Int, r: Float = 16f) = GradientDrawable().apply { setColor(c); cornerRadius = r * resources.displayMetrics.density }
+    private fun stroke(c: Int) = GradientDrawable().apply {
+        setColor(Color.WHITE); cornerRadius = 16f * resources.displayMetrics.density
+        setStroke(dp(1), c)
+    }
+    private fun btn(t: String, c: Int = teal, f: () -> Unit) = Button(this).apply {
+        text = t; typeface = bold; textSize = 15f; setTextColor(Color.WHITE); background = fill(c, 12f)
+        isAllCaps = false; minimumHeight = dp(48); setPadding(dp(16), 0, dp(16), 0)
+        setOnClickListener { f() }
+    }
+    private fun label(t: String) = tv(t, 13f, true, navy).apply { setPadding(0, dp(8), 0, dp(4)) }
+    private fun field(pass: Boolean = false, num: Boolean = false) = EditText(this).apply {
+        typeface = font; textSize = 16f; setTextColor(ink); minimumHeight = dp(48)
+        setPadding(dp(12), dp(10), dp(12), dp(10)); background = fill(Color.parseColor("#F7F9FB"), 12f)
+        inputType = when {
+            pass -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            num -> InputType.TYPE_CLASS_NUMBER
+            else -> InputType.TYPE_CLASS_TEXT
+        }
+        textDirection = if (num || pass) View.TEXT_DIRECTION_LTR else View.TEXT_DIRECTION_LOCALE
+    }
+    private fun card(vararg v: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = fill(Color.WHITE); setPadding(dp(16), dp(14), dp(16), dp(14))
+        v.forEach { addView(it) }
+    }
+    private fun gap(l: LinearLayout, h: Int = 12) = l.addView(Space(this), LinearLayout.LayoutParams(1, dp(h)))
+    private fun brandMark() = ImageView(this).apply {
+        setImageResource(R.drawable.app_icon)
+        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) }
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        contentDescription = "viranet"
+    }
+    private fun page(screen: String, back: (() -> Unit)? = null, about: Boolean = true, body: (LinearLayout) -> Unit): Unit {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(20)) }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(brandMark())
+        bar.addView(tv("viranet", 18f, true, navy), LinearLayout.LayoutParams(0, -2, 1f))
+        if (about) bar.addView(btn("درباره", navy) { showAbout() })
+        if (back != null) bar.addView(btn("بازگشت", muted, back).apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = dp(8) })
+        col.addView(bar)
+        col.addView(tv(screen, 13f, false, muted).apply { setPadding(0, dp(4), 0, 0) })
+        gap(col, 14)
+        body(col)
+        setContentView(ScrollView(this).apply { setBackgroundColor(paper); addView(col); isFillViewport = true })
+    }
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+    private fun work(job: () -> JSONObject, done: (JSONObject) -> Unit, fail: (String) -> Unit = { toast(it) }) {
+        thread {
+            try { val r = job(); ui.post { done(r) } }
+            catch (e: Exception) { ui.post { fail(e.message ?: "خطا") } }
+        }
+    }
+
+    private fun showAbout(): Unit = page("درباره و به‌روزرسانی", about = false, back = {
+        if (prefs.contains("cache") && prefs.contains("user")) showHome(cached()) else showLogin()
+    }) { c ->
+        c.addView(card(
+            tv("نسخه نصب‌شده", 13f, true, navy),
+            tv(fa(Updater.currentName(this)) + "  (" + fa(Updater.currentCode(this)) + ")", 18f, true)
+        ))
+        gap(c)
+        val st = tv("در حال بررسی نسخه…", 15f); c.addView(card(st))
         thread {
             var err: String? = null
             val u = try { Updater.check(this, force = true) } catch (e: Exception) { err = e.message ?: "بررسی نسخه ناموفق بود"; null }
             runOnUiThread {
-                if (err != null) { st.text = err; return@runOnUiThread }
-                if (u == null) { st.text = "شما آخرین نسخه را دارید ✅"; return@runOnUiThread }
-                st.text = "نسخه جدید " + fa(u.name) + " آماده است" + (if (u.notes.isNotBlank()) "\n\n" + u.notes else "")
-                gap(c)
+                if (err != null) { st.text = err; st.setTextColor(danger); return@runOnUiThread }
+                if (u == null) { st.text = "نسخه جدیدتری اعلام نشده است"; return@runOnUiThread }
+                st.text = "نسخه " + fa(u.name) + " آماده دریافت است" + (if (u.notes.isNotBlank()) "\n\n" + u.notes else "")
                 val b = btn("به‌روزرسانی") {}
-                b.setOnClickListener { b.isEnabled = false; b.text = "در حال دانلود…"
-                    thread { val r = try { Updater.downloadAndInstall(this, u); null } catch (e: Exception) { e.message ?: "خطا" }
-                        runOnUiThread { b.isEnabled = true; b.text = "به‌روزرسانی"; if (r != null) toast(r) } } }
+                b.setOnClickListener {
+                    b.isEnabled = false; b.text = "در حال دانلود…"
+                    thread {
+                        val r = try { Updater.downloadAndInstall(this, u); null } catch (e: Exception) { e.message ?: "خطا" }
+                        runOnUiThread { b.isEnabled = true; b.text = "به‌روزرسانی"; if (r != null) { st.text = r; st.setTextColor(danger) } }
+                    }
+                }
+                c.addView(Space(this), LinearLayout.LayoutParams(1, dp(12)))
                 c.addView(b)
             }
         }
     }
-    override fun onResume() { super.onResume(); VpnStatus.addStateListener(this) }
-    override fun onPause() { VpnStatus.removeStateListener(this); super.onPause() }
 
-    // ---------- small view helpers (Vazirmatn everywhere, RTL)
-    private fun fa(n: Any?) = n.toString().map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString("")
-    private fun money(n: Long) = fa(String.format("%,d", n).replace(',', '٬'))
-    private fun tv(t: String, size: Float = 15f, b: Boolean = false, color: Int = Color.parseColor("#1D2340")) =
-        TextView(this).apply { text = t; textSize = size; typeface = if (b) bold else font; setTextColor(color)
-            textDirection = View.TEXT_DIRECTION_RTL; setPadding(0, 8, 0, 8) }
-    private fun bg(c: Int, r: Float = 28f) = GradientDrawable().apply { setColor(c); cornerRadius = r }
-    private fun btn(t: String, c: Int = primary, f: () -> Unit) = Button(this).apply {
-        text = t; typeface = bold; textSize = 15f; setTextColor(Color.WHITE); background = bg(c); isAllCaps = false
-        setOnClickListener { f() } }
-    private fun input(hint: String, pass: Boolean = false, num: Boolean = false) = EditText(this).apply {
-        this.hint = hint; typeface = font; textSize = 15f; setPadding(30, 24, 30, 24); background = bg(Color.parseColor("#EEF0F8"))
-        inputType = when { pass -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            num -> InputType.TYPE_CLASS_NUMBER; else -> InputType.TYPE_CLASS_TEXT }
-        textDirection = View.TEXT_DIRECTION_LOCALE }
-    private fun card(vararg v: View) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
-        background = bg(Color.WHITE); setPadding(36, 28, 36, 28); v.forEach { addView(it) } }
-    private fun gap(l: LinearLayout) = l.addView(Space(this), LinearLayout.LayoutParams(1, 24))
-    private fun page(title: String, back: (() -> Unit)? = null, body: (LinearLayout) -> Unit) {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 36, 36, 36) }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(tv(title, 22f, true), LinearLayout.LayoutParams(0, -2, 1f))
-        if (back != null) bar.addView(btn("بازگشت", Color.GRAY, back))
-        col.addView(bar); gap(col); body(col)
-        setContentView(ScrollView(this).apply { setBackgroundColor(Color.parseColor("#F3F5FB")); addView(col) })
-    }
-    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
-    private fun bg(work: () -> JSONObject, done: (JSONObject) -> Unit, fail: (String) -> Unit = { toast(it) }): Unit { thread {
-        try { val r = work(); ui.post { done(r) } } catch (e: Exception) { ui.post { fail(e.message ?: "خطا") } } } }
-
-    // ---------- login
-    private fun showLogin(): Unit = page(title()) { c ->
-        c.addView(btn("درباره و به‌روزرسانی", Color.GRAY) { showAbout() }); gap(c)
-        val u = input("نام کاربری"); val p = input("رمز عبور", pass = true)
-        u.setText(prefs.getString("user", "")); p.setText(prefs.getString("pass", ""))
+    private fun showLogin(message: String? = null): Unit = page("ورود", about = true) { c ->
+        val user = field(); val pass = field(pass = true)
+        user.setText(prefs.getString("user", "")); pass.setText(prefs.getString("pass", ""))
+        val eye = btn("نمایش", navy) {}
+        eye.setOnClickListener {
+            val hidden = pass.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD == InputType.TYPE_TEXT_VARIATION_PASSWORD
+            pass.inputType = if (hidden) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            pass.typeface = font; eye.text = if (hidden) "پنهان" else "نمایش"
+        }
+        val err = tv(message ?: "", 14f, false, danger)
+        err.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE
         val go = btn("ورود") {}
         go.setOnClickListener {
-            go.isEnabled = false; go.text = "در حال بررسی…"
-            bg({ Api.login(u.text.toString().trim(), p.text.toString().trim()) }, { r ->
-                prefs.edit().putString("user", u.text.toString().trim()).putString("pass", p.text.toString().trim())
-                    .putString("cache", r.toString()).apply(); showHome(r)
-            }, { toast(it); go.isEnabled = true; go.text = "ورود" })
-        }
-        c.addView(card(tv("ورود به حساب", 18f, true), u, p, go)); gap(c)
-        c.addView(btn("خرید اکانت جدید", Color.parseColor("#1F9D55")) { showBuy("new") })
-    }
-
-    private fun cached() = JSONObject(prefs.getString("cache", "{}")!!)
-    private fun refresh(): Unit { bg({ Api.login(prefs.getString("user", "")!!, prefs.getString("pass", "")!!) },
-        { r -> prefs.edit().putString("cache", r.toString()).apply(); showHome(r) }, { e ->
-            if (e.contains("اشتباه")) { toast(e); showLogin() } }) }
-
-    // ---------- home: account + servers
-    private fun showHome(r: JSONObject): Unit = page(title()) { c ->
-        c.addView(btn("درباره و به‌روزرسانی", Color.GRAY) { showAbout() }); gap(c)
-        val active = r.optString("status") == "فعال"
-        c.addView(card(
-            tv("حساب: " + prefs.getString("user", ""), 16f, true),
-            tv("وضعیت: " + r.optString("status", "نامشخص"), color = if (active) Color.parseColor("#1F9D55") else Color.RED),
-            tv("تاریخ انقضا: " + fa(r.optString("expire_at_jalali", "-"))),
-            tv("روزهای باقی‌مانده: " + fa(r.optInt("remaining_days", 0)) + " روز", 17f, true),
-            LinearLayout(this).apply {
-                addView(btn("تمدید اکانت") { showBuy("renew") }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(Space(context), LinearLayout.LayoutParams(20, 1))
-                addView(btn("خروج", Color.GRAY) { Vpn.stop(this@MainActivity); prefs.edit().remove("cache").remove("pass").apply(); showLogin() },
-                    LinearLayout.LayoutParams(0, -2, 1f))
-            })); gap(c)
-        stateText = tv(stateLabel(), 15f, true, primary); c.addView(stateText)
-        val servers = r.optJSONArray("servers")
-        for (i in 0 until (servers?.length() ?: 0)) {
-            val s = servers!!.getJSONObject(i); val name = s.getString("name")
-            val on = connectedName == name && vpnState != ConnectionStatus.LEVEL_NOTCONNECTED
-            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = bg(Color.WHITE); setPadding(36, 20, 36, 20) }
-            row.addView(tv(name, 17f, true), LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(btn(if (on) "قطع اتصال" else "اتصال", if (on) Color.parseColor("#C62F4B") else primary) {
-                if (on) { Vpn.stop(this); connectedName = null; showHome(r) } else connect(name, s.getString("ovpn"))
+            val name = user.text.toString().trim(); val secret = pass.text.toString()
+            if (name.isEmpty() || secret.isEmpty()) {
+                err.text = "نام کاربری و رمز عبور را وارد کنید"; err.visibility = View.VISIBLE; return@setOnClickListener
+            }
+            go.isEnabled = false; go.text = "در حال ورود…"
+            err.visibility = View.GONE
+            work({ Api.login(name, secret) }, { r ->
+                if (!r.has("servers")) {
+                    err.text = "فهرست سرور این حساب در دسترس نیست"; err.visibility = View.VISIBLE
+                    go.isEnabled = true; go.text = "ورود"
+                } else {
+                    prefs.edit().putString("user", name).putString("pass", secret).putString("cache", r.toString()).apply()
+                    showHome(r)
+                }
+            }, {
+                err.text = it; err.visibility = View.VISIBLE; go.isEnabled = true; go.text = "ورود"
             })
-            c.addView(row); gap(c)
         }
-        if ((servers?.length() ?: 0) == 0) c.addView(tv("سروری برای حساب شما تعریف نشده است."))
+        val passRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(pass, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(eye, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(8) })
+        }
+        c.addView(card(label("نام کاربری"), user, label("رمز عبور"), passRow, err, go))
+        gap(c)
+        c.addView(btn("خرید اکانت جدید", navy) { showBuy("new") })
     }
-    private fun title() = Config.appName.ifBlank { packageManager.getApplicationLabel(applicationInfo).toString() }
 
-    private fun connect(name: String, ovpn: String) {
+    private fun cached(): JSONObject = try { JSONObject(prefs.getString("cache", "{}")!!) } catch (_: Exception) { JSONObject() }
+    private fun refresh() {
+        val name = prefs.getString("user", "") ?: ""
+        val secret = prefs.getString("pass", "") ?: ""
+        if (name.isEmpty() || secret.isEmpty()) return
+        work({ Api.login(name, secret) }, { r ->
+            if (!r.has("servers")) return@work
+            prefs.edit().putString("cache", r.toString()).apply()
+            showHome(r)
+        }, { e -> if (e.contains("اشتباه")) showLogin(e) })
+    }
+
+    private fun stateLabel(): String = when {
+        stopping -> "در حال قطع"
+        vpnState == ConnectionStatus.LEVEL_CONNECTED -> "متصل" + (selectedName?.let { " به $it" } ?: "")
+        vpnState == ConnectionStatus.LEVEL_AUTH_FAILED -> "نام کاربری یا رمز برای این سرور پذیرفته نشد"
+        vpnState == ConnectionStatus.LEVEL_NONETWORK -> "شبکه در دسترس نیست"
+        vpnState == ConnectionStatus.LEVEL_VPNPAUSED -> "اتصال موقتاً متوقف است"
+        selectedName != null && vpnState != ConnectionStatus.LEVEL_NOTCONNECTED -> "در حال اتصال به $selectedName"
+        else -> "قطع"
+    }
+
+    private var circleName = ""
+    private var circleOvpn = ""
+
+    private fun metricValue() = tv("—", 16f, true).apply { textDirection = View.TEXT_DIRECTION_LTR }
+    private fun pair(aTitle: String, a: TextView, bTitle: String, b: TextView) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        fun col(title: String, value: TextView) = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tv(title, 12f, false, muted))
+            addView(value)
+        }
+        addView(col(aTitle, a), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(Space(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
+        addView(col(bTitle, b), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
+    private fun flagOf(code: String): String {
+        val c = code.trim().uppercase()
+        if (!c.matches(Regex("[A-Z]{2}"))) return "🌐"
+        val base = 0x1F1E6
+        return String(Character.toChars(base + c[0].code - 'A'.code)) + String(Character.toChars(base + c[1].code - 'A'.code))
+    }
+    private fun rateText(bps: Double): String {
+        if (bps < 0 || bps.isNaN()) return "—"
+        return when {
+            bps >= 1024 * 1024 -> fa(String.format(java.util.Locale.US, "%.1f", bps / (1024 * 1024))) + " مگابایت/ث"
+            bps >= 1024 -> fa(String.format(java.util.Locale.US, "%.1f", bps / 1024)) + " کیلوبایت/ث"
+            else -> fa(String.format(java.util.Locale.US, "%.0f", bps)) + " بایت/ث"
+        }
+    }
+    private fun totalText(n: Long): String {
+        if (n < 0) return "—"
+        return when {
+            n >= 1024L * 1024 * 1024 -> fa(String.format(java.util.Locale.US, "%.2f", n / (1024.0 * 1024 * 1024))) + " گیگابایت"
+            n >= 1024L * 1024 -> fa(String.format(java.util.Locale.US, "%.1f", n / (1024.0 * 1024))) + " مگابایت"
+            n >= 1024 -> fa(String.format(java.util.Locale.US, "%.0f", n / 1024.0)) + " کیلوبایت"
+            else -> fa(n) + " بایت"
+        }
+    }
+    private fun looksLikeIp(s: String): Boolean {
+        val v4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(s) ?: return s.count { it == ':' } >= 2 &&
+            s.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' }
+        return v4.groupValues.drop(1).all { it.toInt() in 0..255 }
+    }
+    private fun tunnelFromState(state: String?, msg: String?): String? {
+        if (state != "CONNECTED") return null
+        val parts = (msg ?: "").split(',')
+        if (parts.size < 2) return null
+        val local = parts[1].trim()
+        return if (looksLikeIp(local)) local else null
+    }
+    private fun serverById(servers: JSONArray, id: Int): JSONObject? {
+        for (i in 0 until servers.length()) {
+            val s = servers.optJSONObject(i) ?: continue
+            if (s.optInt("id") == id) return s
+        }
+        return null
+    }
+    private fun ensureSelection(servers: JSONArray) {
+        if (serverById(servers, selectedId) != null) return
+        if (selectedName != null) {
+            for (i in 0 until servers.length()) {
+                val s = servers.optJSONObject(i) ?: continue
+                if (s.optString("name") == selectedName) { selectedId = s.optInt("id"); return }
+            }
+        }
+        for (i in 0 until servers.length()) {
+            val s = servers.optJSONObject(i) ?: continue
+            if (s.optString("ovpn").isNotBlank()) { selectedId = s.optInt("id"); return }
+        }
+        selectedId = servers.optJSONObject(0)?.optInt("id") ?: -1
+    }
+    private fun sessionOn(name: String): Boolean {
+        if (name.isBlank() || selectedName != name) return false
+        if (stopping) return true
+        return vpnState != ConnectionStatus.LEVEL_NOTCONNECTED && vpnState != ConnectionStatus.LEVEL_AUTH_FAILED
+    }
+    private fun resetTraffic() {
+        sampleIn = -1L; sampleOut = -1L; sampleAt = 0L
+        downBps = -1.0; upBps = -1.0; totalIn = -1L; totalOut = -1L; tunnelIp = null
+        paintMetrics()
+    }
+    private fun paintMetrics() {
+        val on = vpnState == ConnectionStatus.LEVEL_CONNECTED
+        speedInView?.text = if (on) rateText(downBps) else "—"
+        speedOutView?.text = if (on) rateText(upBps) else "—"
+        totalInView?.text = if (on) totalText(totalIn) else "—"
+        totalOutView?.text = if (on) totalText(totalOut) else "—"
+        tunnelView?.text = when {
+            !on -> "—"
+            tunnelIp.isNullOrBlank() -> "نامشخص"
+            else -> tunnelIp
+        }
+    }
+    private fun paintStatus() {
+        stateText?.text = stateLabel()
+        stateText?.setTextColor(when (vpnState) {
+            ConnectionStatus.LEVEL_CONNECTED -> teal
+            ConnectionStatus.LEVEL_AUTH_FAILED, ConnectionStatus.LEVEL_NONETWORK -> danger
+            else -> navy
+        })
+    }
+    private fun paintCircle(name: String = circleName, ovpn: String = circleOvpn) {
+        circleName = name; circleOvpn = ovpn
+        val v = circleView ?: return
+        val live = sessionOn(name)
+        v.text = if (live) "قطع" else "اتصال"
+        v.isEnabled = live || ovpn.isNotBlank()
+        v.alpha = if (v.isEnabled) 1f else 0.45f
+        (v.background as? GradientDrawable)?.setColor(if (live) danger else teal)
+        v.contentDescription = if (live) "قطع" else "اتصال"
+    }
+    override fun updateByteCount(`in`: Long, out: Long, diffIn: Long, diffOut: Long) {
+        ui.post {
+            if (vpnState != ConnectionStatus.LEVEL_CONNECTED) return@post
+            val now = SystemClock.elapsedRealtime()
+            if (sampleIn >= 0 && (`in` < sampleIn || out < sampleOut)) {
+                sampleIn = -1L; sampleOut = -1L; sampleAt = 0L; downBps = -1.0; upBps = -1.0
+            }
+            if (sampleIn >= 0 && now > sampleAt) {
+                val dt = (now - sampleAt) / 1000.0
+                if (dt in 0.2..30.0) {
+                    downBps = (`in` - sampleIn).coerceAtLeast(0) / dt
+                    upBps = (out - sampleOut).coerceAtLeast(0) / dt
+                }
+            }
+            sampleIn = `in`; sampleOut = out; sampleAt = now; totalIn = `in`; totalOut = out
+            paintMetrics()
+        }
+    }
+
+    private fun showHome(r: JSONObject): Unit = page("اتصال") { c ->
+        circleView = null; speedInView = null; speedOutView = null; totalInView = null; totalOutView = null; tunnelView = null
+        val statusColor = when {
+            vpnState == ConnectionStatus.LEVEL_CONNECTED -> teal
+            vpnState == ConnectionStatus.LEVEL_AUTH_FAILED || vpnState == ConnectionStatus.LEVEL_NONETWORK -> danger
+            selectedName != null -> navy
+            else -> muted
+        }
+        stateText = tv(stateLabel(), 18f, true, statusColor)
+        val account = r.optString("status", "")
+        val servers = if (r.has("servers")) r.optJSONArray("servers") else null
+        if (servers == null) {
+            c.addView(card(
+                tv("وضعیت اتصال", 13f, true, navy), stateText!!,
+                tv("فهرست سرور این حساب در دسترس نیست. اتصال انجام نمی‌شود.", 15f, true, danger)
+            ))
+            return@page
+        }
+        if (servers.length() == 0) {
+            c.addView(card(stateText!!, tv("سرور فعالی برای این حساب ثبت نشده است.", 15f, true, danger)))
+            return@page
+        }
+        ensureSelection(servers)
+        val chosen = serverById(servers, selectedId)
+        val chosenName = chosen?.optString("name").orEmpty()
+        val chosenOvpn = chosen?.optString("ovpn").orEmpty()
+        val chosenCount = chosen?.optInt("config_count") ?: 0
+        speedInView = metricValue()
+        speedOutView = metricValue()
+        totalInView = metricValue()
+        totalOutView = metricValue()
+        tunnelView = metricValue().apply { textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
+        val circle = TextView(this).apply {
+            typeface = bold; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(teal) }
+            contentDescription = "اتصال یا قطع"
+        }
+        circleView = circle
+        circle.setOnClickListener {
+            val live = sessionOn(chosenName)
+            if (live) {
+                stopping = true; Vpn.stop(this); selectedName = null; paintCircle(chosenName, chosenOvpn); paintStatus()
+            } else connect(chosenName, chosenOvpn, r)
+        }
+        val circleWrap = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            addView(circle, LinearLayout.LayoutParams(dp(132), dp(132)).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        }
+        val flag = flagOf(chosen?.optString("country").orEmpty())
+        val countryLine = if (flag == "🌐") "کشور ثبت نشده" else "کشور از تنظیم مدیر"
+        c.addView(card(
+            tv("وضعیت اتصال", 13f, true, navy),
+            stateText!!,
+            circleWrap,
+            tv(flag + "  " + chosenName, 16f, true),
+            tv(countryLine, 12f, false, muted),
+            pair("سرعت دریافت", speedInView!!, "سرعت ارسال", speedOutView!!),
+            pair("مجموع دریافت", totalInView!!, "مجموع ارسال", totalOutView!!),
+            tv("آی‌پی تونل", 12f, false, muted),
+            tunnelView!!,
+            tv("آی‌پی عمومی: خوانده نمی‌شود", 13f, false, muted),
+            tv("حساب: " + (prefs.getString("user", "") ?: ""), 14f),
+            tv("وضعیت اشتراک: " + if (account.isBlank()) "نامشخص" else account, 14f,
+                color = if (account == "فعال") teal else ink),
+            tv("انقضا: " + fa(r.optString("expire_at_jalali", "—")), 14f, false, muted)
+        ))
+        if (chosenOvpn.isBlank()) {
+            gap(c, 8)
+            val note = if (chosenCount >= 2) "این ردیف بیش از یک پیکربندی ذخیره‌شده دارد و از اینجا وصل نمی‌شود."
+            else "پیکربندی این ردیف برای اتصال فرستاده نشده است."
+            c.addView(tv(note, 13f, false, danger))
+        }
+        gap(c)
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(btn("تمدید") { showBuy("renew") }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actions.addView(Space(this), LinearLayout.LayoutParams(dp(8), 1))
+        actions.addView(btn("خروج", muted) {
+            Vpn.stop(this); selectedName = null; selectedId = -1; stopping = false; resetTraffic()
+            prefs.edit().remove("cache").remove("pass").apply(); showLogin()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        c.addView(actions); gap(c)
+        c.addView(tv("سرورهای این حساب", 13f, true, navy))
+        for (i in 0 until servers.length()) {
+            val s = servers.optJSONObject(i) ?: continue
+            val name = s.optString("name")
+            if (name.isBlank()) continue
+            val id = s.optInt("id")
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = stroke(if (id == selectedId) teal else line)
+                setPadding(dp(14), dp(10), dp(14), dp(10)); minimumHeight = dp(56)
+                isClickable = true
+                setOnClickListener { selectedId = id; showHome(r) }
+            }
+            row.addView(tv(flagOf(s.optString("country")) + "  " + name, 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
+            c.addView(row); gap(c, 8)
+        }
+        paintCircle(chosenName, chosenOvpn)
+        paintMetrics()
+    }
+
+    private fun connect(name: String, ovpn: String, account: JSONObject) {
+        if (ovpn.isBlank()) { toast("پیکربندی این سرور در دسترس نیست"); return }
+        stopping = false
+        resetTraffic()
         Vpn.stop(this)
         pending = JSONObject().put("name", name).put("ovpn", ovpn)
-        val i = VpnService.prepare(this)
-        if (i != null) startActivityForResult(i, 70) else onActivityResult(70, RESULT_OK, null)
+        val ask = VpnService.prepare(this)
+        if (ask != null) startActivityForResult(ask, 70) else onActivityResult(70, RESULT_OK, null)
+        showHome(account)
     }
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         val p = pending ?: return
         if (req == 70 && res == RESULT_OK) {
             try {
-                connectedName = p.getString("name")
-                Vpn.start(this, connectedName!!, p.getString("ovpn"), prefs.getString("user", "")!!, prefs.getString("pass", "")!!)
-                showHome(cached())
-            } catch (e: Exception) { toast("خطا در اتصال: " + e.message) }
-        } else if (req == 70) toast("برای اتصال باید اجازه VPN داده شود")
+                selectedName = p.getString("name")
+                vpnState = ConnectionStatus.LEVEL_START
+                Vpn.start(this, selectedName!!, p.getString("ovpn"), prefs.getString("user", "")!!, prefs.getString("pass", "")!!)
+                if (prefs.contains("cache")) showHome(cached())
+            } catch (e: Exception) {
+                selectedName = null
+                toast("اتصال شروع نشد: " + (e.message ?: "خطا"))
+            }
+        } else if (req == 70) {
+            selectedName = null
+            toast("برای اتصال باید اجازه VPN داده شود")
+        }
         pending = null
     }
 
-    private fun stateLabel() = when (vpnState) {
-        ConnectionStatus.LEVEL_CONNECTED -> "✅ متصل" + (connectedName?.let { " به $it" } ?: "")
-        ConnectionStatus.LEVEL_NOTCONNECTED -> "قطع"
-        ConnectionStatus.LEVEL_AUTH_FAILED -> "❌ نام کاربری یا رمز رد شد (اکانت منقضی؟)"
-        else -> "در حال اتصال…"
-    }
     override fun updateState(state: String?, log: String?, res: Int, level: ConnectionStatus?, i: Intent?) {
-        ui.post { vpnState = level ?: vpnState; stateText?.text = stateLabel() }
+        ui.post {
+            val was = vpnState
+            vpnState = level ?: vpnState
+            if (was == ConnectionStatus.LEVEL_CONNECTED && vpnState != ConnectionStatus.LEVEL_CONNECTED) resetTraffic()
+            if (vpnState == ConnectionStatus.LEVEL_CONNECTED && state == "CONNECTED") tunnelFromState(state, log)?.let { tunnelIp = it }
+            if (vpnState == ConnectionStatus.LEVEL_NOTCONNECTED || vpnState == ConnectionStatus.LEVEL_AUTH_FAILED) {
+                stopping = false
+                if (sampleIn >= 0 || tunnelIp != null) resetTraffic()
+            }
+            paintStatus(); paintCircle(); paintMetrics()
+        }
     }
     override fun setConnectedVPN(uuid: String?) {}
 
-    // ---------- buy / renew (card to card)
-    private fun showBuy(kind: String): Unit = page(if (kind == "new") "خرید اکانت جدید" else "تمدید اکانت",
-        back = { if (prefs.contains("cache") && prefs.contains("pass")) showHome(cached()) else showLogin() }) { c ->
+    private fun showBuy(kind: String): Unit = page(if (kind == "new") "خرید اکانت جدید" else "تمدید اکانت", about = false, back = {
+        if (prefs.contains("cache") && prefs.contains("pass")) showHome(cached()) else showLogin()
+    }) { c ->
         val wait = tv("در حال دریافت اطلاعات…"); c.addView(wait)
-        bg({ Api.config() }, { cfg ->
+        work({ Api.config() }, { cfg ->
             c.removeView(wait)
-            val plans = cfg.optJSONArray("plans")
+            val plans = cfg.optJSONArray("plans") ?: JSONArray()
             val group = RadioGroup(this)
-            for (i in 0 until (plans?.length() ?: 0)) {
-                val p = plans!!.getJSONObject(i)
+            for (i in 0 until plans.length()) {
+                val p = plans.optJSONObject(i) ?: continue
                 if (p.optString("kind") != "both" && p.optString("kind") != kind) continue
-                group.addView(RadioButton(this).apply { id = p.getInt("id"); typeface = font; textSize = 15f
-                    text = p.getString("title") + " — " + money(p.optLong("price_toman")) + " تومان" })
+                group.addView(RadioButton(this).apply {
+                    id = p.getInt("id"); typeface = font; textSize = 16f; minimumHeight = dp(48)
+                    text = p.getString("title") + " — " + money(p.optLong("price_toman")) + " تومان"
+                })
             }
             val cardNo = cfg.optString("card_number")
-            c.addView(card(tv("۱. پلن را انتخاب کنید", 16f, true), group)); gap(c)
-            c.addView(card(tv("۲. مبلغ را به این کارت واریز کنید", 16f, true),
-                tv(fa(cardNo.chunked(4).joinToString(" - ")), 20f, true, primary).apply { textDirection = View.TEXT_DIRECTION_LTR },
-                tv("به نام: " + cfg.optString("card_holder") + "   " + cfg.optString("card_bank")),
-                btn("کپی شماره کارت", Color.GRAY) {
-                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("card", cardNo)); toast("کپی شد") })); gap(c)
-            val track = input("کد پیگیری / شماره مرجع", num = true); val last4 = input("۴ رقم آخر کارت شما", num = true)
+            c.addView(card(label("پلن"), group)); gap(c)
+            c.addView(card(
+                label("واریز به این کارت"),
+                tv(fa(cardNo.chunked(4).joinToString(" ")), 20f, true, navy).apply { textDirection = View.TEXT_DIRECTION_LTR },
+                tv(cfg.optString("card_holder") + "   " + cfg.optString("card_bank"), 14f, false, muted),
+                btn("کپی شماره کارت", navy) {
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("card", cardNo))
+                    toast("شماره کارت کپی شد")
+                }
+            )); gap(c)
+            val track = field(num = true); val last4 = field(num = true)
+            val err = tv("", 14f, false, danger).apply { visibility = View.GONE }
             val send = btn("ثبت پرداخت") {}
             send.setOnClickListener {
-                if (group.checkedRadioButtonId == -1) return@setOnClickListener toast("یک پلن انتخاب کنید")
-                if (track.text.length < 4) return@setOnClickListener toast("کد پیگیری را وارد کنید")
-                send.isEnabled = false
-                bg({ Api.order(kind, group.checkedRadioButtonId, track.text.toString(), last4.text.toString(),
-                    prefs.getString("user", "")!!, prefs.getString("pass", "")!!) }, { o ->
+                if (group.checkedRadioButtonId == -1) { err.text = "یک پلن انتخاب کنید"; err.visibility = View.VISIBLE; return@setOnClickListener }
+                if (track.text.length < 4) { err.text = "کد پیگیری را وارد کنید"; err.visibility = View.VISIBLE; return@setOnClickListener }
+                err.visibility = View.GONE; send.isEnabled = false; send.text = "در حال ثبت…"
+                work({
+                    Api.order(kind, group.checkedRadioButtonId, track.text.toString(), last4.text.toString(),
+                        prefs.getString("user", "")!!, prefs.getString("pass", "")!!)
+                }, { o ->
                     prefs.edit().putInt("order_id", o.getInt("id")).putString("order_token", o.getString("token")).apply()
                     showOrder()
-                }, { toast(it); send.isEnabled = true })
+                }, { err.text = it; err.visibility = View.VISIBLE; send.isEnabled = true; send.text = "ثبت پرداخت" })
             }
-            c.addView(card(tv("۳. اطلاعات پرداخت را ثبت کنید", 16f, true), track, last4, send))
-            if (cfg.optString("support_text").isNotBlank()) { gap(c); c.addView(tv(cfg.optString("support_text"))) }
-            if (prefs.contains("order_id")) { gap(c); c.addView(btn("پیگیری آخرین سفارش", Color.GRAY) { showOrder() }) }
-        }, { wait.text = it })
+            c.addView(card(label("کد پیگیری"), track, label("۴ رقم آخر کارت"), last4, err, send))
+            if (cfg.optString("support_text").isNotBlank()) { gap(c); c.addView(tv(cfg.optString("support_text"), 14f, false, muted)) }
+            if (prefs.contains("order_id")) { gap(c); c.addView(btn("پیگیری آخرین سفارش", navy) { showOrder() }) }
+        }, { wait.text = it; wait.setTextColor(danger) })
     }
 
-    private fun showOrder(): Unit = page("پیگیری سفارش", back = { if (prefs.contains("pass") && prefs.contains("cache")) showHome(cached()) else showLogin() }) { c ->
-        val st = tv("…", 17f, true); val info = tv(""); c.addView(card(st, info))
-        val id = prefs.getInt("order_id", 0); val tok = prefs.getString("order_token", "")!!
+    private fun showOrder(): Unit = page("پیگیری سفارش", about = false, back = {
+        if (prefs.contains("pass") && prefs.contains("cache")) showHome(cached()) else showLogin()
+    }) { c ->
+        val st = tv("در حال بررسی سفارش…", 17f, true); val info = tv("", 15f)
+        c.addView(card(st, info))
+        val id = prefs.getInt("order_id", 0); val tok = prefs.getString("order_token", "") ?: ""
         fun poll() {
-            bg({ Api.orderStatus(id, tok) }, { o ->
+            work({ Api.orderStatus(id, tok) }, { o ->
                 st.text = "سفارش " + fa(id) + ": " + o.optString("status_fa")
                 when (o.optString("status")) {
                     "done" -> {
                         if (!o.isNull("password")) {
                             prefs.edit().putString("user", o.getString("username")).putString("pass", o.getString("password")).apply()
                             info.text = "نام کاربری: " + o.getString("username") + "\nرمز عبور: " + o.getString("password") +
-                                "\nانقضا: " + fa(o.optString("expire_at_jalali")) + "\n\nاطلاعات ذخیره شد."
+                                "\nانقضا: " + fa(o.optString("expire_at_jalali"))
                         } else info.text = "تمدید انجام شد. انقضای جدید: " + fa(o.optString("expire_at_jalali", ""))
                         prefs.edit().remove("order_id").apply()
-                        c.addView(btn("ورود به حساب") { refresh(); showHome(cached()) })
+                        c.addView(Space(this), LinearLayout.LayoutParams(1, dp(12)))
+                        c.addView(btn("ورود به حساب") { refresh(); if (prefs.contains("cache")) showHome(cached()) else showLogin() })
                     }
-                    "rejected" -> info.text = "پرداخت توسط مدیر تایید نشد. با پشتیبانی تماس بگیرید."
-                    else -> { info.text = "پس از تایید پرداخت توسط مدیر، اکانت به‌طور خودکار آماده می‌شود. این صفحه را باز نگه دارید."
-                        ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 5000) }
+                    "rejected" -> { info.text = "پرداخت تایید نشد."; info.setTextColor(danger) }
+                    else -> {
+                        info.text = "بعد از تایید مدیر، نتیجه همین‌جا نشان داده می‌شود."
+                        ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 5000)
+                    }
                 }
-            }, { info.text = it; ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 8000) })
+            }, { info.text = it; info.setTextColor(danger); ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 8000) })
         }
         poll()
     }
