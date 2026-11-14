@@ -93,6 +93,36 @@ class BakedProfileTest {
         }
     }
 
+    /** 0.4.7: every profile sends all IPv4 traffic and DNS into the tunnel, independent of the server's route-gateway. */
+    @Test fun everyProfileRoutesAllTrafficAndDnsThroughTunnel() {
+        for ((label, ovpn) in allProfiles()) {
+            assertTrue("$label source asks for redirect-gateway def1", ovpn.contains("redirect-gateway def1"))
+            val cfg = Vpn.buildProfile("سرور", ovpn, "user1", testPass).getConfigFile(ctx, false)
+            val lines = cfg.lines().map { it.trim() }
+            assertTrue("$label default route", lines.contains("route 0.0.0.0 0.0.0.0 255.255.255.255"))
+            assertFalse("$label must not depend on the pushed route-gateway", cfg.contains("vpn_gateway"))
+            assertFalse("$label no redirect-gateway in the generated config", lines.any { it.startsWith("redirect-gateway") })
+            assertTrue("$label pushed redirect-gateway ignored", lines.contains("pull-filter ignore \"redirect-gateway\""))
+            assertTrue("$label DNS 1", lines.contains("dhcp-option DNS 1.1.1.1"))
+            assertTrue("$label DNS 2", lines.contains("dhcp-option DNS 8.8.8.8"))
+            assertFalse("$label no foreign search domain", lines.any { it.startsWith("dhcp-option DOMAIN") })
+            assertTrue("$label no IPv6 config (blocked family)", lines.contains("pull-filter ignore \"ifconfig-ipv6\"") && lines.contains("pull-filter ignore \"route-ipv6\""))
+            assertFalse("$label no IPv6 default route without an IPv6 address", lines.any { it.startsWith("route-ipv6") })
+            assertFalse("$label no route-nopull", lines.contains("route-nopull"))
+            assertTrue("$label keeps pull", lines.contains("client") || lines.contains("pull"))
+            assertFalse("$label password must never be written into the config", cfg.contains(testPass))
+        }
+    }
+
+    @Test fun routeAllTrafficIsIdempotent() {
+        val ovpn = allProfiles()[0].second
+        val p = Vpn.buildProfile("سرور", ovpn, "user1", testPass)
+        Vpn.routeAllTraffic(p)
+        val cfg = p.getConfigFile(ctx, false)
+        assertEquals(1, Regex("(?m)^route 0\\.0\\.0\\.0 0\\.0\\.0\\.0 255\\.255\\.255\\.255$").findAll(cfg).count())
+        assertTrue(p.mBlockUnusedAddressFamilies); assertFalse(p.mAllowAppVpnBypass); assertTrue(p.mAllowedAppsVpn.isEmpty())
+    }
+
     @Test fun s7MergedProfileHasUdpThenTcp() {
         val s7 = allProfiles().first { it.first == "s1s7/7" }.second
         val p = Vpn.buildProfile("سرور ۷", s7, "u", "p")

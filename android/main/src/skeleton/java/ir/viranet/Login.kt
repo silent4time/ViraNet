@@ -71,6 +71,27 @@ object Login {
         }
     }
 
+    /**
+     * Local fingerprint of the last backend-confirmed username/password (SHA-256, never the password itself).
+     * Re-entering the same pair opens the dashboard at once; the backend check then runs in the background.
+     */
+    fun credKey(user: String, pass: String): String {
+        val d = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("viranet-cred-v1\n" + normalizeUser(user) + "\n" + normalizePass(pass)).toByteArray(Charsets.UTF_8))
+        return d.joinToString("") { "%02x".format(it) }
+    }
+
+    /** The account saved with [storedKey] when [user]/[pass] are exactly the last confirmed pair, else null. */
+    fun quickAccount(storedKey: String?, storedAccount: String?, user: String, pass: String): JSONObject? {
+        if (storedKey.isNullOrBlank() || storedAccount.isNullOrBlank() || inputProblem(user, pass) != null) return null
+        if (storedKey != credKey(user, pass)) return null
+        val a = try { JSONObject(storedAccount) } catch (_: Exception) { return null }
+        return if (isConfirmedSession(a)) a else null
+    }
+
+    /** Removes the account password from text that leaves the app (copied log). */
+    fun redact(text: String, pass: String): String = if (pass.length < 3) text else text.replace(pass, "***")
+
     /** What the backend login reply says about the account (fields: expired, remaining_days, status). */
     data class Hints(val expired: Boolean, val inactive: Boolean)
 

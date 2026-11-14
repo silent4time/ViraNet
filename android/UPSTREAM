@@ -1,0 +1,4 @@
+# Upstream engine of the viranet Android app (read by tools/sync-ics-openvpn.sh). Do not edit by hand.
+repo=https://github.com/schwabe/ics-openvpn
+tag=v0.7.69
+commit=f669267e2547fddca04d0bc699739137085eb633

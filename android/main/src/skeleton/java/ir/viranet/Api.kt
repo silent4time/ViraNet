@@ -26,7 +26,7 @@ object Api {
     private fun req(method: String, path: String, body: JSONObject? = null, readMs: Int = 150000): JSONObject {
         if (!Config.hasBackend) throw ApiError(ApiError.MSG_NOT_CONFIGURED, ApiError.NOT_CONFIGURED)
         val c = try { URL(base + path).openConnection() as HttpURLConnection } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
-        c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = readMs
+        c.requestMethod = method; c.connectTimeout = CONNECT_TIMEOUT_MS; c.readTimeout = readMs
         c.setRequestProperty("Accept", "application/json")
         val code = try {
             if (body != null) {
@@ -41,7 +41,13 @@ object Api {
         return j
     }
 
+    const val CONNECT_TIMEOUT_MS = 10_000
     fun config() = req("GET", "/api/config")
+    /**
+     * Opens DNS + TCP + TLS to the backend while the user is still typing, so the login request reuses the
+     * kept-alive connection (measured: TLS setup is about 0.4 s on a fast link, much more on mobile networks).
+     */
+    fun warm() { try { req("GET", "/api/config", null, 5_000) } catch (_: Exception) {} }
     /** The backend answers in a few seconds (cached: well under one); login gives up after 30 s. */
     const val LOGIN_READ_TIMEOUT_MS = 30_000
     fun login(u: String, p: String) = req("POST", "/api/login", JSONObject().put("username", u).put("password", p), LOGIN_READ_TIMEOUT_MS)
