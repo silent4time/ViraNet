@@ -27,8 +27,14 @@ object Config {
      */
     val keyPassphrase: String get() = j.optString("key_passphrase")
 
-    /** Pinned server pack of this build: "mr" (product 19, two connections) or "s1s7" (all other products). */
+    /** Pinned server pack of a single-group build: "mr" (product 19, two connections) or "s1s7" (all other products). */
     val serverGroup: String get() = Servers.normalizeGroup(j.optString("server_group"))
+
+    /**
+     * 0.5.0 unified build (server_group "auto"): every server pack is baked and the account's group from the
+     * backend login reply decides which servers are shown. Old templates ("", "mr", "s1s7") stay pinned.
+     */
+    val unified: Boolean get() = j.optString("server_group").trim().lowercase() == Servers.AUTO
 
     /** False while the backend URL is empty or still the template placeholder; the app then works from baked servers. */
     val hasBackend: Boolean get() {

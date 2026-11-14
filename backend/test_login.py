@@ -56,7 +56,7 @@ class LoginTests(unittest.TestCase):
         g.assert_called_once_with("user1", True)
 
     def test_other_products_are_s1s7(self):
-        for pid in ("11", "7", 11, None):
+        for pid in ("11", "7", 11):
             login.reset()
             with mock.patch.object(gateway, "user", return_value=rec(pid)):
                 r = self.post("user1", PANEL_PW)
@@ -190,6 +190,32 @@ class LoginTests(unittest.TestCase):
             j = self.post("user1", PANEL_PW).json()
         self.assertEqual(j["status"], "منقضی"); self.assertTrue(j["expired"]); self.assertEqual(j["remaining_days"], 0)
         self.assertEqual(j["status_badges"], ["منقضی"]); self.assertEqual(j["group"], "s1s7")
+
+    def test_unknown_product_has_no_group(self):
+        for i, pid in enumerate((None, "", [])):
+            login.reset()
+            with mock.patch.object(gateway, "user", return_value=rec(pid, username="fresh%d" % i)):
+                j = self.post("fresh%d" % i, PANEL_PW).json()
+            self.assertEqual(j["group"], "", pid); self.assertEqual(j["product_id"], "", pid)
+            self.assertNotIn("group_cached", j)
+
+    def test_null_product_keeps_last_known_group(self):
+        with mock.patch.object(gateway, "user", return_value=rec("19", username="keep1")):
+            self.assertEqual(self.post("keep1", PANEL_PW).json()["group"], "mr")
+        login.reset()
+        with mock.patch.object(gateway, "user", return_value=rec(None, username="keep1")):
+            j = self.post("keep1", PANEL_PW).json()
+        self.assertEqual((j["group"], j["product_id"], j["group_cached"]), ("mr", "19", True))
+        self.assertFalse(any("keep1" in str(v) for v in main.db.all_settings()), "username not stored in clear")
+
+    def test_product_lists_and_wireguard(self):
+        cases = {("19",): ("19", "mr"), ("19", "11"): ("19", "mr"), ("11", "19"): ("11", "s1s7"),
+                 ("59", "19"): ("19", "mr"), ("59", "61"): ("59", "wireguard"), ("73",): ("73", "wireguard"),
+                 ("12",): ("12", "s1s7"), ("50", "19"): ("50", "s1s7")}
+        for ids, want in cases.items():
+            self.assertEqual(login.resolve_product(list(ids)), want, ids)
+        self.assertEqual(login.resolve_product("59"), ("59", "wireguard"))
+        self.assertEqual(login.resolve_product(19), ("19", "mr"))
 
     def test_product_id_list(self):
         with mock.patch.object(gateway, "user", return_value=rec(["19"])):

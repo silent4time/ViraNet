@@ -178,10 +178,14 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     }
 
     /** Saves a backend-confirmed pair; if the keystore refuses, it stays in memory for this run only. */
-    private fun remember(name: String, secret: String) {
-        creds = CredStore.Creds(name, secret)
-        if (!CredStore.save(this, name, secret)) toast(Login.MSG_NOT_SAVED)
+    private fun remember(name: String, secret: String, acc: JSONObject? = null) {
+        val g = Servers.accountGroup(acc) ?: creds?.takeIf { it.user == name }?.group ?: ""
+        creds = CredStore.Creds(name, secret, g)
+        if (!CredStore.save(this, name, secret, g)) toast(Login.MSG_NOT_SAVED)
     }
+
+    /** Unified build: a confirmed login whose reply has no known server group is not accepted (no servers to show). */
+    private fun unknownGroup(acc: JSONObject) = Config.unified && Servers.accountGroup(acc) == null
 
     /** Everything that identifies the account on this phone: saved credentials, keystore key, cached account. */
     private fun wipeSession() {
@@ -349,9 +353,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             val name = Login.normalizeUser(user.text.toString()); val secret = Login.normalizePass(pass.text.toString())
             Login.inputProblem(name, secret)?.let { err.text = it; errRow.visibility = View.VISIBLE; return }
             // Same username/password as the last backend-confirmed login: open the dashboard now, verify in background.
-            Login.quickAccount(prefs.getString("cred", null), prefs.getString("last_account", null), name, secret)?.let { a ->
+            Login.quickAccount(prefs.getString("cred", null), prefs.getString("last_account", null), name, secret)?.takeIf { !unknownGroup(it) }?.let { a ->
                 val confirmed = a.optString("username").trim().ifBlank { name }
-                remember(confirmed, secret); prefs.edit().putString("cache", a.toString()).remove("acct_rejected").apply()
+                remember(confirmed, secret, a); prefs.edit().putString("cache", a.toString()).remove("acct_rejected").apply()
                 account = a; showHome(); refresh(); return
             }
             go.isEnabled = false; go.text = Login.MSG_CHECKING; go.alpha = 0.85f; errRow.visibility = View.GONE
@@ -360,10 +364,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 val r = Login.attempt(name, secret)
                 ui.post {
                     when (r) {
-                        is Login.Outcome.Ok -> {
+                        is Login.Outcome.Ok -> if (unknownGroup(r.account)) {
+                            err.text = if (Servers.isWireGuard(r.account)) Login.MSG_WIREGUARD else Login.MSG_UNKNOWN_GROUP; errRow.visibility = View.VISIBLE; checking.visibility = View.GONE
+                            go.isEnabled = true; go.text = "ورود"; go.alpha = 1f
+                        } else {
                             // The VPN server gets the username exactly as the backend confirmed it.
                             val confirmed = r.account.optString("username").trim().ifBlank { name }
-                            remember(confirmed, secret)
+                            remember(confirmed, secret, r.account)
                             prefs.edit().putString("cache", r.account.toString()).remove("acct_rejected")
                                 .putString("cred", Login.credKey(name, secret)).putString("last_account", r.account.toString()).apply()
                             account = r.account; showHome()
@@ -412,6 +419,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             } catch (_: Exception) { null }
             if (r != null) ui.post {
                 if (creds != c) return@post
+                // The saved group follows the backend; an unknown group in a later reply keeps the last known one.
+                Servers.accountGroup(r)?.let { g -> if (g != c.group) remember(c.user, c.pass, r) }
                 prefs.edit().putString("cache", r.toString()).putString("last_account", r.toString()).remove("acct_rejected").apply()
                 account = r
                 if (screen == "home") renderHome()
@@ -419,7 +428,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
     }
 
-    private fun servers(): JSONArray = Servers.rowsFor(this, account)
+    private fun servers(): JSONArray = Servers.rowsFor(this, account, creds?.group)
+    /** Unified build without a known group for this account: no servers, a clear message instead. */
+    private fun groupUnknown() = Config.unified && Servers.groupForAccount(account, creds?.group) == null
     private fun rowById(s: JSONArray, id: Int): JSONObject? {
         for (i in 0 until s.length()) { val r = s.optJSONObject(i) ?: continue; if (r.optInt("id") == id) return r }
         return null
@@ -600,8 +611,14 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val sv = u.card(20f, 16)
         serversCard = sv
         sv.addView(u.text("سرورها", 16f, true, P.ink))
-        sv.addView(u.text("فقط سرورهای همین نسخه نمایش داده می‌شوند.", 12.5f, false, P.muted).apply { setPaddingRelative(0, 0, 0, dp(8)) })
-        if (list.length() == 0) sv.addView(u.text("سروری برای این نسخه ثبت نشده است.", 14f, false, P.danger))
+        sv.addView(u.text(if (Config.unified) "فقط سرورهای مربوط به حساب شما نمایش داده می‌شوند." else "فقط سرورهای همین نسخه نمایش داده می‌شوند.",
+            12.5f, false, P.muted).apply { setPaddingRelative(0, 0, 0, dp(8)) })
+        if (groupUnknown()) {
+            val wg = Servers.isWireGuard(account)
+            sv.addView(u.text(if (wg) Login.MSG_WIREGUARD_TITLE else Login.MSG_UNKNOWN_GROUP_TITLE, 15f, true, P.danger))
+            sv.addView(u.text(if (wg) Login.MSG_WIREGUARD else Login.MSG_UNKNOWN_GROUP, 14f, false, P.ink).apply { setPaddingRelative(0, dp(4), 0, dp(10)) })
+            sv.addView(u.primary(Login.RELOGIN, P.danger) { relogin() }, lp(MATCH, WRAP))
+        } else if (list.length() == 0) sv.addView(u.text("سروری برای این نسخه ثبت نشده است.", 14f, false, P.danger))
         for (i in 0 until list.length()) {
             val s = list.optJSONObject(i) ?: continue
             val name = s.optString("name"); if (name.isBlank()) continue
@@ -1109,7 +1126,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                     when (o.optString("status")) {
                         "done" -> {
                             if (!o.isNull("password")) {
-                                remember(o.getString("username"), o.getString("password"))
+                                remember(o.getString("username"), o.getString("password"), o)
                                 info.text = "نام کاربری: " + o.getString("username") + "\nرمز عبور: " + o.getString("password") +
                                     "\nانقضا: " + Fmt.fa(o.optString("expire_at_jalali"))
                             } else info.text = "تمدید انجام شد. انقضای جدید: " + Fmt.fa(o.optString("expire_at_jalali", ""))

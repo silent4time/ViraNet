@@ -21,6 +21,11 @@ object Login {
     const val MSG_REJECTED_TITLE = "حساب شما دیگر تأیید نمی‌شود"
     const val RELOGIN = "ورود دوباره"
     const val LOGOUT = "خروج"
+    /** Unified build: the backend confirmed the password but did not say which servers belong to the account. */
+    const val MSG_UNKNOWN_GROUP = "رمز شما درست است، ولی نوع سرویس این حساب (سرورهای mr یا s1 تا s7) از سرور مدیریت مشخص نشد، پس سروری نشان داده نمی‌شود. لطفاً با پشتیبانی viranet تماس بگیرید."
+    const val MSG_UNKNOWN_GROUP_TITLE = "سرورهای این حساب مشخص نیست"
+    const val MSG_WIREGUARD = "این حساب سرویس WireGuard است، نه OpenVPN. برنامهٔ viranet فقط سرویس‌های OpenVPN را وصل می‌کند؛ برای WireGuard از برنامهٔ WireGuard استفاده کنید یا با پشتیبانی تماس بگیرید."
+    const val MSG_WIREGUARD_TITLE = "سرویس WireGuard با viranet کار نمی‌کند"
     const val LOGOUT_TITLE = "خروج از حساب؟"
     const val LOGOUT_BODY = "اگر وصل باشید اتصال قطع می‌شود و نام کاربری و رمز ذخیره‌شده از این گوشی پاک می‌شود. برای استفادهٔ دوباره باید دوباره وارد شوید."
 

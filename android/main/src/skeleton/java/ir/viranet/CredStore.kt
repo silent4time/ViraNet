@@ -21,8 +21,9 @@ import javax.crypto.spec.GCMParameterSpec
  * [Loaded.Broken], the caller wipes it and shows the login screen.
  */
 object CredStore {
-    data class Creds(val user: String, val pass: String) {
-        override fun toString() = "Creds(user=$user, pass=***)"
+    /** [group]: server group of the account from the last backend-confirmed login ("mr"/"s1s7"), "" if unknown. */
+    data class Creds(val user: String, val pass: String, val group: String = "") {
+        override fun toString() = "Creds(user=$user, pass=***, group=$group)"
     }
 
     sealed class Loaded {
@@ -50,8 +51,8 @@ object CredStore {
     fun has(c: Context) = sp(c).contains(BLOB)
 
     /** Saves the pair; false when the keystore refused (the caller keeps it in memory for this run only). */
-    fun save(c: Context, user: String, pass: String): Boolean = try {
-        val plain = JSONObject().put("u", user).put("p", pass).toString().toByteArray(Charsets.UTF_8)
+    fun save(c: Context, user: String, pass: String, group: String = ""): Boolean = try {
+        val plain = JSONObject().put("u", user).put("p", pass).put("g", group).toString().toByteArray(Charsets.UTF_8)
         val blob = byteArrayOf(VERSION) + crypto.encrypt(plain)
         sp(c).edit().putString(BLOB, Base64.encodeToString(blob, Base64.NO_WRAP)).commit()
     } catch (_: Exception) {
@@ -65,7 +66,7 @@ object CredStore {
             if (blob.isEmpty() || blob[0] != VERSION) return Loaded.Broken
             val j = JSONObject(String(crypto.decrypt(blob.copyOfRange(1, blob.size)), Charsets.UTF_8))
             val u = j.optString("u"); val p = j.optString("p")
-            if (u.isBlank() || p.isEmpty()) Loaded.Broken else Loaded.Ok(Creds(u, p))
+            if (u.isBlank() || p.isEmpty()) Loaded.Broken else Loaded.Ok(Creds(u, p, j.optString("g")))
         } catch (_: Exception) { Loaded.Broken }
     }
 
