@@ -121,6 +121,30 @@ class LayoutCaptureTest {
         a.previewHome(MainActivity.Phase.IDLE); capture(a, "12-home-account-rejected")
     }
 
+    /** 0.5.0 unified app: the same APK shows only the servers of the logged-in account. */
+    private fun unifiedHome(pid: String, group: String): MainActivity {
+        CredStore.crypto = TestCrypto(); CredStore.save(app, "ali.rezaei", "x", group)
+        app.getSharedPreferences("vira", Context.MODE_PRIVATE).edit()
+            .putString("cache", JSONObject().put("username", "ali.rezaei").put("product_id", pid).put("group", group)
+                .put("account_group", group).put("account_product_id", pid).put("status", "فعال")
+                .put("expire_at_jalali", "1405/09/30").put("remaining_days", 16).toString()).commit()
+        return Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
+    }
+
+    @Test fun unified050() {
+        assertTrue("debug template is unified", ir.viranet.Config.unified)
+        val mr = unifiedHome("19", "mr"); mr.previewHome(MainActivity.Phase.IDLE); capture(mr, "20-unified-mr-2-servers")
+        mr.finish(); app.getSharedPreferences("vira", Context.MODE_PRIVATE).edit().clear().commit()
+        val s = unifiedHome("11", "s1s7"); s.previewHome(MainActivity.Phase.IDLE); capture(s, "21-unified-s1s7-7-servers")
+        s.finish(); app.getSharedPreferences("vira", Context.MODE_PRIVATE).edit().clear().commit(); CredStore.clear(app)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val l = ArrayList<View>(); a.window.decorView.findViewsWithText(l, "نام کاربری", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        l.filterIsInstance<EditText>().first().setText("wg.user")
+        a.showLogin(Login.MSG_WIREGUARD, prefillUser = "wg.user")
+        capture(a, "22-unified-wireguard-refused")
+        assertTrue(a.window.decorView.findViewsWithTextList(Login.MSG_WIREGUARD))
+    }
+
     private fun View.findViewsWithTextList(t: String): Boolean {
         val l = ArrayList<View>(); findViewsWithText(l, t, View.FIND_VIEWS_WITH_TEXT); return l.isNotEmpty()
     }
