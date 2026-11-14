@@ -66,6 +66,10 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private var pending: List<String>? = null
     private var attempts: List<String> = emptyList()
     private var attemptAt = 0
+    /** "Server did not answer" restarts (server_poll / connection-failed) seen in the current attempt. */
+    private var unreachableHits = 0
+    private var remotesInAttempt = 1
+    private var serversCard: View? = null
     private var account: JSONObject = JSONObject()
 
     // Traffic
@@ -232,7 +236,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             typeface = font; textSize = 16f; setTextColor(P.ink); background = null
             setPaddingRelative(dp(10), dp(12), dp(10), dp(12)); isSingleLine = true
             inputType = if (pass) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                // Username: no auto-capitalization, no autocorrect/suggestions (visible-password variation is honoured by
+                // keyboards that ignore NO_SUGGESTIONS); the app lowercases and converts Persian digits anyway.
+                else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             contentDescription = label
             setOnFocusChangeListener { _, f ->
@@ -289,8 +295,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val (userBox, user) = field("نام کاربری", R.drawable.vn_ic_user, false)
         val (passBox, pass) = field("رمز عبور", R.drawable.vn_ic_lock, true)
         user.setText(prefs.getString("user", "")); pass.setText(prefs.getString("pass", ""))
-        user.imeOptions = EditorInfo.IME_ACTION_NEXT
-        pass.imeOptions = EditorInfo.IME_ACTION_DONE
+        user.imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_FORCE_ASCII
+        pass.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_FORCE_ASCII
         card.addView(userBox, lp(MATCH, WRAP)); u.gap(card, 14)
         card.addView(passBox, lp(MATCH, WRAP))
         val errRow = LinearLayout(this).apply {
@@ -309,7 +315,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val checking = u.text(Login.MSG_CHECKING_HINT, 13f, false, P.muted).apply { gravity = Gravity.CENTER; visibility = View.GONE; setPaddingRelative(0, dp(8), 0, 0) }
         card.addView(checking, lp(MATCH, WRAP))
         fun submit() {
-            val name = user.text.toString().trim(); val secret = pass.text.toString()
+            val name = Login.normalizeUser(user.text.toString()); val secret = Login.normalizePass(pass.text.toString())
             Login.inputProblem(name, secret)?.let { err.text = it; errRow.visibility = View.VISIBLE; return }
             go.isEnabled = false; go.text = Login.MSG_CHECKING; go.alpha = 0.85f; errRow.visibility = View.GONE
             checking.visibility = View.VISIBLE
@@ -318,7 +324,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 ui.post {
                     when (r) {
                         is Login.Outcome.Ok -> {
-                            prefs.edit().putString("user", name).putString("pass", secret).putString("cache", r.account.toString()).apply()
+                            // The VPN server gets the username exactly as the backend confirmed it.
+                            val confirmed = r.account.optString("username").trim().ifBlank { name }
+                            prefs.edit().putString("user", confirmed).putString("pass", secret).putString("cache", r.account.toString()).apply()
                             account = r.account; showHome()
                         }
                         is Login.Outcome.Rejected -> {
@@ -476,7 +484,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             head.addView(u.icon(R.drawable.vn_ic_alert, P.danger, 22))
             head.addView(u.text(ConnectText.headline(failKind!!), 15.5f, true, P.danger).apply { setPaddingRelative(dp(8), 0, 0, 0) })
             box.addView(head)
-            box.addView(u.text(ConnectText.failure(failKind!!), 14f, false, P.ink).apply { setPaddingRelative(0, dp(6), 0, 0) })
+            val why = if (failKind == Fail.WRONG_VERSION) ConnectText.wrongVersion(account.optString("group"), Config.serverGroup) else ConnectText.failure(failKind!!)
+            box.addView(u.text(why, 14f, false, P.ink).apply { setPaddingRelative(0, dp(6), 0, 0) })
             failDetail?.takeIf { it.isNotBlank() }?.let {
                 box.addView(u.text("جزئیات فنی", 12f, true, P.muted).apply { setPaddingRelative(0, dp(10), 0, dp(2)) })
                 box.addView(TextView(this).apply {
@@ -484,6 +493,10 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                     textDirection = View.TEXT_DIRECTION_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                     setTextIsSelectable(true)
                 })
+            }
+            if (ConnectText.suggestsOtherServer(failKind!!)) {
+                box.addView(u.secondary("انتخاب سرور دیگر") { showServerList() }.apply { contentDescription = "انتخاب سرور دیگر" },
+                    lp(MATCH, WRAP).apply { topMargin = dp(12) })
             }
             col.addView(box, lp(MATCH, WRAP))
         }
@@ -530,6 +543,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         // Servers
         u.gap(col, 12)
         val sv = u.card(20f, 16)
+        serversCard = sv
         sv.addView(u.text("سرورها", 16f, true, P.ink))
         sv.addView(u.text("فقط سرورهای همین نسخه نمایش داده می‌شوند.", 12.5f, false, P.muted).apply { setPaddingRelative(0, 0, 0, dp(8)) })
         if (list.length() == 0) sv.addView(u.text("سروری برای این نسخه ثبت نشده است.", 14f, false, P.danger))
@@ -570,11 +584,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             val parts = ArrayList<String>()
             if (status.isNotBlank()) parts.add("اشتراک: $status")
             if (expire.isNotBlank()) parts.add("انقضا: " + Fmt.fa(expire))
+            account.optJSONArray("status_badges")?.let { b -> (0 until b.length()).map { b.optString(it).trim() }.filter { it.isNotEmpty() && it != status }.forEach { parts.add(it) } }
             acc.addView(u.text(parts.joinToString("  ·  "), 14f, false, if (status == "فعال") P.teal else P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
         }
         val backendGroup = account.optString("group")
         if (!account.optBoolean("offline") && backendGroup.isNotBlank() && !Servers.backendMatches(backendGroup, Config.serverGroup))
-            acc.addView(u.text("این حساب برای گروه دیگری از سرورهاست و ممکن است با این نسخه وصل نشود.", 13f, false, P.danger).apply { setPaddingRelative(0, dp(6), 0, 0) })
+            acc.addView(u.text(ConnectText.wrongVersion(backendGroup, Config.serverGroup), 13.5f, true, P.danger).apply { setPaddingRelative(0, dp(6), 0, 0) })
         u.gap(acc, 12)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(u.secondary("تمدید اشتراک") { showBuy("renew") }, lp(0, WRAP, 1f))
@@ -635,6 +650,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
     }
 
+    /** Scrolls the home screen to the server list (from the "server unreachable" card). */
+    internal fun showServerList() {
+        val sc = homeScroll ?: return; val card = serversCard ?: return
+        sc.post { sc.smoothScrollTo(0, (card.top - dp(8)).coerceAtLeast(0)) }
+    }
+
     private fun cancelTimers() {
         ui.removeCallbacks(watchdog); ui.removeCallbacks(fallback); ui.removeCallbacks(exitCheck); ui.removeCallbacks(stopSettle)
     }
@@ -681,6 +702,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val wait = lastStopAt + STOP_SETTLE_MS - SystemClock.elapsedRealtime()
         if (lastStopAt > 0 && wait > 0) { ui.postDelayed({ startAttempt() }, wait); return }
         val ovpn = attempts.getOrNull(attemptAt) ?: return
+        unreachableHits = 0
+        remotesInAttempt = OvpnMerge.remotesOf(ovpn).size.coerceAtLeast(1)
         try {
             Vpn.start(this, activeName ?: "viranet", ovpn, prefs.getString("user", "") ?: "", prefs.getString("pass", "") ?: "")
         } catch (e: Vpn.StartError) {
@@ -724,10 +747,19 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         return anyError
     }
 
+    /** A plain server rejection after a backend-confirmed login: use the account state from the login reply. */
+    private fun refineAuth(kind: Fail): Fail {
+        val h = Login.hints(account)
+        val g = account.optString("group")
+        if (kind == Fail.AUTH && g.isNotBlank() && !Servers.backendMatches(g, Config.serverGroup)) return Fail.WRONG_VERSION
+        return ConnectText.refineAuth(kind, Login.isConfirmedSession(account), h.expired, h.inactive)
+    }
+
     internal fun fail(kind: Fail, detail: String? = null) {
         cancelTimers()
         val log = recentLogLine()
-        val refined = if (kind == Fail.TIMEOUT || kind == Fail.EXITED) ConnectText.classify(log) ?: kind else kind
+        val classified = if (kind == Fail.TIMEOUT || kind == Fail.EXITED) ConnectText.classify(log) ?: kind else kind
+        val refined = refineAuth(classified)
         val running = phase == Phase.CONNECTING && kind != Fail.PERMISSION && kind != Fail.NO_PROFILE && kind != Fail.NO_CREDENTIALS
         if (running) { Vpn.stop(this); lastStopAt = SystemClock.elapsedRealtime() }
         failKind = refined
@@ -771,9 +803,11 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                     if (screen == "home") renderHome()
                 } else paintMetrics()
             }
-            // ics-openvpn reports a rejected key password as AUTH_FAILED with "Private Key" in the message.
+            // ics-openvpn reports a rejected key password as AUTH_FAILED with "Private Key" in the message, and a
+            // server rejection as "Auth ['<server reason>']" (e.g. MikroTik "user X is already active").
             ConnectionStatus.LEVEL_AUTH_FAILED -> if (phase == Phase.CONNECTING || phase == Phase.CONNECTED)
-                fail(if (log?.contains("Private Key", ignoreCase = true) == true) Fail.KEY else Fail.AUTH)
+                fail(if (log?.contains("Private Key", ignoreCase = true) == true) Fail.KEY else ConnectText.authReason(log),
+                    log?.takeIf { it.isNotBlank() }?.let { "AUTH_FAILED: $it" })
             ConnectionStatus.LEVEL_WAITING_FOR_USER_INPUT -> if (phase == Phase.CONNECTING) fail(Fail.PERMISSION)
             ConnectionStatus.LEVEL_NOTCONNECTED -> when (phase) {
                 Phase.STOPPING -> { cancelTimers(); phase = Phase.IDLE; if (screen == "home") renderHome() }
@@ -787,6 +821,16 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             }
             else -> if (phase == Phase.CONNECTING) {
                 ui.removeCallbacks(exitCheck)
+                // OpenVPN restarts with "server_poll" (UDP: no answer within connect-timeout) or "connection-failed"
+                // (TCP connect timed out / refused). Once every remote of this attempt failed, the server is down.
+                if (state.equals("RECONNECTING", true) && ConnectText.classify(log) == Fail.UNREACHABLE) {
+                    unreachableHits++
+                    if (unreachableHits >= remotesInAttempt) {
+                        if (attempts.size > 1 && attemptAt < attempts.size - 1) nextAttempt()
+                        else fail(Fail.UNREACHABLE, recentLogLine() ?: log?.substringBefore(",,")?.let { "RECONNECTING: $it" })
+                        return
+                    }
+                }
                 progressState = state
                 detailView?.text = detailText()
             }

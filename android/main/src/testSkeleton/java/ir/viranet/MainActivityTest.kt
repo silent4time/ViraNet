@@ -228,14 +228,64 @@ class MainActivityTest {
         assertTrue(all(a).contains("قطع اتصال"))
     }
 
-    @Test fun authFailureIsExplained() {
+    @Test fun plainRejectionAfterConfirmedLoginMentionsConcurrentUseOrInactiveService() {
         val a = loggedIn()
         byDesc(a, "اتصال").performClick(); idle()
-        a.onVpnState("AUTH_FAILED", "", ConnectionStatus.LEVEL_AUTH_FAILED)
-        assertEquals(MainActivity.Phase.FAILED, a.phase); assertEquals(Fail.AUTH, a.failKind)
+        a.onVpnState("AUTH_FAILED", "Auth [' user user1 authentication failed']", ConnectionStatus.LEVEL_AUTH_FAILED)
+        assertEquals(MainActivity.Phase.FAILED, a.phase); assertEquals(Fail.REJECTED, a.failKind)
         val t = all(a)
-        assertTrue(t.contains(ConnectText.headline(Fail.AUTH))); assertTrue(t.contains(ConnectText.failure(Fail.AUTH)))
+        assertTrue(t.contains(ConnectText.headline(Fail.REJECTED))); assertTrue(t.contains(ConnectText.failure(Fail.REJECTED)))
         assertTrue(t.contains("اتصال"))
+    }
+
+    @Test fun alreadyActiveIsConcurrentLimit() {
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("AUTH_FAILED", "Auth [' user user1 is already active']", ConnectionStatus.LEVEL_AUTH_FAILED)
+        assertEquals(Fail.CONCURRENT, a.failKind)
+        assertTrue(all(a).contains(ConnectText.failure(Fail.CONCURRENT)))
+    }
+
+    @Test fun rejectionOfExpiredAccountSaysExpired() {
+        prefs.edit().putString("user", "user1").putString("pass", "p")
+            .putString("cache", JSONObject().put("group", "old").put("status", "منقضی").put("expired", true).toString()).commit()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("AUTH_FAILED", "Auth [' user user1 authentication failed']", ConnectionStatus.LEVEL_AUTH_FAILED)
+        assertEquals(Fail.EXPIRED, a.failKind)
+    }
+
+    @Test fun accountOfOtherGroupSaysWhichVersionToInstall() {
+        prefs.edit().putString("user", "user1").putString("pass", "p")
+            .putString("cache", JSONObject().put("group", "mr").put("status", "فعال").toString()).commit()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
+        val msg = ConnectText.wrongVersion("mr", "s1s7")
+        assertTrue(all(a).contains(msg))
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("AUTH_FAILED", "Auth [' user user1 authentication failed']", ConnectionStatus.LEVEL_AUTH_FAILED)
+        assertEquals(Fail.WRONG_VERSION, a.failKind)
+    }
+
+    @Test fun deadServerFailsFastWithServerListButton() {
+        val a = loggedIn()
+        // First baked s1s7 row (s1) has one TCP remote: one connection-failed restart means the server is down.
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("RECONNECTING", "connection-failed,,,,,", ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET)
+        assertEquals(MainActivity.Phase.FAILED, a.phase); assertEquals(Fail.UNREACHABLE, a.failKind)
+        val t = all(a)
+        assertTrue(t.contains(ConnectText.failure(Fail.UNREACHABLE)))
+        assertTrue(t.contains("انتخاب سرور دیگر"))
+        clickText(a, "انتخاب سرور دیگر"); idle()
+    }
+
+    @Test fun s7TriesUdpThenTcpBeforeCallingItDown() {
+        prefs.edit().putInt("sel_id", 7).commit()
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("RECONNECTING", "server_poll,,,,,", ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET)
+        assertEquals("UDP 71 failed, TCP 70 still to try", MainActivity.Phase.CONNECTING, a.phase)
+        a.onVpnState("RECONNECTING", "connection-failed,,,,,", ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET)
+        assertEquals(Fail.UNREACHABLE, a.failKind)
     }
 
     @Test fun rejectedKeyPasswordIsNotReportedAsWrongLogin() {

@@ -111,7 +111,30 @@ class ConfigLoginTest {
     }
 
     @Test fun loginWaitsLongEnoughForNvPanel() {
-        assertTrue(Api.LOGIN_READ_TIMEOUT_MS in 65_000..80_000)
+        assertTrue(Api.LOGIN_READ_TIMEOUT_MS in 25_000..35_000)
+        assertFalse(Login.MSG_CHECKING_HINT.contains("دقیقه"))
+    }
+
+    @Test fun inputIsNormalizedBeforeSending() {
+        assertEquals("ali123", Login.normalizeUser("  Ali۱۲۳ "))
+        assertEquals("ali123", Login.normalizeUser("ALI١٢٣"))
+        assertEquals("ab", Login.normalizeUser("a\u200cb"))
+        assertEquals("Pa55-۲x".replace("۲", "2"), Login.normalizePass("Pa۵۵-۲x"))
+        assertEquals(" keep Case ", Login.normalizePass(" keep Case \n"))
+        cfg("https://panel.viranet.test")
+        var sent: Pair<String, String>? = null
+        Login.attempt(" Ali۱۲ ", "۱۲۳") { u, p -> sent = u to p; JSONObject().put("ok", true) }
+        assertEquals("ali12" to "123", sent)
+    }
+
+    @Test fun accountHintsReadExpiredStatusAndBadges() {
+        assertEquals(Login.Hints(true, false), Login.hints(JSONObject().put("expired", true)))
+        assertEquals(Login.Hints(false, false), Login.hints(JSONObject().put("expired", false).put("remaining_days", 0)))
+        assertEquals(Login.Hints(true, false), Login.hints(JSONObject().put("remaining_days", -2)))
+        assertEquals(Login.Hints(false, false), Login.hints(JSONObject().put("status", "فعال").put("remaining_days", 12)))
+        assertEquals(Login.Hints(false, true), Login.hints(JSONObject().put("status", "غیرفعال")))
+        assertEquals(Login.Hints(true, false), Login.hints(JSONObject().put("status", "active").put("status_badges", org.json.JSONArray().put("منقضی شده"))))
+        assertEquals(Login.Hints(false, false), Login.hints(null))
     }
 
     @Test fun emptyInputIsExplained() {

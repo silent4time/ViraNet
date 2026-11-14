@@ -15,7 +15,22 @@ object Login {
     const val MSG_NO_BACKEND = "ورود در این نسخه فعال نیست، چون نشانی سرور مدیریت تنظیم نشده است. نسخهٔ درست را از پشتیبانی viranet بگیرید."
     /** Shown on the button while the backend checks the password with the panel (can take up to about a minute). */
     const val MSG_CHECKING = "در حال بررسی رمز با سرور…"
-    const val MSG_CHECKING_HINT = "بررسی حساب ممکن است تا یک دقیقه طول بکشد. لطفاً صبر کنید."
+    const val MSG_CHECKING_HINT = "بررسی حساب معمولاً چند ثانیه طول می‌کشد."
+
+    private const val FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
+    private const val AR_DIGITS = "٠١٢٣٤٥٦٧٨٩"
+    /** Persian and Arabic-Indic digits to ASCII (the panel stores ASCII digits). */
+    fun asciiDigits(t: String): String = buildString(t.length) {
+        for (ch in t) {
+            val i = FA_DIGITS.indexOf(ch).takeIf { it >= 0 } ?: AR_DIGITS.indexOf(ch)
+            append(if (i >= 0) '0' + i else ch)
+        }
+    }
+    /** Username as sent to the backend: trimmed, inner spaces/ZWNJ removed, ASCII digits, lowercase. */
+    fun normalizeUser(u: String): String =
+        asciiDigits(u).replace(Regex("[\\s\\u200c\\u200f\\u200e\\u00a0]+"), "").lowercase(java.util.Locale.ROOT)
+    /** Password as sent: only digits converted (and stray line ends removed); everything else is kept as typed. */
+    fun normalizePass(p: String): String = asciiDigits(p).trimEnd('\n', '\r')
 
     fun inputProblem(user: String, pass: String): String? = when {
         user.isBlank() && pass.isEmpty() -> "نام کاربری و رمز عبور را وارد کنید."
@@ -46,7 +61,7 @@ object Login {
         inputProblem(user, pass)?.let { return Outcome.Rejected(it) }
         if (!Config.hasBackend) return Outcome.Rejected(MSG_NO_BACKEND)
         return try {
-            val r = call(user.trim(), pass)
+            val r = call(normalizeUser(user), normalizePass(pass))
             r.remove("offline")
             Outcome.Ok(r, false)
         } catch (e: ApiError) {
@@ -54,5 +69,22 @@ object Login {
         } catch (e: Exception) {
             Outcome.Rejected(MSG_UNREACHABLE)
         }
+    }
+
+    /** What the backend login reply says about the account (fields: expired, remaining_days, status). */
+    data class Hints(val expired: Boolean, val inactive: Boolean)
+
+    fun hints(account: JSONObject?): Hints {
+        if (account == null) return Hints(false, false)
+        val badges = account.optJSONArray("status_badges")
+        val st = (listOf(account.optString("status")) + (0 until (badges?.length() ?: 0)).map { badges!!.optString(it) })
+            .joinToString(" ").trim().lowercase()
+        val inactive = listOf("غیرفعال", "غیر فعال", "مسدود", "disable", "inactive", "suspend", "block").any { it in st }
+        val days = account.opt("remaining_days")?.toString()?.trim()?.toDoubleOrNull()
+        // "expired" from the backend wins; remaining_days is only used when it is missing (0 may mean "ends today").
+        val flag = if (account.has("expired")) account.optBoolean("expired", false) else days != null && days < 0
+        val expired = flag ||
+            listOf("منقضی", "expire", "پایان").any { it in st }
+        return Hints(expired, inactive)
     }
 }

@@ -73,6 +73,8 @@ class BakedProfileTest {
             assertEquals("$label checkProfile", R.string.no_error_found, p.checkProfile(ctx))
             Vpn.validate(ctx, p) // does not throw
             assertTrue(label, p.mConnections.isNotEmpty() && p.mConnections.all { it.mServerName.endsWith(".novinland.xyz") })
+            assertTrue("$label fails fast on a dead server", p.mConnections.all { it.mConnectTimeout == OvpnMerge.PER_REMOTE_TIMEOUT })
+            assertTrue(label, p.getConfigFile(ctx, false).contains("connect-timeout  15"))
         }
     }
 

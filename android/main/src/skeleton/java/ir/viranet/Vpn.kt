@@ -44,6 +44,9 @@ object Vpn {
             p.mKeyPassword = keyPassphrase
         }
         keepProfileCipher(p)
+        // Fail fast on a dead server: OpenVPN's connect-timeout (= server-poll-timeout) covers the TCP connect and,
+        // for UDP, the wait for the first server packet. Its default is 120 s; each transport gets 15 s here.
+        for (c in p.mConnections) if (c.mConnectTimeout <= 0) c.mConnectTimeout = OvpnMerge.PER_REMOTE_TIMEOUT
         return p
     }
 
