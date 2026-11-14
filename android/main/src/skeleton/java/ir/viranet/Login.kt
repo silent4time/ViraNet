@@ -16,6 +16,13 @@ object Login {
     /** Shown on the button while the backend checks the password with the panel (can take up to about a minute). */
     const val MSG_CHECKING = "در حال بررسی رمز با سرور…"
     const val MSG_CHECKING_HINT = "بررسی حساب معمولاً چند ثانیه طول می‌کشد."
+    const val MSG_STORE_BROKEN = "اطلاعات ورود ذخیره‌شده روی این گوشی دیگر باز نمی‌شود (مثلاً بعد از انتقال به گوشی دیگر یا بازنشانی امنیتی گوشی). لطفاً یک بار دیگر وارد شوید."
+    const val MSG_NOT_SAVED = "ورود انجام شد، ولی ذخیرهٔ امن رمز روی این گوشی ممکن نشد؛ دفعهٔ بعد که برنامه را باز کنید باید دوباره وارد شوید."
+    const val MSG_REJECTED_TITLE = "حساب شما دیگر تأیید نمی‌شود"
+    const val RELOGIN = "ورود دوباره"
+    const val LOGOUT = "خروج"
+    const val LOGOUT_TITLE = "خروج از حساب؟"
+    const val LOGOUT_BODY = "اگر وصل باشید اتصال قطع می‌شود و نام کاربری و رمز ذخیره‌شده از این گوشی پاک می‌شود. برای استفادهٔ دوباره باید دوباره وارد شوید."
 
     private const val FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
     private const val AR_DIGITS = "٠١٢٣٤٥٦٧٨٩"
@@ -44,6 +51,12 @@ object Login {
 
     /** A cached session is kept only when it came from a backend-confirmed login (not an old offline account). */
     fun isConfirmedSession(cache: JSONObject): Boolean = cache.length() > 0 && !cache.optBoolean("offline")
+
+    /**
+     * The backend definitely refused the saved pair (wrong password / account not allowed). Anything else —
+     * unreachable, timeout, 5xx, 409 ambiguous, 429 rate limit — is no answer about the account.
+     */
+    fun definiteReject(e: ApiError): Boolean = e.code == 401 || e.code == 403
 
     /** Message for a backend answer to POST /api/login that is not a success. */
     fun rejection(e: ApiError): String = when {

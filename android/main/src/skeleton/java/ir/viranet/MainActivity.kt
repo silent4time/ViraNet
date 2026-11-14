@@ -71,6 +71,10 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private var remotesInAttempt = 1
     private var serversCard: View? = null
     private var account: JSONObject = JSONObject()
+    /** Saved account username/password (decrypted from [CredStore] once at start); null = logged out. */
+    private var creds: CredStore.Creds? = null
+    private fun user() = creds?.user ?: ""
+    private fun pass() = creds?.pass ?: ""
 
     // Traffic
     private var sampleIn = -1L
@@ -114,7 +118,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         selectedId = prefs.getInt("sel_id", -1)
         activeName = prefs.getString("active_name", null)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
-        if (loggedIn()) { account = cached(); showHome(); refresh() } else showLogin()
+        route()
 
         if (Config.hasBackend) thread {
             val up = try { Updater.check(this) } catch (_: Exception) { null }
@@ -156,8 +160,35 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
     }
 
-    /** Only a session confirmed by the backend before is reused; an old 0.4.4 offline account must log in again. */
-    private fun loggedIn() = prefs.contains("user") && prefs.contains("pass") && prefs.contains("cache") && Login.isConfirmedSession(cached())
+    /**
+     * Start screen: saved credentials + a backend-confirmed account open the connect screen directly (no login),
+     * until the user taps «خروج». A blob the keystore can no longer open is wiped and the login screen explains why.
+     * An old 0.4.4 offline account must log in again.
+     */
+    internal fun route() {
+        CredStore.migrateLegacy(this, prefs)
+        when (val l = CredStore.load(this)) {
+            is CredStore.Loaded.Ok -> {
+                creds = l.creds
+                if (Login.isConfirmedSession(cached())) { account = cached(); showHome(); refresh() } else showLogin(prefillUser = l.creds.user)
+            }
+            CredStore.Loaded.Broken -> { wipeSession(); showLogin(Login.MSG_STORE_BROKEN) }
+            CredStore.Loaded.None -> showLogin()
+        }
+    }
+
+    /** Saves a backend-confirmed pair; if the keystore refuses, it stays in memory for this run only. */
+    private fun remember(name: String, secret: String) {
+        creds = CredStore.Creds(name, secret)
+        if (!CredStore.save(this, name, secret)) toast(Login.MSG_NOT_SAVED)
+    }
+
+    /** Everything that identifies the account on this phone: saved credentials, keystore key, cached account. */
+    private fun wipeSession() {
+        CredStore.clear(this); creds = null; account = JSONObject()
+        prefs.edit().remove("user").remove("pass").remove("cache").remove("cred").remove("last_account")
+            .remove("acct_rejected").remove("active_name").commit()
+    }
     private fun cached(): JSONObject = try { JSONObject(prefs.getString("cache", "{}")!!) } catch (_: Exception) { JSONObject() }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
     private fun dp(v: Int) = u.dp(v)
@@ -270,7 +301,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         return wrap to edit
     }
 
-    internal fun showLogin(message: String? = null) {
+    internal fun showLogin(message: String? = null, prefillUser: String? = null) {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(P.paper) }
 
         val hero = LinearLayout(this).apply {
@@ -294,7 +325,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         u.gap(card, 20)
         val (userBox, user) = field("نام کاربری", R.drawable.vn_ic_user, false)
         val (passBox, pass) = field("رمز عبور", R.drawable.vn_ic_lock, true)
-        user.setText(prefs.getString("user", "")); pass.setText(prefs.getString("pass", ""))
+        user.setText(prefillUser ?: "")
         user.imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_FORCE_ASCII
         pass.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_FORCE_ASCII
         card.addView(userBox, lp(MATCH, WRAP)); u.gap(card, 14)
@@ -320,7 +351,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             // Same username/password as the last backend-confirmed login: open the dashboard now, verify in background.
             Login.quickAccount(prefs.getString("cred", null), prefs.getString("last_account", null), name, secret)?.let { a ->
                 val confirmed = a.optString("username").trim().ifBlank { name }
-                prefs.edit().putString("user", confirmed).putString("pass", secret).putString("cache", a.toString()).apply()
+                remember(confirmed, secret); prefs.edit().putString("cache", a.toString()).remove("acct_rejected").apply()
                 account = a; showHome(); refresh(); return
             }
             go.isEnabled = false; go.text = Login.MSG_CHECKING; go.alpha = 0.85f; errRow.visibility = View.GONE
@@ -332,7 +363,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         is Login.Outcome.Ok -> {
                             // The VPN server gets the username exactly as the backend confirmed it.
                             val confirmed = r.account.optString("username").trim().ifBlank { name }
-                            prefs.edit().putString("user", confirmed).putString("pass", secret).putString("cache", r.account.toString())
+                            remember(confirmed, secret)
+                            prefs.edit().putString("cache", r.account.toString()).remove("acct_rejected")
                                 .putString("cred", Login.credKey(name, secret)).putString("last_account", r.account.toString()).apply()
                             account = r.account; showHome()
                         }
@@ -364,20 +396,23 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     private fun refresh() {
         if (!Config.hasBackend) return
-        val name = prefs.getString("user", "") ?: ""
-        val secret = prefs.getString("pass", "") ?: ""
+        val c = creds ?: return
+        val name = c.user; val secret = c.pass
         if (name.isEmpty() || secret.isEmpty()) return
         thread {
             val r = try { Api.login(name, secret) } catch (e: ApiError) {
-                // A definite "wrong password / not allowed" from the backend ends the cached session; offline/5xx keeps it so the VPN still works.
-                if (e.code == 401 || e.code == 403) ui.post {
-                    prefs.edit().remove("cache").remove("cred").remove("last_account").apply()
-                    if (phase != Phase.CONNECTED) showLogin(Login.rejection(e))
+                // Silent background check. Offline, timeout, 5xx, 409, 429: no definite answer, the user stays on the
+                // connect screen. Only a definite 401/403 is shown there, with «ورود دوباره»; the user is never thrown out.
+                if (Login.definiteReject(e)) ui.post {
+                    if (creds != c) return@post
+                    prefs.edit().putString("acct_rejected", Login.rejection(e)).remove("cred").remove("last_account").apply()
+                    if (screen == "home") renderHome()
                 }
                 null
             } catch (_: Exception) { null }
             if (r != null) ui.post {
-                prefs.edit().putString("cache", r.toString()).putString("last_account", r.toString()).apply()
+                if (creds != c) return@post
+                prefs.edit().putString("cache", r.toString()).putString("last_account", r.toString()).remove("acct_rejected").apply()
                 account = r
                 if (screen == "home") renderHome()
             }
@@ -431,6 +466,18 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         bar.addView(Space(this), lp(0, 1, 1f))
         bar.addView(u.iconButton(R.drawable.vn_ic_info, P.muted, "درباره و به‌روزرسانی") { showAbout() })
         col.addView(bar, lp(MATCH, WRAP))
+
+        // Background check got a definite "wrong password / not allowed": explain here, offer «ورود دوباره».
+        prefs.getString("acct_rejected", null)?.takeIf { it.isNotBlank() }?.let { why ->
+            val warn = u.card(18f, 14).apply { background = u.fill(P.dangerSoft, 18f) }
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(u.icon(R.drawable.vn_ic_alert, P.danger, 22))
+            head.addView(u.text(Login.MSG_REJECTED_TITLE, 15.5f, true, P.danger).apply { setPaddingRelative(dp(8), 0, 0, 0) }, lp(0, WRAP, 1f))
+            warn.addView(head)
+            warn.addView(u.text(why, 14f, false, P.ink).apply { setPaddingRelative(0, dp(6), 0, dp(10)) })
+            warn.addView(u.primary(Login.RELOGIN, P.danger) { relogin() }, lp(MATCH, WRAP))
+            col.addView(warn, lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        }
         u.gap(col, 6)
 
         // Status + big circular button
@@ -584,7 +631,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val acc = u.card(20f, 16)
         val who = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         who.addView(u.icon(R.drawable.vn_ic_user, P.navy, 22))
-        who.addView(u.text(prefs.getString("user", "") ?: "", 16f, true, P.ink).apply { setPaddingRelative(dp(10), 0, 0, 0); textDirection = View.TEXT_DIRECTION_LTR }, lp(0, WRAP, 1f))
+        who.addView(u.text(user(), 16f, true, P.ink).apply { setPaddingRelative(dp(10), 0, 0, 0); textDirection = View.TEXT_DIRECTION_LTR }, lp(0, WRAP, 1f))
         acc.addView(who)
         val status = account.optString("status", "")
         val expire = account.optString("expire_at_jalali", "")
@@ -602,7 +649,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(u.secondary("تمدید اشتراک") { showBuy("renew") }, lp(0, WRAP, 1f))
         actions.addView(Space(this), lp(dp(10), 1))
-        actions.addView(u.link("خروج از حساب", P.muted, 14f) { logout() }, lp(0, WRAP, 1f))
+        actions.addView(logoutButton(), lp(0, WRAP, 1f))
         acc.addView(actions, lp(MATCH, WRAP))
         col.addView(acc, lp(MATCH, WRAP))
         col.addView(u.text(versionLabel(), 12f, false, P.faint).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(16), 0, 0) }, lp(MATCH, WRAP))
@@ -632,11 +679,51 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         paintMetrics()
     }
 
-    private fun logout() {
+    private fun logoutButton(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        background = u.ripple(u.outline(P.danger, 1, Color.WHITE, 14f), 0x22B3261E)
+        setPaddingRelative(dp(12), dp(10), dp(12), dp(10)); minimumHeight = dp(46)
+        isClickable = true; isFocusable = true; contentDescription = Login.LOGOUT
+        addView(u.icon(R.drawable.vn_ic_logout, P.danger, 20))
+        addView(u.text(Login.LOGOUT, 15f, true, P.danger).apply { setPaddingRelative(dp(8), 0, 0, 0) })
+        setOnClickListener { confirmLogout() }
+    }
+
+    /** «خروج» asks first: it disconnects the VPN and deletes the saved username/password from this phone. */
+    internal fun confirmLogout() {
+        val d = android.app.Dialog(this)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val box = u.card(22f, 20).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        box.addView(u.text(Login.LOGOUT_TITLE, 18f, true, P.ink))
+        u.gap(box, 8)
+        box.addView(u.text(Login.LOGOUT_BODY, 14.5f, false, P.muted))
+        u.gap(box, 18)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(u.primary(Login.LOGOUT, P.danger) { d.dismiss(); logout() }, lp(0, WRAP, 1f))
+        row.addView(Space(this), lp(dp(10), 1))
+        row.addView(u.secondary("انصراف", P.navy) { d.dismiss() }, lp(0, WRAP, 1f))
+        box.addView(row, lp(MATCH, WRAP))
+        d.setContentView(box)
+        d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        d.window?.decorView?.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        d.show()
+        d.window?.setLayout((resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    internal fun logout() {
         if (phase == Phase.CONNECTED || phase == Phase.CONNECTING) { Vpn.stop(this); lastStopAt = SystemClock.elapsedRealtime() }
         cancelTimers(); phase = Phase.IDLE; failKind = null; failDetail = null; activeName = null; resetTraffic()
-        prefs.edit().remove("cache").remove("pass").remove("active_name").apply()
+        wipeSession()
         showLogin()
+    }
+
+    /** Backend said definitely «wrong password / not allowed» in the background check: say so, offer re-login. */
+    private fun relogin() {
+        val name = user(); val why = prefs.getString("acct_rejected", null)
+        if (phase == Phase.CONNECTED || phase == Phase.CONNECTING) { Vpn.stop(this); lastStopAt = SystemClock.elapsedRealtime() }
+        cancelTimers(); phase = Phase.IDLE; failKind = null; failDetail = null; activeName = null; resetTraffic()
+        wipeSession()
+        showLogin(why, prefillUser = name)
     }
 
     // ---------------------------------------------------------------- Connect
@@ -677,7 +764,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         failKind = null; failDetail = null; progressState = null
         resetTraffic()
         if (profiles.isEmpty()) { fail(Fail.NO_PROFILE); return }
-        if ((prefs.getString("user", "") ?: "").isBlank() || (prefs.getString("pass", "") ?: "").isEmpty()) { fail(Fail.NO_CREDENTIALS); return }
+        if (user().isBlank() || pass().isEmpty()) { fail(Fail.NO_CREDENTIALS); return }
         phase = Phase.CONNECTING
         connectStartedAt = System.currentTimeMillis()
         pending = profiles
@@ -714,7 +801,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         unreachableHits = 0
         remotesInAttempt = OvpnMerge.remotesOf(ovpn).size.coerceAtLeast(1)
         try {
-            Vpn.start(this, activeName ?: "viranet", ovpn, prefs.getString("user", "") ?: "", prefs.getString("pass", "") ?: "")
+            Vpn.start(this, activeName ?: "viranet", ovpn, user(), pass())
         } catch (e: Vpn.StartError) {
             if (attemptAt < attempts.size - 1) { nextAttempt(); return }
             fail(e.kind, e.message?.takeIf { it != e.kind.name }); return
@@ -751,7 +838,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
         val head = "viranet " + (try { Updater.currentName(this) } catch (_: Exception) { "" }) + " · Android " + Build.VERSION.RELEASE + " · " + Build.MANUFACTURER + " " + Build.MODEL
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("viranet-log", Login.redact(head + "\n" + text, prefs.getString("pass", "") ?: "")))
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("viranet-log", Login.redact(head + "\n" + text, pass())))
         toast(if (items.isEmpty()) "گزارشی ثبت نشده است؛ یک بار وصل شوید و دوباره کپی کنید." else "گزارش اتصال کپی شد؛ آن را برای پشتیبانی بفرستید.")
     }
 
@@ -863,7 +950,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     // ---------------------------------------------------------------- About / purchase / order
 
-    private fun home() { if (loggedIn()) { account = cached(); showHome() } else showLogin() }
+    private fun loggedIn() = creds != null && Login.isConfirmedSession(cached())
+    private fun home() { if (loggedIn()) { account = cached(); showHome() } else showLogin(prefillUser = creds?.user) }
 
     internal fun showAbout() = subPage("درباره و به‌روزرسانی", { home() }) { c ->
         val head = u.card(20f, 20).apply { gravity = Gravity.CENTER_HORIZONTAL }
@@ -987,7 +1075,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             thread {
                 val r: Any = try {
                     Api.order(kind, group.checkedRadioButtonId, track.text.toString(), last4.text.toString(),
-                        prefs.getString("user", "") ?: "", prefs.getString("pass", "") ?: "")
+                        user(), pass())
                 } catch (e: Exception) { e.message ?: ApiError.MSG_UNREACHABLE }
                 ui.post {
                     if (r is JSONObject) {
@@ -1021,7 +1109,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                     when (o.optString("status")) {
                         "done" -> {
                             if (!o.isNull("password")) {
-                                prefs.edit().putString("user", o.getString("username")).putString("pass", o.getString("password")).apply()
+                                remember(o.getString("username"), o.getString("password"))
                                 info.text = "نام کاربری: " + o.getString("username") + "\nرمز عبور: " + o.getString("password") +
                                     "\nانقضا: " + Fmt.fa(o.optString("expire_at_jalali"))
                             } else info.text = "تمدید انجام شد. انقضای جدید: " + Fmt.fa(o.optString("expire_at_jalali", ""))

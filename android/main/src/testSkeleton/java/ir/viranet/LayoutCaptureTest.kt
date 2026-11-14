@@ -21,6 +21,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config as RConfig
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import org.json.JSONObject
 
 /**
  * Layout captures (Robolectric native rendering, not a real device) of the redesigned screens.
@@ -60,8 +61,9 @@ class LayoutCaptureTest {
     }
 
     private fun home(): MainActivity {
-        app.getSharedPreferences("vira", Context.MODE_PRIVATE).edit().putString("user", "ali.rezaei").putString("pass", "x")
-            .putString("cache", Login.offlineAccount().toString()).commit()
+        CredStore.crypto = TestCrypto(); CredStore.save(app, "ali.rezaei", "x")
+        app.getSharedPreferences("vira", Context.MODE_PRIVATE).edit()
+            .putString("cache", JSONObject().put("username", "ali.rezaei").put("group", "s1s7").put("status", "فعال").put("expire_at_jalali", "1405/09/30").toString()).commit()
         return Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
     }
 
@@ -97,6 +99,26 @@ class LayoutCaptureTest {
         while (System.currentTimeMillis() < end) { idle(); if (a.window.decorView.findViewsWithTextList(ApiError.MSG_NOT_CONFIGURED)) break; Thread.sleep(20) }
         capture(a, "08-renew-not-configured")
         a.showAbout(); capture(a, "09-about")
+    }
+
+    @Test fun persistentLogin() {
+        val a = home()
+        a.previewHome(MainActivity.Phase.IDLE); capture(a, "10-home-saved-login")
+        a.confirmLogout(); idle()
+        val d = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val dm = a.resources.displayMetrics
+        val v = d.window!!.decorView
+        v.measure(View.MeasureSpec.makeMeasureSpec((dm.widthPixels * 0.88).toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+        val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val root = a.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+        root.draw(c); c.drawColor(0x99000000.toInt())
+        c.save(); c.translate(((dm.widthPixels - v.measuredWidth) / 2).toFloat(), ((dm.heightPixels - v.measuredHeight) / 2).toFloat()); v.draw(c); c.restore()
+        save(bmp, "11-logout-confirm")
+        d.dismiss()
+        app.getSharedPreferences("vira", Context.MODE_PRIVATE).edit().putString("acct_rejected", Login.MSG_WRONG).commit()
+        a.previewHome(MainActivity.Phase.IDLE); capture(a, "12-home-account-rejected")
     }
 
     private fun View.findViewsWithTextList(t: String): Boolean {
