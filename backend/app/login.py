@@ -119,9 +119,65 @@ def _h(password):
     return hmac.new(_KEY, password.encode(), hashlib.sha256).digest()
 
 
+# NV Panel products (nvpanel, 2026-11-14). Category 4 OpenVPN/L2TP/PPTP: 19 = mr, 11 = s1..s7 (non-static IP).
+# Category 5 WireGuard is not OpenVPN and cannot use viranet. Legacy OpenVPN products still on some accounts use
+# s1..s7 like every non-19 OpenVPN product.
+WIREGUARD_PRODUCTS = {"59", "61", "66", "67", "68", "69", "73"}
+KNOWN_OPENVPN_PRODUCTS = {"11", "19"}
+LEGACY_OPENVPN_PRODUCTS = {"12", "14", "23", "32", "50"}
+GROUP_WIREGUARD = "wireguard"
+
+
+def _product_ids(product_id):
+    vals = product_id if isinstance(product_id, (list, tuple)) else [product_id]
+    return [str(v).strip() for v in vals if v is not None and str(v).strip()]
+
+
+def resolve_product(product_id):
+    """(product_id, group) for the app. product_id from the gateway is a string, a list (renew form with several
+    options) or null (not renewable / layout change). 19 alone = mr; a list uses 19 only when it is the only
+    product, else the first OpenVPN product; any other OpenVPN product = s1s7; only WireGuard products =
+    "wireguard"; nothing usable = ("", "")."""
+    ids = _product_ids(product_id)
+    if not ids:
+        return "", ""
+    ovpn = [i for i in ids if i not in WIREGUARD_PRODUCTS]
+    if not ovpn:
+        return ids[0], GROUP_WIREGUARD
+    chosen = MR_PRODUCT if set(ids) == {MR_PRODUCT} else ovpn[0]
+    if chosen not in KNOWN_OPENVPN_PRODUCTS:
+        log.info("viranet login: %s OpenVPN product %s mapped to s1s7",
+                 "legacy" if chosen in LEGACY_OPENVPN_PRODUCTS else "unlisted", chosen)
+    return chosen, ("mr" if chosen == MR_PRODUCT else "s1s7")
+
+
 def group_of(product_id):
-    """Group is decided by product_id only: 19 = mr, everything else (incl. 11) = s1s7."""
-    return "mr" if str(product_id or "").strip() == MR_PRODUCT else "s1s7"
+    """Group is decided by product_id only (see resolve_product); "" when no product is known."""
+    return resolve_product(product_id)[1]
+
+
+def _last_key(username):
+    return "last_group:" + hashlib.sha256(("viranet-lg\n" + username.lower()).encode()).hexdigest()[:32]
+
+
+def _last_known(username):
+    """Last (product_id, group) seen for this user, stored under a hash of the username (no usernames in the db)."""
+    try:
+        from . import db
+        v = db.get(_last_key(username)) or ""
+        pid, _, grp = str(v).partition(":")
+        return (pid, grp) if pid and grp in ("mr", "s1s7", GROUP_WIREGUARD) else ("", "")
+    except Exception:
+        return "", ""
+
+
+def _store_last(username, pid, grp):
+    try:
+        from . import db
+        if _last_known(username) != (pid, grp):
+            db.put(_last_key(username), pid + ":" + grp)
+    except Exception:
+        pass
 
 
 def _user_lock(username):
@@ -262,16 +318,33 @@ def verify(username, password, ip):
         return _remember(found_as, password, rec)
 
 
+def _legacy_group(product_id):
+    """Pre-0.5.0 rule, kept byte-for-byte for installed 0.4.x apps: 19 = mr, everything else = s1s7."""
+    return "mr" if str(product_id or "").strip() == MR_PRODUCT else "s1s7"
+
+
 def public(username, rec):
-    pid = rec.get("product_id")
-    if isinstance(pid, list):
-        pid = pid[0] if len(pid) == 1 else None
+    raw = rec.get("product_id")
+    legacy = raw[0] if isinstance(raw, list) and len(raw) == 1 else (None if isinstance(raw, list) else raw)
+    pid, grp = resolve_product(raw)
+    cached = False
+    if grp:
+        _store_last(username, pid, grp)
+    else:
+        # null product_id (suspended/deleted service or changed page): keep the last known group of this user.
+        pid, grp = _last_known(username)
+        cached = bool(grp)
     out = {
         "ok": True,
         "username": username,
-        "product_id": str(pid) if pid is not None else "",
+        # Unchanged for 0.4.x apps (pinned builds compare "group" with their baked pack).
+        "product_id": str(legacy) if legacy is not None else "",
+        "group": _legacy_group(legacy),
+        # 0.5.0 unified app: server-authoritative group ("mr" | "s1s7" | "wireguard" | "" = unknown).
+        "account_group": grp,
+        "account_product_id": pid,
         "product": rec.get("product"),
-        "group": group_of(pid),
+        "group_cached": True if cached else None,
         "status": rec.get("status"),
         "status_badges": rec.get("status_badges"),
         "expired": rec.get("expired"),

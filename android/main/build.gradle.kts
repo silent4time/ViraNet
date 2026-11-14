@@ -51,8 +51,8 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 410
-        versionName = "0.4.10"
+        versionCode = 500
+        versionName = "0.5.0"
         // applicationId stays ir.viravpn.app so an existing install can upgrade. viraPackage remains a read alias.
         applicationId = (project.findProperty("viranetPackage") ?: project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
         manifestPlaceholders["viraAppName"] = (project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString()
@@ -292,8 +292,9 @@ fun registerGenSwigTask(variantName: String, variantDirName: String): TaskProvid
  * backend/seed at build time. Two versions share one signing identity and applicationId:
  *   -PviranetServerGroup=mr     product 19 / new accounts: mr.novinland.xyz TCP 1370 + UDP 1360 (two connections)
  *   -PviranetServerGroup=s1s7   other products: s1..s7.novinland.xyz, s7 = one row with TCP 70 + UDP 71
- * Without the property both packs are baked and config.json pins "s1s7"; the offline builder can then pin
- * either group and drops the other pack from the APK. No token or signing material is written here.
+ * Without the property (0.5.0 default, one app for everyone) both packs are baked and config.json has
+ * server_group "auto": the app shows the pack of the account's group from the backend login reply (product 19 = mr,
+ * others = s1s7). The offline builder can still pin one group. No token or signing material is written here.
  */
 abstract class BakeViranetAssetsTask : DefaultTask() {
     @get:InputDirectory abstract val seedDir: DirectoryProperty
@@ -344,7 +345,7 @@ abstract class BakeViranetAssetsTask : DefaultTask() {
         val kp = keyPassphrase.getOrElse("")
         if (kp.isEmpty()) logger.warn("viranet: no key passphrase (-PviranetKeyPassphrase / VIRANET_OVPN_KEY_PASSPHRASE); encrypted .ovpn keys will not open in this build")
         val cfg = mapOf("backend_url" to backendUrl.get(), "app_name" to appName.get(),
-            "server_group" to pinned.ifEmpty { "s1s7" }, "key_passphrase" to kp)
+            "server_group" to pinned.ifEmpty { "auto" }, "key_passphrase" to kp)
         out.resolve("config.json").writeText(groovy.json.JsonOutput.toJson(cfg))
     }
 }
@@ -372,9 +373,9 @@ abstract class VerifyViranetApkTask : DefaultTask() {
                 throw GradleException("viranet verify: ${apk.name} backend_url is '$url' (login would not work)")
             if (cfg["key_passphrase"]?.toString().isNullOrEmpty())
                 throw GradleException("viranet verify: ${apk.name} has no .ovpn key passphrase")
-            val g = serverGroup.get().ifEmpty { "s1s7" }
+            val g = serverGroup.get().ifEmpty { "auto" }
             if (cfg["server_group"] != g) throw GradleException("viranet verify: ${apk.name} server_group ${cfg["server_group"]} != $g")
-            text("assets/servers/$g.json")
+            for (pack in if (g == "auto") listOf("mr", "s1s7") else listOf(g)) text("assets/servers/$pack.json")
             logger.lifecycle("viranet verify: ${apk.name} OK (backend $host, group $g)")
         }
     }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """viranet release audit of a finished (signed) APK. Never prints secret values, only pass/fail.
 
-usage: audit-release-apk.py <apk> <mr|s1s7> [--forbid-file F ...] [--json out.json]
+usage: audit-release-apk.py <apk> <mr|s1s7|auto>   (auto = 0.5.0 unified app with both packs) [--forbid-file F ...] [--json out.json]
 Checks: config.json (real backend URL, group, key passphrase), baked server pack (hosts/ports/protos per row),
 encrypted client keys open with the baked passphrase, tunnel-fix lines in the dex, manifest (package, version,
 label, adaptive icon, allowBackup=false, backup rules), no forbidden strings (tokens, signing passwords, NV panel
@@ -42,16 +42,19 @@ def main():
     check("config: key passphrase set", bool(kp), "set" if kp else "empty")
     names = z.namelist()
     packs = sorted(n for n in names if n.startswith("assets/servers/"))
-    check("pack: only the pinned group baked", packs == [f"assets/servers/{group}.json"], ", ".join(packs))
-    doc = json.loads(z.read(f"assets/servers/{group}.json"))
-    rows = {s["id"]: s for s in doc["servers"]}
-    exp = EXPECT[group]
-    check("pack: row count", sorted(rows) == sorted(exp), f"{len(rows)} rows")
-    keys_ok = 0; keys_total = 0
-    for n, want in exp.items():
+    want_groups = ["mr", "s1s7"] if group == "auto" else [group]
+    check("pack: baked groups", packs == [f"assets/servers/{g}.json" for g in want_groups], ", ".join(packs))
+    keys_ok = 0; keys_total = 0; all_rows = {}
+    for pg in want_groups:
+      doc = json.loads(z.read(f"assets/servers/{pg}.json"))
+      check(f"pack {pg}: format/group", doc.get("format") == "viranet-servers-v1" and doc.get("group") == pg, f"{doc.get('format')} {doc.get('group')}")
+      rows = {s["id"]: s for s in doc["servers"]}; all_rows[pg] = rows
+      exp = EXPECT[pg]
+      check(f"pack {pg}: row count", sorted(rows) == sorted(exp), f"{len(rows)} rows")
+      for n, want in exp.items():
         got = [r for o in rows.get(n, {}).get("ovpns", []) for r in remotes(o)]
         ok = len(got) == len(want) and all(g[0] == w[0] and (w[1] is None or g[1] == w[1]) and (w[2] is None or g[2] == w[2]) for g, w in zip(got, want))
-        check(f"pack: row {n} remotes", ok, "; ".join(f"{h} {p}/{pr}" for h, p, pr in got))
+        check(f"pack {pg}: row {n} remotes", ok, "; ".join(f"{h} {p}/{pr}" for h, p, pr in got))
         for o in rows.get(n, {}).get("ovpns", []):
             m = re.search(r"<key>\s*(.*?)\s*</key>", o, re.S)
             keys_total += 1
@@ -93,7 +96,9 @@ def main():
     check("manifest: allowBackup=false", re.search(r"allowBackup\(0x01010280\)=false", mf) is not None)
     check("manifest: backup + data-extraction rules", "fullBackupContent" in mf and "dataExtractionRules" in mf)
     check("manifest: launcher ir.viranet.MainActivity", "launchable-activity: name='ir.viranet.MainActivity'" in badge)
-    if jout: json.dump({"apk": os.path.basename(apk), "group": group, "results": res, "remotes": {n: [r for o in rows[n]["ovpns"] for r in remotes(o)] for n in rows}}, open(jout, "w"), ensure_ascii=False, indent=1)
+    if jout: json.dump({"apk": os.path.basename(apk), "group": group, "results": res,
+                        "remotes": {pg: {n: [r for o in rows[n]["ovpns"] for r in remotes(o)] for n in rows} for pg, rows in all_rows.items()}},
+                       open(jout, "w"), ensure_ascii=False, indent=1)
     sys.exit(0 if all(r["ok"] for r in res) else 1)
 
 main()

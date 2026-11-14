@@ -46,8 +46,8 @@ class MainActivityTest {
     @After fun done() { Config.frozen = false; Config.loadJson("{}"); CredStore.crypto = CredStore.KeystoreCrypto }
 
     /** Dummy key passphrase only; the activity keeps this config instead of the baked asset. */
-    private fun useConfig(backend: String) {
-        Config.loadJson(JSONObject().put("backend_url", backend).put("server_group", "s1s7").put("key_passphrase", "dummy-key-pass").toString())
+    private fun useConfig(backend: String, group: String = "s1s7") {
+        Config.loadJson(JSONObject().put("backend_url", backend).put("server_group", group).put("key_passphrase", "dummy-key-pass").toString())
         Config.frozen = true
     }
 
@@ -107,18 +107,20 @@ class MainActivityTest {
     }
 
     /** Local stand-in for the viranet backend: user1/right is valid; [gate] holds the reply to observe "checking". */
-    private fun backend(gate: java.util.concurrent.CountDownLatch? = null, status: Int = 0): com.sun.net.httpserver.HttpServer {
+    private fun backend(gate: java.util.concurrent.CountDownLatch? = null, status: Int = 0, reply: JSONObject? = null,
+                        group: String = "s1s7"): com.sun.net.httpserver.HttpServer {
         val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
         srv.createContext("/api/login") { ex ->
             val body = JSONObject(ex.requestBody.bufferedReader().readText())
             gate?.await(10, java.util.concurrent.TimeUnit.SECONDS)
             val ok = body.optString("username") == "user1" && body.optString("password") == "right"
             val code = if (status != 0) status else if (ok) 200 else 401
-            val out = (if (code == 200) JSONObject().put("username", "user1").put("group", "old").put("status", "فعال") else JSONObject().put("detail", "no")).toString().toByteArray()
+            val ok200 = reply ?: JSONObject().put("username", "user1").put("group", "old").put("status", "فعال")
+            val out = (if (code == 200) ok200 else JSONObject().put("detail", "no")).toString().toByteArray()
             ex.sendResponseHeaders(code, out.size.toLong()); ex.responseBody.use { it.write(out) }
         }
         srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
-        srv.start(); useConfig("http://127.0.0.1:${srv.address.port}")
+        srv.start(); useConfig("http://127.0.0.1:${srv.address.port}", group)
         return srv
     }
 
@@ -439,5 +441,122 @@ class MainActivityTest {
         assertEquals("home", a.screen)
         assertFalse("plain password removed", prefs.contains("pass"))
         assertEquals(CredStore.Loaded.Ok(CredStore.Creds("user1", "p")), CredStore.load(app))
+    }
+
+    // ---------------------------------------------------------------- 0.5.0 unified app
+
+    private fun acct(pid: String, group: String) = JSONObject().put("ok", true).put("username", "user1")
+        .put("product_id", pid).put("group", group).put("status", "فعال")
+    private fun serverRows(a: Activity) = (1..9).count { n -> all(a).any { it.endsWith("سرور " + Fmt.fa(n)) } }
+    private fun hostsShown(a: MainActivity): Set<String> {
+        val c = (CredStore.load(app) as CredStore.Loaded.Ok).creds
+        val rows = Servers.rowsFor(app, JSONObject(prefs.getString("cache", "{}")!!), c.group)
+        return (0 until rows.length()).flatMap { Servers.profilesOf(rows.getJSONObject(it)) }
+            .flatMap { Regex("(?m)^remote\\s+(\\S+)\\s+(\\d+)").findAll(it).map { m -> m.groupValues[1] + ":" + m.groupValues[2] }.toList() }.toSet()
+    }
+    private fun loginAs(pid: String, group: String, reply: JSONObject = acct(pid, group)): Pair<MainActivity, com.sun.net.httpserver.HttpServer> {
+        val srv = backend(reply = reply, group = Servers.AUTO)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        typeLogin(a, "user1", "right"); clickText(a, "ورود")
+        waitFor("home or error") { a.screen == "home" || all(a).contains(Login.MSG_UNKNOWN_GROUP) || all(a).contains(Login.MSG_WIREGUARD) }
+        return a to srv
+    }
+
+    @Test fun unifiedProduct19ShowsOnlyMr() {
+        val (a, srv) = loginAs("19", "mr")
+        try {
+            assertEquals("home", a.screen); assertTrue(Config.unified)
+            assertEquals(2, serverRows(a))
+            assertEquals(setOf("mr.novinland.xyz:1370", "mr.novinland.xyz:1360"), hostsShown(a))
+            assertEquals("mr", (CredStore.load(app) as CredStore.Loaded.Ok).creds.group)
+            assertFalse("no wrong-version warning in the unified app", all(a).any { it.contains("نسخهٔ سرورهای") })
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun unifiedProduct11ShowsS1ToS7() {
+        val (a, srv) = loginAs("11", "s1s7")
+        try {
+            assertEquals("home", a.screen)
+            assertEquals(7, serverRows(a))
+            val h = hostsShown(a)
+            assertTrue(h.none { it.startsWith("mr.") }); assertTrue(h.containsAll(setOf("s7.novinland.xyz:70", "s7.novinland.xyz:71")))
+            assertEquals((1..7).map { "s$it.novinland.xyz" }.toSet(), h.map { it.substringBefore(':') }.toSet())
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun unifiedUnknownGroupIsRefusedWithPersianReason() {
+        for ((pid, g) in listOf("" to "s1s7", "11" to "", "12" to "weird")) {
+            prefs.edit().clear().commit(); CredStore.clear(app)
+            val (a, srv) = loginAs(pid, g)
+            try {
+                assertEquals("login", a.screen)
+                assertTrue(all(a).contains(Login.MSG_UNKNOWN_GROUP))
+                assertFalse("nothing saved", CredStore.has(app)); assertFalse(prefs.contains("cache"))
+            } finally { srv.stop(0); a.finish() }
+        }
+    }
+
+    @Test fun unifiedOfflineReopenKeepsTheAccountsServers() {
+        val (a, srv) = loginAs("19", "mr")
+        srv.stop(0); a.finish()
+        useConfig("http://127.0.0.1:1", Servers.AUTO) // backend gone
+        prefs.edit().putString("cache", JSONObject().put("username", "user1").put("status", "فعال").toString()).commit() // reply without group
+        val b = relaunch()
+        assertEquals("home", b.screen)
+        assertEquals("group saved with the encrypted login", 2, serverRows(b))
+        assertEquals(setOf("mr.novinland.xyz:1370", "mr.novinland.xyz:1360"), hostsShown(b))
+    }
+
+    @Test fun unifiedSavedLoginWithoutAnyGroupShowsErrorNotAllServers() {
+        useConfig("http://127.0.0.1:1", Servers.AUTO)
+        CredStore.save(app, "user1", "p")
+        prefs.edit().putString("cache", JSONObject().put("username", "user1").put("status", "فعال").toString()).commit()
+        val a = relaunch()
+        assertEquals("home", a.screen)
+        assertEquals(0, serverRows(a))
+        assertTrue(all(a).contains(Login.MSG_UNKNOWN_GROUP_TITLE)); assertTrue(all(a).contains(Login.MSG_UNKNOWN_GROUP))
+    }
+
+    @Test fun unifiedGroupFollowsBackendChange() {
+        useConfig("http://127.0.0.1:1", Servers.AUTO)
+        CredStore.save(app, "user1", "right", "s1s7")
+        prefs.edit().putString("cache", acct("11", "s1s7").toString()).commit()
+        val srv = backend(reply = acct("19", "mr"), group = Servers.AUTO)
+        try {
+            val a = relaunch()
+            waitFor("group refreshed") { (CredStore.load(app) as CredStore.Loaded.Ok).creds.group == "mr" && serverRows(a) == 2 }
+        } finally { srv.stop(0) }
+    }
+
+    @Test fun unifiedWireGuardAccountGetsItsOwnMessage() {
+        val v5 = acct("59", "s1s7").put("account_group", "wireguard").put("account_product_id", "59")
+        for (reply in listOf(v5, acct("73", "s1s7") /* 0.4.10 backend: no account_group, guessed s1s7 */)) {
+            prefs.edit().clear().commit(); CredStore.clear(app)
+            val (a, srv) = loginAs("", "", reply)
+            try {
+                assertEquals("login", a.screen); assertTrue(all(a).contains(Login.MSG_WIREGUARD))
+                assertFalse(CredStore.has(app))
+            } finally { srv.stop(0); a.finish() }
+        }
+    }
+
+    @Test fun unifiedCachedGroupFromBackendIsUsed() {
+        // 0.5.0 backend, null product_id: legacy fields say s1s7/"", account_group carries the last known group.
+        val reply = acct("", "s1s7").put("account_group", "mr").put("account_product_id", "19").put("group_cached", true)
+        val (a, srv) = loginAs("", "", reply)
+        try { assertEquals("home", a.screen); assertEquals(2, serverRows(a)) } finally { srv.stop(0) }
+    }
+
+    @Test fun unifiedNewBackendUnknownGroupIgnoresLegacyFallback() {
+        val reply = acct("", "s1s7").put("account_group", "").put("account_product_id", "")
+        val (a, srv) = loginAs("", "", reply)
+        try { assertEquals("login", a.screen); assertTrue(all(a).contains(Login.MSG_UNKNOWN_GROUP)) } finally { srv.stop(0) }
+    }
+
+    @Test fun unifiedNewBackendListUsesAccountGroup() {
+        // ["11","19"]: legacy fields "" / s1s7, account_group = first OpenVPN product (11) = s1s7.
+        val reply = acct("", "s1s7").put("account_group", "s1s7").put("account_product_id", "11")
+        val (a, srv) = loginAs("", "", reply)
+        try { assertEquals(7, serverRows(a)) } finally { srv.stop(0) }
     }
 }
