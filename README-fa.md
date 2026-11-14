@@ -92,3 +92,6 @@ JDK 17، Android SDK (platforms;android-37.0، build-tools;36.0.0، ndk;30.0.149
 
 ## مجوز
 ics-openvpn تحت GPLv2 است؛ اپ نهایی هم باید متن‌باز (GPL) منتشر شود یا از نویسنده مجوز تجاری گرفته شود.
+
+### آیکون برنامه (از ۰.۴.۸)
+آیکون لانچر «تطبیقی» (adaptive) است: پس‌زمینهٔ گرادیان آبی (`drawable/vn_ic_launcher_background.xml`)، نشان ویرانت بدون کاشی سفید در لایهٔ جلو (`mipmap-*/vn_ic_launcher_foreground.png`، داخل ناحیهٔ امن ۶۶dp) و لایهٔ تک‌رنگ برای آیکون‌های تم‌دار اندروید ۱۳. برای اندروید ۶ و ۷ هم `ic_launcher.png` و `ic_launcher_round.png` تمام‌قد ساخته می‌شوند. همه با `python3 tools/make-launcher-icon.py --preview out.png` از `branding/viranet-mark-transparent.png` دوباره ساخته می‌شوند.

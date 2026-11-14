@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application tools:ignore="AllowBackup,GoogleAppIndexingWarning"
-        android:label="${viraAppName}" android:icon="@drawable/app_icon" android:roundIcon="@drawable/app_icon"
+        android:label="${viraAppName}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         tools:replace="android:label,android:icon,android:roundIcon">
         <activity android:name="ir.viranet.MainActivity" android:exported="true"
