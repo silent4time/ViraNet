@@ -7,18 +7,26 @@ import java.net.URL
 
 /** [code] is the HTTP status, or 0 when the backend could not be reached at all. */
 class ApiError(msg: String, val code: Int = 0) : Exception(msg) {
-    /** Backend missing, unreachable or failing upstream: the pinned baked servers still work offline. */
-    val offline: Boolean get() = code == 0 || code >= 500
+    /** Backend missing, unreachable or failing upstream (no definite answer about the account). */
+    val offline: Boolean get() = code <= 0 || code >= 500
+    /** This build has no real backend address (empty or the example.com placeholder). */
+    val notConfigured: Boolean get() = code == NOT_CONFIGURED
+
+    companion object {
+        const val NOT_CONFIGURED = -1
+        const val MSG_NOT_CONFIGURED = "خرید و تمدید از داخل این نسخهٔ برنامه هنوز فعال نشده است. برای خرید یا تمدید اشتراک با پشتیبانی viranet تماس بگیرید."
+        const val MSG_UNREACHABLE = "سرور مدیریت viranet در دسترس نیست. اینترنت را بررسی کنید و کمی بعد دوباره تلاش کنید."
+    }
 }
 
 /** Talks only to the viranet backend (URL baked in at build time). No gateway token in the app. */
 object Api {
     private val base get() = Config.backendUrl
 
-    private fun req(method: String, path: String, body: JSONObject? = null): JSONObject {
-        if (!Config.hasBackend) throw ApiError("اتصال به سرور برقرار نشد")
-        val c = try { URL(base + path).openConnection() as HttpURLConnection } catch (e: Exception) { throw ApiError("اتصال به سرور برقرار نشد") }
-        c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 150000
+    private fun req(method: String, path: String, body: JSONObject? = null, readMs: Int = 150000): JSONObject {
+        if (!Config.hasBackend) throw ApiError(ApiError.MSG_NOT_CONFIGURED, ApiError.NOT_CONFIGURED)
+        val c = try { URL(base + path).openConnection() as HttpURLConnection } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
+        c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = readMs
         c.setRequestProperty("Accept", "application/json")
         val code = try {
             if (body != null) {
@@ -26,7 +34,7 @@ object Api {
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
             }
             c.responseCode
-        } catch (e: Exception) { throw ApiError("اتصال به سرور برقرار نشد") }
+        } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
         val txt = try { (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() } catch (e: Exception) { null } ?: "{}"
         val j = try { JSONObject(txt) } catch (e: Exception) { JSONObject() }
         if (code >= 400) throw ApiError(j.optString("detail", "خطای سرور ($code)"), code)
@@ -34,7 +42,9 @@ object Api {
     }
 
     fun config() = req("GET", "/api/config")
-    fun login(u: String, p: String) = req("POST", "/api/login", JSONObject().put("username", u).put("password", p))
+    /** The backend answers in a few seconds (cached: well under one); login gives up after 30 s. */
+    const val LOGIN_READ_TIMEOUT_MS = 30_000
+    fun login(u: String, p: String) = req("POST", "/api/login", JSONObject().put("username", u).put("password", p), LOGIN_READ_TIMEOUT_MS)
     fun order(kind: String, planId: Int, tracking: String, last4: String, u: String, p: String) =
         req("POST", "/api/orders", JSONObject().put("kind", kind).put("plan_id", planId).put("tracking", tracking)
             .put("card_last4", last4).put("username", u).put("password", p))

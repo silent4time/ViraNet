@@ -283,6 +283,29 @@ function setupDocument(opts) {
     plans, profiles
   };
 }
+const BANNED_KEYS = ['gateway_token', 'github_token', 'bot_token', 'gateway_url'];
+// Merge the operator's settings into the template config.json. key_passphrase (passphrase of the encrypted
+// .ovpn client keys, one value for all servers) is kept from the template when the field is left empty.
+// Its value is never logged.
+function applyConfig(cfg, conf, log) {
+  log = log || (() => {});
+  conf = Object.assign({}, conf || {});
+  for (const banned of BANNED_KEYS) {
+    if (conf[banned]) throw new Error('توکن یا نشانی درگاه داخل APK نوشته نمی‌شود');
+    delete cfg[banned]; delete conf[banned];
+  }
+  if (conf.key_passphrase == null || conf.key_passphrase === '') delete conf.key_passphrase;
+  else {
+    if (typeof conf.key_passphrase !== 'string') throw new Error('گذرواژهٔ کلید فایل‌های ovpn باید متن باشد');
+    conf.key_passphrase = conf.key_passphrase.replace(/[\r\n]+$/, '');
+    if (/[\r\n]/.test(conf.key_passphrase)) throw new Error('گذرواژهٔ کلید فایل‌های ovpn نباید چندخطی باشد');
+  }
+  Object.assign(cfg, conf);
+  if (typeof cfg.key_passphrase !== 'string') cfg.key_passphrase = '';
+  log(conf.key_passphrase ? 'گذرواژهٔ کلید فایل‌های ovpn تنظیم شد' :
+      (cfg.key_passphrase ? 'گذرواژهٔ کلید فایل‌های ovpn از قالب نگه داشته شد' : 'هشدار: گذرواژهٔ کلید فایل‌های ovpn خالی است؛ پروفایل‌های رمزدار وصل نمی‌شوند'));
+  return cfg;
+}
 const SERVER_GROUPS = ['mr', 's1s7'];
 // Pin one server pack: "mr" (product 19) or "s1s7" (other products). The other baked pack leaves the APK.
 function pinServerGroup(entries, cfg, log) {
@@ -311,12 +334,7 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   if (!cfgE) throw new Error('این APK قالب viranet نیست (assets/config.json ندارد)');
   const cfg = JSON.parse(td.decode(await entryData(cfgE)));
   const oldName = cfg.app_name;
-  for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) {
-    if (opts.config && opts.config[banned]) throw new Error('توکن یا نشانی درگاه داخل APK نوشته نمی‌شود');
-    delete cfg[banned];
-  }
-  Object.assign(cfg, opts.config || {});
-  for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) delete cfg[banned];
+  applyConfig(cfg, opts.config, log);
   entries = pinServerGroup(entries, cfg, log);
   Object.assign(cfgE, await makeEntry('assets/config.json', te.encode(JSON.stringify(cfg, null, 1)), true));
   log('config.json به‌روز شد');
@@ -363,5 +381,5 @@ async function buildApk(apkBytes, opts, keyObj, log) {
   return concat([zip.body, block, zip.cd, eocd]);
 }
 
-G.ViraApk = { buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument, pinServerGroup };
+G.ViraApk = { applyConfig, buildApk, templateInfo, generateKey, readZip, entryData, axmlReplace, prepareOvpn, setupDocument, pinServerGroup };
 })(typeof window !== 'undefined' ? window : globalThis);

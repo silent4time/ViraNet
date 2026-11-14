@@ -47,17 +47,10 @@ object Servers {
     fun connectable(row: JSONObject?) = profilesOf(row).isNotEmpty()
 
     /**
-     * Rows to show for an account response. Backend rows are used only when the backend says the account belongs
-     * to this build's group; otherwise (backend missing, down, or another group) the baked rows of the pinned group.
+     * Rows to show and connect. Always the baked profiles of this build's pinned group: the VPN goes straight to the
+     * main servers and never depends on the backend. Any "servers" list in the backend login reply is ignored; the
+     * backend is only for account identity/info (password check, product/group, expiry).
      */
-    fun rowsFor(ctx: Context, r: JSONObject): JSONArray {
-        val pinned = Config.serverGroup
-        val live = r.optJSONArray("servers")
-        if (live != null && live.length() > 0 && backendMatches(r.optString("group"), pinned)) {
-            var usable = false
-            for (i in 0 until live.length()) if (connectable(live.optJSONObject(i))) usable = true
-            if (usable) return live
-        }
-        return baked(ctx, pinned)
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun rowsFor(ctx: Context, account: JSONObject): JSONArray = baked(ctx, Config.serverGroup)
 }
