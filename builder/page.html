@@ -26,7 +26,7 @@ code{direction:ltr;unicode-bidi:isolate}
 <div class="steps">
 <div class="step navy"><b>۱. قالب</b><span>داخل همین فایل</span></div>
 <div class="step teal"><b>۲. کلید امضا</b><span>قبلی یا پشتیبان تازه</span></div>
-<div class="step navy"><b>۳. آدرس و پروفایل</b><span>دو گروه، بدون کلید جعلی</span></div>
+<div class="step navy"><b>۳. نشانی و گذرواژه</b><span>همهٔ سرورها در یک اپ</span></div>
 <div class="step teal"><b>۴. APK امضاشده</b><span>به‌اضافه پرونده پنل</span></div>
 </div>
 <ul>
@@ -47,15 +47,17 @@ code{direction:ltr;unicode-bidi:isolate}
 <label>بارگذاری viranet-key.json یا viravpn-key.json<input type="file" id="keyf" accept=".json,application/json"></label>
 <div id="ks"></div></div>
 <div class="c"><span class="n">۳</span><b>نمایش اپ</b>
-<label>آدرس بک‌اند<input type="text" id="url" placeholder="https://vpn.example.com"></label>
+<label>نشانی سرور مدیریت (بک‌اند)<input type="text" id="url" value="https://viranet.silentping.site" placeholder="https://viranet.silentping.site"></label>
+<p class="muted">بدون نشانی واقعی ورود در اپ کار نمی‌کند؛ خالی یا <code>example.com</code> پذیرفته نمی‌شود.</p>
 <label>نام اپ<input id="name" value="viranet"></label>
-<label>گذرواژهٔ کلید فایل‌های ovpn<input type="password" id="keypass" autocomplete="off" spellcheck="false" placeholder="اگر خالی بماند، مقدار داخل قالب می‌ماند"></label>
-<p class="muted">همان گذرواژه‌ای که کلید خصوصی داخل فایل‌های ovpn با آن قفل شده است (در OpenVPN رایانه «Private Key password»). ربطی به رمز حساب کاربران ندارد. فقط داخل APK می‌رود، نه در پروندهٔ پنل.</p>
-<label>گروه سرورهای این نسخه<select id="sgroup"><option value="s1s7">s1 تا s7، محصولات دیگر</option><option value="mr">mr، محصول ۱۹</option></select></label>
+<label>گذرواژهٔ مشترک کلید فایل‌های ovpn<input type="password" id="keypass" autocomplete="off" spellcheck="false" placeholder="اگر خالی بماند، مقدار داخل قالب می‌ماند"></label>
+<button id="checkpass" class="ghost" type="button">بررسی گذرواژه با کلیدهای قالب</button> <span id="passres"></span>
+<p class="muted">همان گذرواژه‌ای که ارائه‌دهندهٔ اصلی کلید خصوصی فایل‌های ovpn را با آن قفل کرده است (در OpenVPN رایانه «Private Key password»). ربطی به رمز حساب کاربران ندارد. فقط داخل APK می‌رود، نه در پروندهٔ پنل، و در این صفحه نمایش، ذخیره یا ثبت نمی‌شود. پیش از ساخت، همین‌جا با کلیدهای داخل قالب امتحان می‌شود.</p>
+<label>سرورهای این نسخه<select id="sgroup"><option value="auto" selected>همهٔ سرورها (پیشنهادی، از ۰.۵.۰): بعد از ورود فقط سرورهای حساب نشان داده می‌شود</option><option value="s1s7">فقط s1 تا s7 (نسخهٔ قدیمی جدا)</option><option value="mr">فقط mr، محصول ۱۹ (نسخهٔ قدیمی جدا)</option></select></label>
 <div class="row"><label>versionCode<input type="number" id="vcode" min="1" step="1"></label>
 <label>بیشترین کد نصب‌شده، اگر می‌دانید<input type="number" id="installed" min="0" step="1" placeholder="خالی"></label></div>
-<label>versionName<input type="text" id="vname" placeholder="0.4.2"></label>
-<label>آیکون PNG اختیاری<input type="file" id="icon" accept="image/png"></label></div>
+<label>versionName<input type="text" id="vname" placeholder=""></label>
+<p class="muted">آیکون اپ از نسخهٔ ۰.۴.۸ adaptive است (لایه‌های پس‌زمینه، پیش‌زمینه و تک‌رنگ) و در این صفحه عوض نمی‌شود؛ تغییر آیکون فقط از سورس با <code>tools/make-launcher-icon.py</code>.</p></div>
 <div class="c"><span class="n">۴</span><b>پروفایل‌های OpenVPN</b>
 <p class="muted">گروه <b>new</b> برای محصول ۱۹ است و گروه <b>old</b> برای بقیه. کلید پنل، درگاه و GitHub اینجا وارد نمی‌شود. متن کلید در این صفحه چاپ نمی‌شود.</p>
 <div class="row"><label>گروه<select id="grp"><option value="new">new محصول ۱۹</option><option value="old">old بقیه</option></select></label>
@@ -124,6 +126,18 @@ $('keyf').onchange=async e=>{try{KEY=JSON.parse(await e.target.files[0].text());
   if(KEY.format!=='viranet-signing-key-v1'&&KEY.format!=='viravpn-signing-key-v1') throw new Error('فایل کلید معتبر نیست');
   $('ks').innerHTML='<span class="ok">کلید قبلی بارگذاری شد. کلید تازه جایگزین آن نشد.</span>';
 }catch(err){KEY=null;$('ks').innerHTML='<span class="er">'+(err.message||'فایل کلید معتبر نیست')+'</span>'}};
+$('checkpass').onclick=async()=>{
+  const out=$('passres'); out.className=''; out.textContent='در حال بررسی…';
+  try{
+    if(!TEMPLATE) throw new Error('قالب APK در دسترس نیست');
+    if(!$('keypass').value){out.textContent='خالی است؛ گذرواژهٔ داخل قالب به کار می‌رود و هنگام ساخت با کلیدها بررسی می‌شود.';return}
+    const r=await ViraApk.verifyKeyPassphrase(TEMPLATE,$('keypass').value);
+    if(!r.total){out.className='er';out.textContent='کلید رمزداری در قالب پیدا نشد.';return}
+    if(r.ok===r.total){out.className='ok';out.textContent='درست است: هر '+r.total+' کلید باز شد.'}
+    else{out.className='er';out.textContent='درست نیست: '+r.ok+' از '+r.total+' کلید باز شد.'}
+  }catch(e){out.className='er';out.textContent=e&&e.message?e.message:'بررسی ناموفق بود'}
+};
+$('keypass').oninput=()=>{$('passres').textContent=''};
 $('addp').onclick=async()=>{try{
   const f=$('ovpn').files[0]; if(!f) throw new Error('فایل ovpn را انتخاب کنید');
   const ovpn=await f.text(); const sk=$('statickey').files[0]?await $('statickey').files[0].text():'';
@@ -139,18 +153,17 @@ $('go').onclick=async()=>{
     if(!TEMPLATE) throw new Error('قالب APK در دسترس نیست');
     if(!KEY) throw new Error('کلید امضا را بسازید یا کلید قبلی را بارگذاری کنید');
     const url=$('url').value.trim().replace(/\/+$/,'');
-    if(url && !/^https?:\/\/[^\s]+$/.test(url)) throw new Error('آدرس بک‌اند درست نیست');
+    if(!ViraApk.realBackend(url)) throw new Error('نشانی سرور مدیریت واقعی نیست. نشانی درست مثل '+ViraApk.DEFAULT_BACKEND+' را وارد کنید.');
     const vc=parseInt($('vcode').value,10);
     if(!vc || vc>2100000000) throw new Error('versionCode را وارد کنید');
     const installed=parseInt($('installed').value,10);
     const conf={app_name:$('name').value.trim()||'viranet',server_group:$('sgroup').value};
-    if(url) conf.backend_url=url;
+    conf.backend_url=url;
     const kp=$('keypass').value; if(kp) conf.key_passphrase=kp;
     const opts={config:conf,versionCode:vc,
       versionName:$('vname').value.trim()||undefined,minInstalled:installed||0,profiles:PROFILES,plans:PLANS,
       card_number:$('card').value.trim(),card_holder:$('holder').value.trim(),card_bank:$('bank').value.trim(),
       support_text:$('support').value.trim(),embedProfiles:$('embed').checked};
-    const ic=$('icon').files[0]; if(ic) opts.icon=new Uint8Array(await ic.arrayBuffer());
     const setup=ViraApk.setupDocument(opts);
     const out=await ViraApk.buildApk(TEMPLATE, opts, KEY, m=>L(m));
     dl(out,'viranet.apk','application/vnd.android.package-archive');
