@@ -1,5 +1,11 @@
-import json, time, secrets
+import json, os, time, secrets
 from . import db, gateway
+
+MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
+
+def enabled():
+    """Purchases/renewals reach the gateway's /create and /renew (wallet money). Off unless explicitly enabled."""
+    return os.environ.get("VIRANET_ORDERS_ENABLED", "").strip() == "1"
 
 STATUS_FA = {"pending": "در انتظار تایید پرداخت", "processing": "در حال ساخت اکانت",
              "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر"}
@@ -20,6 +26,8 @@ def _set(oid, **kw):
     db.q(f"UPDATE orders SET {','.join(k+'=?' for k in kw)} WHERE id=?", (*kw.values(), oid))
 
 def approve(oid):
+    if not enabled():
+        return "خرید و تمدید غیرفعال است؛ چیزی از پنل خریده یا تمدید نشد"
     o = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
     if not o: return "سفارش پیدا نشد"
     if o["status"] == "done": return "قبلاً انجام شده"

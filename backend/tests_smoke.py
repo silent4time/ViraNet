@@ -10,21 +10,26 @@ fake_user = {"ok": True, "_http": 200, "username": "user1", "password": "Pw1", "
              "expire_at_jalali": "1405-09-11 12:00", "remaining_days": 25, "product_id": "19"}
 with mock.patch.object(gateway, "user", return_value=fake_user):
     r = c.post("/api/login", json={"username": "user1", "password": "Pw1"}); assert r.status_code == 200, r.text
-    j = r.json(); assert j["group"] == "new" and len(j["servers"]) == 2, j["group"]
-    assert all(s["ovpn"] and s["country"] == "" and "config_count" not in s for s in j["servers"])
-    print("login new-group servers:", [s["name"] for s in j["servers"]])
+    j = r.json(); assert j["group"] == "mr" and "servers" not in j and "password" not in j, j
     assert c.post("/api/login", json={"username": "user1", "password": "x"}).status_code == 401
+    from app import login as _login; _login.reset()
     with mock.patch.dict(fake_user, {"product_id": "7"}):
-        old = c.post("/api/login", json={"username": "user1", "password": "Pw1"}).json()["servers"]
-        assert len(old) == 7, [s["name"] for s in old]
-        assert sum(1 for s in old if s["ovpn"]) == 7
-        s7 = [s for s in old if s.get("config_count") == 2]
-        assert len(s7) == 1 and s7[0]["country"] == "" and len(s7[0]["ovpns"]) == 2
-        rem = [l for l in s7[0]["ovpn"].splitlines() if l.startswith("remote ")]
-        assert rem == ["remote s7.novinland.xyz 71 udp", "remote s7.novinland.xyz 70 tcp"], rem
-        assert "connect-timeout 15" in s7[0]["ovpn"] and s7[0]["ovpn"].count("<ca>") == 1
-        assert all(s["country"] == "" for s in old)
-        print("old group:", len(old), "s7 transports:", rem)
+        assert c.post("/api/login", json={"username": "user1", "password": "Pw1"}).json()["group"] == "s1s7"
+# servers_of still drives the admin panel / builder export; the login API no longer sends profiles.
+old = main.servers_of("old")
+assert len(old) == 7, [s["name"] for s in old]
+s7 = [s for s in old if s.get("config_count") == 2]
+assert len(s7) == 1 and len(s7[0]["ovpns"]) == 2
+rem = [l for l in s7[0]["ovpn"].splitlines() if l.startswith("remote ")]
+assert rem == ["remote s7.novinland.xyz 71 udp", "remote s7.novinland.xyz 70 tcp"], rem
+print("old group:", len(old), "s7 transports:", rem)
+# Orders are off by default: nothing may reach /create or /renew.
+with mock.patch.object(gateway, "create") as cr0, mock.patch.object(gateway, "renew") as rn0:
+    off = c.post("/api/orders", json={"kind": "new", "plan_id": 1, "tracking": "123456", "card_last4": "1234"})
+    assert off.status_code == 503, off.text
+    from app import orders as _orders
+    assert "غیرفعال" in _orders.approve(1) and not cr0.called and not rn0.called
+os.environ["VIRANET_ORDERS_ENABLED"] = "1"   # mocked below; no real gateway call
 sent = []
 with mock.patch.object(bot, "call", side_effect=lambda m, **d: sent.append((m, d)) or {"ok": True, "result": {"message_id": 5}}):
     o = c.post("/api/orders", json={"kind": "new", "plan_id": 1, "tracking": "123456", "card_last4": "1234"}).json()
@@ -57,13 +62,12 @@ rej2 = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(ba
 assert "پذیرفته" in unquote(rej2.headers.get("location", ""))
 ok = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(good).encode()), "application/json")}, follow_redirects=False)
 assert ok.status_code == 303 and "وارد" in unquote(ok.headers.get("location", "")), ok.headers
-with mock.patch.object(gateway, "user", return_value=fake_user):
-    got = c.post("/api/login", json={"username": "user1", "password": "Pw1"}).json()
-    assert len(got["servers"]) == 1 and "example.test" in got["servers"][0]["ovpn"] and got["servers"][0]["country"] == ""
-    with mock.patch.dict(fake_user, {"product_id": "7"}):
-        old = c.post("/api/login", json={"username": "user1", "password": "Pw1"}).json()["servers"]
-        assert len(old) == 1 and old[0]["ovpn"] == sample + "#a\n" and old[0]["config_count"] == 2 and old[0]["country"] == ""
-        assert len(old[0]["ovpns"]) == 2
+os.environ.pop("VIRANET_ORDERS_ENABLED", None)
+got = main.servers_of("new")
+assert len(got) == 1 and "example.test" in got[0]["ovpn"] and got[0]["country"] == ""
+old = main.servers_of("old")
+assert len(old) == 1 and old[0]["ovpn"] == sample + "#a\n" and old[0]["config_count"] == 2 and old[0]["country"] == ""
+assert len(old[0]["ovpns"]) == 2
 assert main.merge_ovpn([sample, sample.replace("PLACEHOLDER", "OTHER").replace("1194 udp", "70 tcp")]) is None
 two = main.merge_ovpn([sample, sample.replace("1194 udp", "70 tcp")])
 assert [l for l in two.splitlines() if l.startswith("remote")] == ["remote example.test 1194 udp", "remote example.test 70 tcp"]

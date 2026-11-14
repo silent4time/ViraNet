@@ -1,14 +1,25 @@
 """Client for silent4time/nvpanel-gateway (shapes taken from its README):
 GET /user/{u}?with_password=1, POST /create {idempotency_key, product}, POST /renew {username, ref_id},
 GET /op/{id}, GET /balance. Idempotency key is a JSON body field (not a header)."""
+import os
+from urllib.parse import quote
 import httpx
 from . import db
 
+TIMEOUT = httpx.Timeout(60.0, connect=5.0)   # panel lookups can take ~55 s
+
+def url():
+    """NV_GATEWAY_URL (from /etc/viranet/viranet.env) wins over the admin-panel setting."""
+    return (os.environ.get("NV_GATEWAY_URL") or db.get("gateway_url") or "").rstrip("/")
+
+def token():
+    """NV_GATEWAY_TOKEN (env file, mode 600) wins over the admin-panel setting. Never sent to the app."""
+    return (os.environ.get("NV_GATEWAY_TOKEN") or db.get("gateway_token") or "").strip()
+
 def _c():
-    url = db.get("gateway_url").rstrip("/")
     # trust_env is off so an ambient HTTP(S)_PROXY cannot see the gateway token.
-    return httpx.Client(base_url=url, timeout=120, trust_env=False,
-                        headers={"Authorization": f"Bearer {db.get('gateway_token')}"})
+    return httpx.Client(base_url=url(), timeout=TIMEOUT, trust_env=False,
+                        headers={"Authorization": f"Bearer {token()}"})
 
 def _j(r):
     try:
@@ -20,7 +31,7 @@ def _j(r):
 
 def user(username, with_password=True):
     with _c() as c:
-        return _j(c.get(f"/user/{username}", params={"with_password": "1"} if with_password else None))
+        return _j(c.get("/user/" + quote(username, safe=""), params={"with_password": "1"} if with_password else None))
 
 def create(key, product=None):
     data = {"idempotency_key": key}
