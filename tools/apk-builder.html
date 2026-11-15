@@ -337,7 +337,7 @@ function prepareOvpn(text, staticKey) {
 }
 function setupDocument(opts) {
   const cfg = opts.config || {};
-  for (const banned of ['gateway_token', 'github_token', 'bot_token', 'gateway_url']) {
+  for (const banned of ['gateway_token', 'gateway_orders_token', 'github_token', 'bot_token', 'gateway_url']) {
     if (cfg[banned]) throw new Error('توکن یا نشانی درگاه در پروندهٔ اپ قرار نمی‌گیرد');
   }
   const profiles = (opts.profiles || []).map(p => {
@@ -367,7 +367,7 @@ function setupDocument(opts) {
     plans, profiles
   };
 }
-const BANNED_KEYS = ['gateway_token', 'github_token', 'bot_token', 'gateway_url'];
+const BANNED_KEYS = ['gateway_token', 'gateway_orders_token', 'github_token', 'bot_token', 'gateway_url'];
 // Merge the operator's settings into the template config.json. key_passphrase (passphrase of the encrypted
 // .ovpn client keys, one value for all servers) is kept from the template when the field is left empty.
 // Its value is never logged.

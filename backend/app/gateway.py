@@ -55,3 +55,31 @@ def balance():
 def health():
     with _c() as c:
         return _j(c.get("/health"))
+
+def orders_token():
+    """Separate from the read-only login token. Never sent to the app."""
+    return (os.environ.get("NV_GATEWAY_ORDERS_TOKEN") or db.get("gateway_orders_token") or "").strip()
+
+def orders_ready():
+    return bool(url()) and bool(orders_token())
+
+def _orders():
+    return httpx.Client(base_url=url(), timeout=TIMEOUT, trust_env=False,
+                        headers={"Authorization": f"Bearer {orders_token()}"})
+
+def catalog():
+    """Sell prices from NV Panel. A read-only login token may read this."""
+    with _c() as c:
+        return _j(c.get("/viranet/catalog"))
+
+def place_order(payload):
+    with _orders() as c:
+        return _j(c.post("/viranet/orders", json=payload))
+
+def order_remote(public_id):
+    with _orders() as c:
+        return _j(c.get("/viranet/orders/" + quote(str(public_id), safe="")))
+
+def confirm_order(public_id):
+    with _orders() as c:
+        return _j(c.post("/viranet/orders/" + quote(str(public_id), safe="") + "/confirm"))

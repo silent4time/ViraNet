@@ -28,6 +28,7 @@ DEFAULT_SETTINGS = {
     "backend_public_url": "https://vpn.example.com",   # put into the APK by the offline builder
     "gateway_url": "http://127.0.0.1:8090",   # gateway on the same server (public: https://nvpanel.silentping.site),
     "gateway_token": "",                                 # NV Panel gateway Bearer token (never sent to app)
+    "gateway_orders_token": "",                          # viranet-scoped token for orders only (never sent to app)
     "card_number": "",
     "card_holder": "",
     "card_bank": "",
@@ -94,6 +95,11 @@ def migrate():
         q("ALTER TABLE servers ADD COLUMN country TEXT")
     if "slot" not in cols:
         q("ALTER TABLE servers ADD COLUMN slot INTEGER")
+    ocols = {r["name"] for r in q("PRAGMA table_info(orders)")}
+    if "remote_id" not in ocols:
+        q("ALTER TABLE orders ADD COLUMN remote_id TEXT")
+    if "method" not in ocols:
+        q("ALTER TABLE orders ADD COLUMN method TEXT")
 
 def init():
     with _lock:

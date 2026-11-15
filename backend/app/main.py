@@ -28,9 +28,11 @@ def view_settings():
     s = db.all_settings()
     s["github_token_set"] = bool(str(s.get("github_token") or "").strip())
     s["gateway_token_set"] = bool(gateway.token())
+    s["gateway_orders_token_set"] = bool(gateway.orders_token())
     # Templates must not receive the raw GitHub or gateway tokens.
     s["github_token"] = ""
     s["gateway_token"] = ""
+    s["gateway_orders_token"] = ""
     return s
 
 def redir(path, msg):
@@ -179,8 +181,47 @@ class LoginIn(BaseModel):
 def api_config():
     s = db.all_settings()
     plans = db.q("SELECT id,title,price_toman,kind FROM plans WHERE enabled=1 ORDER BY sort,id")
-    return {"app_name": s["app_name"], "card_number": s["card_number"], "card_holder": s["card_holder"],
-            "card_bank": s["card_bank"], "support_text": s["support_text"], "plans": plans}
+    methods = {"card": True, "bale": False, "bank": False}
+    cards = []
+    source = "local"
+    if gateway.token() and gateway.url():
+        try:
+            remote = gateway.catalog()
+        except Exception:
+            remote = None
+        offers = (remote or {}).get("offers") if isinstance(remote, dict) else None
+        if remote and remote.get("ok") and offers:
+            source = "nvpanel"
+            plans = []
+            for o in offers:
+                try:
+                    pid = int(o.get("product_id"))
+                except (TypeError, ValueError):
+                    continue
+                plans.append({
+                    "id": pid,
+                    "title": o.get("title") or str(pid),
+                    "price_toman": int(o.get("sell_toman") or 0),
+                    "renew_toman": int(o.get("renew_toman") or 0),
+                    "kind": "both",
+                    "product_id": str(pid),
+                })
+            methods = remote.get("methods") or methods
+            cards = remote.get("cards") or []
+    card_number = s["card_number"]
+    card_holder = s["card_holder"]
+    card_bank = s["card_bank"]
+    if cards:
+        card_number = cards[0].get("number") or card_number
+        card_holder = cards[0].get("holder") or card_holder
+        card_bank = cards[0].get("bank") or card_bank
+    return {"app_name": s["app_name"], "card_number": card_number, "card_holder": card_holder,
+            "card_bank": card_bank, "support_text": s["support_text"], "plans": plans,
+            "methods": methods, "cards": [
+                {"number": c.get("number") or "", "holder": c.get("holder") or "",
+                 "bank": c.get("bank") or "", "last4": c.get("last4") or ""}
+                for c in cards
+            ], "price_source": source}
 
 @app.post("/api/login")
 def api_login(b: LoginIn, req: Request):
@@ -197,18 +238,23 @@ def api_login(b: LoginIn, req: Request):
 class OrderIn(BaseModel):
     kind: str            # new | renew
     plan_id: int
-    tracking: str
+    tracking: str = ""
     card_last4: str = ""
     username: str = ""
     password: str = ""   # required for renew (proves ownership)
+    method: str = "card"
+    amount: int = 0
 
 @app.post("/api/orders")
 def api_order(b: OrderIn):
-    # In-app purchase/renewal is switched off until it is reviewed and approved; nothing here may reach
-    # the gateway's /create or /renew (they spend the reseller wallet).
+    # Off unless VIRANET_ORDERS_ENABLED=1. Even then, ViraNet does not call /create or /renew.
+    # nvpanel buys only after payment is confirmed.
     if not orders.enabled():
         raise HTTPException(503, orders.MSG_DISABLED)
-    if b.kind not in ("new", "renew") or len(b.tracking.strip()) < 4:
+    method = (b.method or "card").strip().lower()
+    if b.kind not in ("new", "renew"):
+        raise HTTPException(400, "اطلاعات پرداخت کامل نیست")
+    if method == "card" and len(b.tracking.strip()) < 4:
         raise HTTPException(400, "اطلاعات پرداخت کامل نیست")
     if b.kind == "renew":
         try:
@@ -216,7 +262,8 @@ def api_order(b: OrderIn):
         except login.LoginError:
             raise HTTPException(401, "برای تمدید ابتدا وارد حساب شوید")
     try:
-        o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), b.card_last4.strip()[-4:])
+        o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), b.card_last4.strip()[-4:],
+                          method, b.amount or None)
     except ValueError as e:
         raise HTTPException(400, str(e))
     bot.notify_order(o)
@@ -227,6 +274,10 @@ def api_order_status(oid: int, token: str):
     o = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
     if not o or not hmac.compare_digest(o["token"], token):
         raise HTTPException(404, "سفارش پیدا نشد")
+    try:
+        o = orders.refresh(o)
+    except Exception:
+        pass
     return orders.public(o)
 
 @app.get("/health")
@@ -301,6 +352,8 @@ async def settings_post(req: Request):
         if k in f: db.put(k, str(f[k]).strip())
     if f.get("gateway_token"):  # blank = keep current; never echo it back into the form
         db.put("gateway_token", str(f["gateway_token"]).strip())
+    if f.get("gateway_orders_token"):
+        db.put("gateway_orders_token", str(f["gateway_orders_token"]).strip())
     gh = str(f.get("github_token") or "").strip()
     if gh:
         if not updateguard.token_shape_ok(gh):
@@ -383,7 +436,7 @@ def server_edit(req: Request, sid: int, name: str = Form(...), sort: int = Form(
 def server_del(req: Request, sid: int):
     need(req); db.q("DELETE FROM servers WHERE id=?", (sid,)); return RedirectResponse("/admin/servers", 303)
 
-_SETUP_BANNED = ("gateway_token", "github_token", "bot_token", "gateway_url")
+_SETUP_BANNED = ("gateway_token", "gateway_orders_token", "github_token", "bot_token", "gateway_url")
 
 def apply_setup(data):
     """Admin import from the offline builder. Refuses gateway and GitHub secrets."""

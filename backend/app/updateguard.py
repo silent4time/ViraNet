@@ -369,7 +369,7 @@ def redact(text):
     out = _SECRET_RE.sub("[redacted]", out)
     try:
         from . import db
-        for key in ("github_token", "gateway_token"):
+        for key in ("github_token", "gateway_token", "gateway_orders_token"):
             sec = db.get(key)
             if isinstance(sec, str) and len(sec) >= 8 and sec in out:
                 out = out.replace(sec, "[redacted]")
