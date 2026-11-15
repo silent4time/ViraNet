@@ -8,15 +8,15 @@
 <table><tr><th>نام</th><th>گروه</th><th>remote</th><th>ترتیب</th><th>کشور</th><th>ردیف</th><th>فعال</th><th></th></tr>
 {% for v in servers %}<tr><form method="post" action="/admin/servers/{{v.id}}/edit"><td><input name="name" value="{{v.name}}"></td>
 <td><select name="group_code">{% for g in groups %}<option value="{{g.code}}" {{'selected' if g.code==v.group_code}}>{{g.code}}</option>{% endfor %}</select></td>
-<td dir="ltr">{{ remotes[v.id] }}</td><td><input name="sort" type="number" value="{{v.sort}}" style="width:70px"></td>
-<td><input name="country" value="{{ v.country or '' }}" dir="ltr" maxlength="2" style="width:54px" placeholder="—"></td>
-<td><input name="slot" value="{{ v.slot if v.slot is not none else '' }}" dir="ltr" style="width:54px" placeholder="—"></td>
+<td dir="ltr">{{ remotes[v.id] }}</td><td><input class="w-sort" name="sort" type="number" value="{{v.sort}}"></td>
+<td><input class="w-cc" name="country" value="{{ v.country or '' }}" dir="ltr" maxlength="2" placeholder="—"></td>
+<td><input class="w-cc" name="slot" value="{{ v.slot if v.slot is not none else '' }}" dir="ltr" placeholder="—"></td>
 <td><select name="enabled"><option value="1">بله</option><option value="0" {{'selected' if not v.enabled}}>خیر</option></select></td><td><button>ذخیره</button></form>
 <form class="i" method="post" action="/admin/servers/{{v.id}}/delete"><button class="r">حذف</button></form></td></tr>{% endfor %}</table>
 <h4>ورود پروندهٔ سازنده</h4>
 <p>فایل <span dir="ltr">viranet-setup.json</span> قیمت، کارت و پروفایل‌ها را وارد پنل می‌کند. توکن درگاه و GitHub را قبول نمی‌کند. گروه موجود در پرونده جایگزین سرورهای همان گروه می‌شود.</p>
 <form method="post" action="/admin/setup" enctype="multipart/form-data"><input type="file" name="file" accept=".json,application/json" required><button>ورود پرونده</button></form>
-<h4>افزودن سرور (آپلود فایل ovpn)</h4><form method="post" action="/admin/servers" enctype="multipart/form-data" class="g" style="align-items:end">
+<h4>افزودن سرور (آپلود فایل ovpn)</h4><form method="post" action="/admin/servers" enctype="multipart/form-data" class="g fit">
 <div><label>گروه</label><select name="group_code">{% for g in groups %}<option value="{{g.code}}">{{g.title}}</option>{% endfor %}</select></div>
 <div><label>نام</label><input name="name" placeholder="سرور ۹" required></div><div><label>ترتیب</label><input name="sort" type="number" value="0"></div>
 <div><label>کشور (اختیاری)</label><input name="country" dir="ltr" maxlength="2" placeholder="خالی"></div>

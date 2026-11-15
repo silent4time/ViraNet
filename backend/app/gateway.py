@@ -72,6 +72,14 @@ def catalog():
     with _c() as c:
         return _j(c.get("/viranet/catalog"))
 
+def shop():
+    with _orders() as c:
+        return _j(c.get("/viranet/shop"))
+
+def save_shop(payload):
+    with _orders() as c:
+        return _j(c.post("/viranet/shop", json=payload))
+
 def place_order(payload):
     with _orders() as c:
         return _j(c.post("/viranet/orders", json=payload))

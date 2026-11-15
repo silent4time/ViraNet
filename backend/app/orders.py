@@ -4,7 +4,10 @@ from . import db, gateway
 MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
 
 def enabled():
-    """Purchases/renewals reach the gateway's /create and /renew (wallet money). Off unless explicitly enabled."""
+    """On when the admin switch is saved. If it was never saved, the server env still decides."""
+    flag = str(db.get("orders_enabled") or "")
+    if flag in ("0", "1"):
+        return flag == "1"
     return os.environ.get("VIRANET_ORDERS_ENABLED", "").strip() == "1"
 
 STATUS_FA = {"pending": "در انتظار تایید پرداخت", "processing": "در حال ساخت اکانت",

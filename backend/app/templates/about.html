@@ -1,12 +1,13 @@
 {% extends "base.html" %}{% block c %}<div class="card"><h3>درباره و به‌روزرسانی</h3>
 <p>نسخه نصب‌شده: <b dir="ltr">{{st.current}}</b> — آخرین نسخه در GitHub: <b dir="ltr">{{st.latest or '—'}}</b>
  <a href="/admin/about?check=1">بررسی دوباره</a></p>
-{% if st.error %}<p style="color:#c62f4b">بررسی نسخه ناموفق: {{st.error}} — توکن GitHub را در تنظیمات یا <code dir="ltr">/etc/viranet/token</code> (نصب قبلی: <code dir="ltr">/etc/viravpn/token</code>) بررسی کنید.</p>{% endif %}
-{% if st.running %}<p>⏳ به‌روزرسانی در حال اجراست…</p><script>setTimeout(()=>location.reload(),4000)</script>
-{% elif st.available %}<div class="msg" style="background:#fff4d6">🔔 نسخه {{st.latest}} آماده است.</div>
-<form method="post" action="/admin/update" onsubmit="return confirm('به‌روزرسانی انجام شود؟ سرویس چند ثانیه ری‌استارت می‌شود.')"><button>به‌روزرسانی</button></form>
-{% if st.notes %}<h4>تغییرات</h4><pre style="direction:rtl;text-align:right;background:#f7f7fb;color:#1d2340;font-family:Vazirmatn">{{st.notes}}</pre>{% endif %}
+{% if st.error %}<p class="warn">بررسی نسخه ناموفق: {{st.error}} — توکن GitHub را در تنظیمات یا <code dir="ltr">/etc/viranet/token</code> (نصب قبلی: <code dir="ltr">/etc/viravpn/token</code>) بررسی کنید.</p>{% endif %}
+{% if st.running %}<p>به‌روزرسانی در حال اجراست.</p><meta http-equiv="refresh" content="4">
+{% elif st.available %}<div class="msg">نسخه {{st.latest}} آماده است.</div>
+<form method="post" action="/admin/update" data-confirm="به‌روزرسانی انجام شود؟ سرویس چند ثانیه ری‌استارت می‌شود."><button>به‌روزرسانی</button></form>
+{% if st.notes %}<h4>تغییرات</h4><pre class="pre-fa">{{st.notes}}</pre>{% endif %}
 {% else %}<p>✅ شما آخرین نسخه را دارید.</p>{% endif %}
 <p><a href="{{st.url or 'https://github.com/silent4time/ViraNet/releases'}}" target="_blank" rel="noopener">صفحه ریلیزها</a></p>
+{% if notes %}<h3>یادداشت نسخه‌ها</h3><pre class="pre-fa">{{ notes }}</pre>{% endif %}
 <p>توکن GitHub فقط روی سرور می‌ماند. فایل <span dir="ltr">/etc/viranet/token</span> (اگر از قبل بوده، <span dir="ltr">/etc/viravpn/token</span>) باید دسترسی ۶۰۰ یا ۴۰۰ داشته باشد. توکن پیشنهادی Fine-grained، فقط همین ریپو و Contents فقط خواندنی است؛ این صفحه نمی‌تواند آن سطح دسترسی را اثبات کند. بررسی نسخه و دانلود APK برای اپ‌های نصب‌شده بدون کلید مشترک است، چون کلید داخل APK احراز هویت محسوب نمی‌شود. شناسهٔ نصب اندروید همچنان <span dir="ltr">ir.viravpn.app</span> است تا به‌روزرسانی روی نصب‌های قبلی انجام شود.</p></div>
 {% if log %}<div class="card"><h4>گزارش آخرین به‌روزرسانی</h4><pre>{{log}}</pre></div>{% endif %}{% endblock %}

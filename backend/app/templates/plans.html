@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block c %}<div class="card"><h3>پلن‌ها</h3><p>«محصول» = شناسه یا نام مستعار محصول در درگاه (مثلاً 19) برای خرید جدید. تمدید همان سرویس فعلی را تمدید می‌کند.</p>
 {% for p in plans + [{'id':0,'title':'','price_toman':0,'product':'','kind':'both','sort':0,'enabled':1}] %}
-<form method="post" action="/admin/plans" class="g" style="align-items:end"><input type="hidden" name="id" value="{{p.id}}">
+<form method="post" action="/admin/plans" class="g fit"><input type="hidden" name="id" value="{{p.id}}">
 <div><label>عنوان</label><input name="title" value="{{p.title}}" required></div><div><label>قیمت (تومان)</label><input name="price_toman" type="number" value="{{p.price_toman}}"></div>
 <div><label>محصول درگاه</label><input name="product" dir="ltr" value="{{p.product}}"></div>
 <div><label>نوع</label><select name="kind">{% for k,t in [('both','خرید و تمدید'),('new','فقط خرید'),('renew','فقط تمدید')] %}<option value="{{k}}" {{'selected' if p.kind==k}}>{{t}}</option>{% endfor %}</select></div>

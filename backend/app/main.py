@@ -1,18 +1,58 @@
 import hashlib, hmac, json, os, secrets, time, re, pathlib, threading
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login
 
 HERE = pathlib.Path(__file__).resolve().parent
 db.init()
 SECRET = db.get("_secret") or secrets.token_hex(32); db.put("_secret", SECRET)
 app = FastAPI(title="viranet backend")
-app.add_middleware(SessionMiddleware, secret_key=SECRET, max_age=7 * 86400)
+
+def _same(a, b):
+    a = a or ""
+    b = b or ""
+    return len(a) == len(b) and hmac.compare_digest(a, b)
+
+class Guard(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/admin"):
+            expect = request.session.get("csrf") or ""
+            got = request.headers.get("x-csrf-token") or ""
+            if not _same(got, expect):
+                    if request.url.path.startswith("/admin/api"):
+                        return JSONResponse({"ok": False, "error": "نشست منقضی شده. صفحه را تازه کنید."}, status_code=403)
+                    return RedirectResponse("/admin/login?msg=نشست منقضی شده. صفحه را تازه کنید.", 303)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+            "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
+            "form-action 'self'; object-src 'none'"
+        )
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "public, max-age=604800"
+        elif request.url.path.startswith("/admin"):
+            response.headers["Cache-Control"] = "no-store"
+        if request.url.scheme == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+app.add_middleware(Guard)
+app.add_middleware(SessionMiddleware, secret_key=SECRET, max_age=7 * 86400, same_site="lax",
+                   https_only=os.environ.get("VIRANET_COOKIE_INSECURE") != "1")
+app.add_middleware(GZipMiddleware, minimum_size=800)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 T = Jinja2Templates(directory=HERE / "templates")
 # Public update checks stay anonymous (existing apps send no credential).
@@ -285,6 +325,10 @@ def api_order_status(oid: int, token: str):
 def health():
     return {"ok": True, "service": "viranet"}
 
+@app.get("/robots.txt")
+def robots():
+    return PlainTextResponse("User-agent: *\nDisallow: /api\nDisallow: /download\n")
+
 # ---------------------------------------------------------------- admin panel
 def admin_ok(req):
     return req.session.get("admin") is True
@@ -296,12 +340,20 @@ def need(req):
 def pw_hash(p, salt):
     return hashlib.pbkdf2_hmac("sha256", p.encode(), salt.encode(), 200000).hex()
 
+def ensure_csrf(req):
+    tok = req.session.get("csrf")
+    if not tok:
+        tok = secrets.token_urlsafe(32)
+        req.session["csrf"] = tok
+    return tok
+
 def render(req, name, **kw):
     upd = None
     if req.session.get("admin"):
         try: upd = updater.status()
         except Exception: upd = None
-    return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"), "upd": upd, **kw})
+    return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"),
+                                          "csrf": ensure_csrf(req), "upd": upd, **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -330,8 +382,223 @@ def logout(req: Request):
 @app.get("/admin", response_class=HTMLResponse)
 def dash(req: Request):
     need(req)
-    o = db.q("SELECT * FROM orders ORDER BY id DESC LIMIT 100")
-    return render(req, "orders.html", orders=o, fa=orders.STATUS_FA)
+    shop, shop_error = _load_shop()
+    o = db.q("SELECT * FROM orders ORDER BY id DESC LIMIT 30")
+    return render(req, "desk.html", shop=shop, shop_error=shop_error, orders=o, fa=orders.STATUS_FA,
+                  sales_on=orders.enabled())
+
+def _load_shop():
+    if not gateway.orders_ready():
+        return None, "توکن سفارش روی این سرور نیست. بدون آن قیمت ذخیره نمی‌شود."
+    try:
+        body = gateway.shop()
+    except Exception:
+        return None, "درگاه پاسخ نداد."
+    if body.get("_http", 500) >= 400 or not body.get("ok", True):
+        return None, body.get("error_fa") or body.get("error") or "درگاه قیمت‌ها را نداد."
+    return body, ""
+
+@app.post("/admin/sales")
+def sales_switch(req: Request, on: str = Form("0")):
+    need(req)
+    db.put("orders_enabled", "1" if on == "1" else "0")
+    return RedirectResponse("/admin?msg=" + ("خرید و تمدید روشن شد" if on == "1" else "خرید و تمدید خاموش شد"), 303)
+
+@app.post("/admin/shop")
+async def shop_save(req: Request):
+    need(req)
+    form = await req.form()
+    rows = []
+    ids = form.getlist("product_id")
+    titles = form.getlist("title")
+    sells = form.getlist("sell_toman")
+    renews = form.getlist("renew_toman")
+    kinds = form.getlist("kind")
+    enabled = set(form.getlist("on"))
+    for i, pid in enumerate(ids):
+        pid = str(pid).strip()
+        if not pid:
+            continue
+        rows.append({
+            "product_id": pid,
+            "title": titles[i] if i < len(titles) else "",
+            "sell_toman": sells[i] if i < len(sells) else 0,
+            "renew_toman": renews[i] if i < len(renews) else 0,
+            "kind": kinds[i] if i < len(kinds) else "both",
+            "enabled": pid in enabled,
+        })
+    add = str(form.get("add_product_id") or "").strip()
+    if add:
+        rows.append({
+            "product_id": add,
+            "title": form.get("add_title") or "",
+            "sell_toman": form.get("add_sell") or 0,
+            "renew_toman": form.get("add_renew") or 0,
+            "kind": form.get("add_kind") or "both",
+            "enabled": True,
+        })
+    cards = []
+    numbers = form.getlist("card_number")
+    holders = form.getlist("card_holder")
+    banks = form.getlist("card_bank")
+    for i, number in enumerate(numbers):
+        if str(number).strip():
+            cards.append({
+                "number": number,
+                "holder": holders[i] if i < len(holders) else "",
+                "bank": banks[i] if i < len(banks) else "",
+            })
+    if str(form.get("add_card_number") or "").strip():
+        cards.append({
+            "number": form.get("add_card_number"),
+            "holder": form.get("add_card_holder") or "",
+            "bank": form.get("add_card_bank") or "",
+        })
+    current = {}
+    if gateway.orders_ready():
+        try:
+            current = gateway.shop()
+        except Exception:
+            current = {}
+    methods = current.get("methods") if isinstance(current.get("methods"), dict) else {}
+    payload = {
+        "offers": rows,
+        "methods": {
+            "card": "method_card" in form,
+            "bale": bool(methods.get("bale")),
+            "bank": bool(methods.get("bank")),
+        },
+        "cards": cards,
+    }
+    try:
+        saved = gateway.save_shop(payload)
+    except Exception:
+        return RedirectResponse("/admin?msg=درگاه پاسخ نداد", 303)
+    if saved.get("_http", 500) >= 400 or saved.get("ok") is False:
+        text = saved.get("error_fa") or saved.get("error") or "ذخیره نشد"
+        return RedirectResponse("/admin?msg=" + str(text)[:180], 303)
+    return RedirectResponse("/admin?msg=قیمت‌ها ذخیره شد", 303)
+
+def _commit_shop(shop):
+    cards = []
+    for card in shop.get("cards") or []:
+        if str(card.get("number") or "").strip():
+            cards.append({"number": card.get("number"), "holder": card.get("holder") or "", "bank": card.get("bank") or ""})
+    try:
+        saved = gateway.save_shop({
+            "offers": shop.get("offers") or [],
+            "methods": shop.get("methods") or {},
+            "cards": cards,
+        })
+    except Exception:
+        return None, "درگاه پاسخ نداد"
+    if saved.get("_http", 500) >= 400 or saved.get("ok") is False:
+        return None, saved.get("error_fa") or saved.get("error") or "ذخیره نشد"
+    return saved, ""
+
+def _api_fail(msg, code=400):
+    return JSONResponse({"ok": False, "error": msg}, status_code=code)
+
+@app.post("/admin/api/sales")
+async def api_sales(req: Request):
+    need(req)
+    body = await req.json()
+    db.put("orders_enabled", "1" if body.get("on") else "0")
+    return {"ok": True, "on": orders.enabled()}
+
+@app.post("/admin/api/offer")
+async def api_offer(req: Request):
+    need(req)
+    body = await req.json()
+    shop, err = _load_shop()
+    if err:
+        return _api_fail(err, 502)
+    pid = str(body.get("product_id") or "").strip()
+    row = next((r for r in shop.get("offers") or [] if str(r.get("product_id")) == pid), None)
+    if row is None:
+        return _api_fail("این پلن پیدا نشد", 404)
+    if "title" in body:
+        row["title"] = str(body["title"])[:80]
+    if "kind" in body:
+        row["kind"] = str(body["kind"])
+    if "sell_toman" in body:
+        row["sell_toman"] = body["sell_toman"]
+    if "renew_toman" in body:
+        row["renew_toman"] = body["renew_toman"]
+    if "enabled" in body:
+        row["enabled"] = bool(body["enabled"])
+    saved, err = _commit_shop(shop)
+    if err:
+        return _api_fail(err, 502)
+    return {"ok": True, "offer": next(r for r in saved["offers"] if str(r["product_id"]) == pid)}
+
+@app.post("/admin/api/offer/new")
+async def api_offer_new(req: Request):
+    need(req)
+    body = await req.json()
+    shop, err = _load_shop()
+    if err:
+        return _api_fail(err, 502)
+    pid = str(body.get("product_id") or "").strip()
+    if not pid:
+        return _api_fail("شناسه محصول را بنویسید")
+    if any(str(r.get("product_id")) == pid for r in shop.get("offers") or []):
+        return _api_fail("این شناسه قبلاً هست")
+    shop.setdefault("offers", []).append({
+        "product_id": pid,
+        "title": str(body.get("title") or "")[:80],
+        "sell_toman": body.get("sell_toman") or 0,
+        "renew_toman": body.get("renew_toman") or 0,
+        "kind": str(body.get("kind") or "both"),
+        "enabled": True,
+    })
+    saved, err = _commit_shop(shop)
+    if err:
+        return _api_fail(err, 502)
+    return {"ok": True, "offer": next(r for r in saved["offers"] if str(r["product_id"]) == pid)}
+
+@app.post("/admin/api/method")
+async def api_method(req: Request):
+    need(req)
+    body = await req.json()
+    shop, err = _load_shop()
+    if err:
+        return _api_fail(err, 502)
+    methods = shop.get("methods") if isinstance(shop.get("methods"), dict) else {}
+    methods["card"] = bool(body.get("card"))
+    shop["methods"] = methods
+    saved, err = _commit_shop(shop)
+    if err:
+        return _api_fail(err, 502)
+    return {"ok": True, "card": bool(saved["methods"].get("card"))}
+
+@app.post("/admin/api/card")
+async def api_card(req: Request):
+    need(req)
+    body = await req.json()
+    shop, err = _load_shop()
+    if err:
+        return _api_fail(err, 502)
+    number = "".join(ch for ch in str(body.get("number") or "") if ch.isdigit())
+    if len(number) < 8:
+        return _api_fail("شماره کارت کوتاه است")
+    cards = shop.get("cards") or []
+    previous = "".join(ch for ch in str(body.get("previous") or "") if ch.isdigit())
+    target = previous or number
+    found = False
+    for card in cards:
+        if "".join(ch for ch in str(card.get("number") or "") if ch.isdigit()) == target:
+            card["number"] = number
+            card["holder"] = str(body.get("holder") or "")[:80]
+            card["bank"] = str(body.get("bank") or "")[:40]
+            found = True
+    if not found:
+        cards.append({"number": number, "holder": str(body.get("holder") or "")[:80], "bank": str(body.get("bank") or "")[:40]})
+    shop["cards"] = cards
+    saved, err = _commit_shop(shop)
+    if err:
+        return _api_fail(err, 502)
+    return {"ok": True, "cards": saved["cards"]}
 
 @app.post("/admin/orders/{oid}/{act}")
 def order_act(req: Request, oid: int, act: str):
@@ -719,7 +986,13 @@ def app_template(req: Request):
 def about(req: Request):
     need(req)
     st = updater.status(force=req.query_params.get("check") == "1")
-    return render(req, "about.html", st=st, log=updater.log())
+    notes = ""
+    path = HERE.parent.parent / "CHANGELOG-fa.md"
+    try:
+        notes = path.read_text(encoding="utf-8")[:4000]
+    except OSError:
+        notes = ""
+    return render(req, "about.html", st=st, log=updater.log(), notes=notes)
 
 @app.post("/admin/update")
 def do_update(req: Request):

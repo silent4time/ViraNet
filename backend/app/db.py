@@ -40,6 +40,7 @@ DEFAULT_SETTINGS = {
     "template_apk_url": "https://github.com/silent4time/ViraNet/releases",
     "github_token": "",
     "app_icon": "",                                      # file name in data/ (png)
+    "orders_enabled": "",                                # "" follows the env flag; "0" or "1" is the panel switch
 }
 
 SCHEMA = """
