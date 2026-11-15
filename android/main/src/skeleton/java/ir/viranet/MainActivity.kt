@@ -1054,13 +1054,20 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     private fun buyForm(c: LinearLayout, kind: String, cfg: JSONObject) {
         val plans = cfg.optJSONArray("plans") ?: JSONArray()
+        val methods = cfg.optJSONObject("methods")
+        val cardOn = methods == null || methods.optBoolean("card", true)
+        val baleOn = methods != null && methods.optBoolean("bale")
+        val bankOn = methods != null && methods.optBoolean("bank")
+        val prices = HashMap<Int, Long>()
         val group = RadioGroup(this)
         for (i in 0 until plans.length()) {
             val p = plans.optJSONObject(i) ?: continue
             if (p.optString("kind") != "both" && p.optString("kind") != kind) continue
+            val price = if (kind == "renew" && p.has("renew_toman")) p.optLong("renew_toman") else p.optLong("price_toman")
+            prices[p.getInt("id")] = price
             group.addView(RadioButton(this).apply {
                 id = p.getInt("id"); typeface = font; textSize = 16f; minimumHeight = dp(48)
-                text = p.getString("title") + " — " + Fmt.money(p.optLong("price_toman")) + " تومان"
+                text = p.getString("title") + " — " + Fmt.money(price) + " تومان"
             })
         }
         val plansCard = u.card(20f, 16)
@@ -1069,7 +1076,25 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         plansCard.addView(group)
         c.addView(plansCard, lp(MATCH, WRAP)); u.gap(c, 12)
         val cardNo = cfg.optString("card_number")
-        if (cardNo.isNotBlank()) {
+        val cards = cfg.optJSONArray("cards")
+        if (cardOn && cards != null && cards.length() > 0) {
+            val pay = u.card(20f, 16)
+            pay.addView(u.text("واریز به این کارت", 15f, true, P.navy))
+            for (i in 0 until cards.length()) {
+                val card = cards.optJSONObject(i) ?: continue
+                val number = card.optString("number")
+                if (number.isBlank()) continue
+                pay.addView(u.text(Fmt.fa(number.chunked(4).joinToString(" ")), 21f, true, P.ink).apply {
+                    textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(8), 0, dp(2))
+                })
+                pay.addView(u.text(listOf(card.optString("holder"), card.optString("bank")).filter { it.isNotBlank() }.joinToString(" · "), 14f, false, P.muted))
+                pay.addView(u.secondary("کپی شماره کارت") {
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("card", number))
+                    toast("شماره کارت کپی شد.")
+                }, lp(MATCH, WRAP))
+            }
+            c.addView(pay, lp(MATCH, WRAP)); u.gap(c, 12)
+        } else if (cardOn && cardNo.isNotBlank()) {
             val pay = u.card(20f, 16)
             pay.addView(u.text("واریز به این کارت", 15f, true, P.navy))
             pay.addView(u.text(Fmt.fa(cardNo.chunked(4).joinToString(" ")), 21f, true, P.ink).apply { textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(8), 0, dp(2)) })
@@ -1081,18 +1106,36 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             }, lp(MATCH, WRAP))
             c.addView(pay, lp(MATCH, WRAP)); u.gap(c, 12)
         }
+        val methodGroup = RadioGroup(this)
+        if (cardOn) methodGroup.addView(RadioButton(this).apply { id = 9101; text = "کارت به کارت"; typeface = font; textSize = 15f })
+        if (baleOn) methodGroup.addView(RadioButton(this).apply { id = 9102; text = "پرداخت بله"; typeface = font; textSize = 15f })
+        if (bankOn) methodGroup.addView(RadioButton(this).apply { id = 9103; text = "درگاه بانک"; typeface = font; textSize = 15f })
+        if (methodGroup.childCount > 0) methodGroup.check((methodGroup.getChildAt(0) as RadioButton).id)
+        fun selectedMethod() = when (methodGroup.checkedRadioButtonId) {
+            9102 -> "bale"
+            9103 -> "bank"
+            else -> "card"
+        }
+        if (methodGroup.childCount > 1) {
+            val methodsCard = u.card(20f, 16)
+            methodsCard.addView(u.text("روش پرداخت", 15f, true, P.navy))
+            methodsCard.addView(methodGroup)
+            c.addView(methodsCard, lp(MATCH, WRAP)); u.gap(c, 12)
+        }
         val (trackBox, track) = simpleField("کد پیگیری واریز", true)
         val (lastBox, last4) = simpleField("۴ رقم آخر کارت پرداخت‌کننده", true)
         val err = u.text("", 14f, false, P.danger).apply { visibility = View.GONE; setPaddingRelative(0, dp(8), 0, 0) }
         val send = u.primary("ثبت پرداخت") {}
         send.setOnClickListener {
             if (group.checkedRadioButtonId == -1) { err.text = "یک پلن انتخاب کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
-            if (track.text.length < 4) { err.text = "کد پیگیری را وارد کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
+            val method = selectedMethod()
+            if (method == "card" && track.text.length < 4) { err.text = "کد پیگیری را وارد کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
+            val amount = prices[group.checkedRadioButtonId] ?: 0L
             err.visibility = View.GONE; send.isEnabled = false; send.text = "در حال ثبت…"
             thread {
                 val r: Any = try {
                     Api.order(kind, group.checkedRadioButtonId, track.text.toString(), last4.text.toString(),
-                        user(), pass())
+                        user(), pass(), method, amount)
                 } catch (e: Exception) { e.message ?: ApiError.MSG_UNREACHABLE }
                 ui.post {
                     if (r is JSONObject) {
@@ -1136,7 +1179,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         }
                         "rejected" -> { info.text = "پرداخت تأیید نشد."; info.setTextColor(P.danger) }
                         else -> {
-                            info.text = "بعد از تأیید مدیر، نتیجه همین‌جا نشان داده می‌شود."
+                            info.text = "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود."
+                            if (o.optString("pay_ref").isNotBlank())
+                                info.append("\nشناسه پرداخت: " + o.optString("pay_ref"))
                             ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 5000)
                         }
                     }

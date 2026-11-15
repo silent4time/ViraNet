@@ -51,8 +51,10 @@ object Api {
     /** The backend answers in a few seconds (cached: well under one); login gives up after 30 s. */
     const val LOGIN_READ_TIMEOUT_MS = 30_000
     fun login(u: String, p: String) = req("POST", "/api/login", JSONObject().put("username", u).put("password", p), LOGIN_READ_TIMEOUT_MS)
-    fun order(kind: String, planId: Int, tracking: String, last4: String, u: String, p: String) =
+    fun order(kind: String, planId: Int, tracking: String, last4: String, u: String, p: String,
+              method: String = "card", amount: Long = 0) =
         req("POST", "/api/orders", JSONObject().put("kind", kind).put("plan_id", planId).put("tracking", tracking)
-            .put("card_last4", last4).put("username", u).put("password", p))
+            .put("card_last4", last4).put("username", u).put("password", p)
+            .put("method", method).put("amount", amount))
     fun orderStatus(id: Int, token: String) = req("GET", "/api/orders/$id?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
 }

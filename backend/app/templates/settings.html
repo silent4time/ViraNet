@@ -16,6 +16,8 @@
 <label>توکن ربات</label><input name="bot_token" dir="ltr" value="{{s.bot_token}}"><label>شناسه چت مدیر (chat id)</label><input name="admin_chat_id" dir="ltr" value="{{s.admin_chat_id}}"></div>
 <div class="card"><h3>درگاه NV Panel</h3><label>آدرس درگاه</label><input name="gateway_url" dir="ltr" value="{{s.gateway_url}}">
 <label>توکن API درگاه {% if s.gateway_token_set %}(تنظیم شده؛ خالی بگذارید تا تغییر نکند){% endif %}</label><input name="gateway_token" dir="ltr" type="password" autocomplete="new-password">
+<label>توکن سفارش ویرانت {% if s.gateway_orders_token_set %}(تنظیم شده؛ خالی بگذارید تا تغییر نکند){% endif %}</label><input name="gateway_orders_token" dir="ltr" type="password" autocomplete="new-password">
+<p>توکن سفارش جدا از توکن ورود است. نوعش در nvpanel باید «ویرانت» باشد. با آن فقط سفارش ثبت می‌شود و ساخت یا تمدید مستقیم نمی‌زند. داخل برنامه نمی‌رود. خرید همچنان تا <span dir="ltr">VIRANET_ORDERS_ENABLED=1</span> خاموش است. اگر این توکن خالی باشد، سفارش روشن‌شده مثل قبل روی پلن محلی می‌ماند.</p>
 <label>گروه پیش‌فرض برای محصولات بدون نگاشت</label><select name="default_group">{% for g in groups %}<option value="{{g.code}}" {{'selected' if s.default_group==g.code}}>{{g.title}}</option>{% endfor %}</select></div>
 </div><button>ذخیره تنظیمات</button></form><br>
 <form class="i" method="post" action="/admin/test/gateway"><button>تست اتصال درگاه</button></form>
