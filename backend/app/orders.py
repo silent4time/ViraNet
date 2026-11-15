@@ -8,7 +8,8 @@ def enabled():
     return os.environ.get("VIRANET_ORDERS_ENABLED", "").strip() == "1"
 
 STATUS_FA = {"pending": "در انتظار تایید پرداخت", "processing": "در حال ساخت اکانت",
-             "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر"}
+             "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر",
+             "expired": "مهلت پرداخت تمام شد"}
 
 def create(kind, plan_id, username, tracking, card_last4, method="card", amount=None):
     if gateway.orders_ready():
@@ -99,12 +100,19 @@ def approve(oid):
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
 
+def _fa_amount(n) -> str:
+    s = f"{int(n):,}".replace(",", "٬")
+    return s.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
 def public(o):
     r = json.loads(o["result"] or "{}") if o["status"] == "done" else {}
     out = {"id": o["id"], "status": o["status"], "status_fa": STATUS_FA.get(o["status"], o["status"]),
             "kind": o["kind"], "plan": o["plan_title"], "amount": o["amount"],
             "username": r.get("username") or o["username"], "password": r.get("password"),
             "expire_at_jalali": r.get("expire_at_jalali")}
+    if o.get("status") == "pending" and (o.get("method") or "card") == "card" and o.get("amount"):
+        out["status_fa"] = "دقیقاً %s تومان را واریز کنید" % _fa_amount(o["amount"])
     if o.get("remote_id"):
         out["pay_ref"] = o["remote_id"]
     if o.get("method"):

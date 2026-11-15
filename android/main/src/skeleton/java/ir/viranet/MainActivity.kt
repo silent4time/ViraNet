@@ -1074,6 +1074,11 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         plansCard.addView(u.text("انتخاب پلن", 15f, true, P.navy))
         if (group.childCount == 0) plansCard.addView(u.text("فعلاً پلنی برای این بخش تعریف نشده است.", 14f, false, P.muted))
         plansCard.addView(group)
+        if (cardOn && group.childCount > 0) {
+            plansCard.addView(u.text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5f, false, P.muted).apply {
+                setPaddingRelative(0, dp(8), 0, 0)
+            })
+        }
         c.addView(plansCard, lp(MATCH, WRAP)); u.gap(c, 12)
         val cardNo = cfg.optString("card_number")
         val cards = cfg.optJSONArray("cards")
@@ -1122,14 +1127,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             methodsCard.addView(methodGroup)
             c.addView(methodsCard, lp(MATCH, WRAP)); u.gap(c, 12)
         }
-        val (trackBox, track) = simpleField("کد پیگیری واریز", true)
+        val (trackBox, track) = simpleField("کد پیگیری، اگر بانک داده", true)
         val (lastBox, last4) = simpleField("۴ رقم آخر کارت پرداخت‌کننده", true)
         val err = u.text("", 14f, false, P.danger).apply { visibility = View.GONE; setPaddingRelative(0, dp(8), 0, 0) }
         val send = u.primary("ثبت پرداخت") {}
         send.setOnClickListener {
             if (group.checkedRadioButtonId == -1) { err.text = "یک پلن انتخاب کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
             val method = selectedMethod()
-            if (method == "card" && track.text.length < 4) { err.text = "کد پیگیری را وارد کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
             val amount = prices[group.checkedRadioButtonId] ?: 0L
             err.visibility = View.GONE; send.isEnabled = false; send.text = "در حال ثبت…"
             thread {
@@ -1178,8 +1182,22 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                             box.addView(u.primary("ورود به حساب") { refresh(); if (prefs.contains("cache")) home() else showLogin() }, lp(MATCH, WRAP))
                         }
                         "rejected" -> { info.text = "پرداخت تأیید نشد."; info.setTextColor(P.danger) }
+                        "expired" -> { info.text = "مهلت این سفارش تمام شد. دوباره ثبت کنید و مبلغ تازه را واریز کنید."; info.setTextColor(P.danger) }
                         else -> {
-                            info.text = "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود."
+                            val payable = o.optLong("amount")
+                            info.text = if (payable > 0 && o.optString("method", "card") == "card")
+                                "دقیقاً " + Fmt.money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
+                            else "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود."
+                            if (payable > 0) {
+                                u.gap(box, 10)
+                                if (box.findViewWithTag<View>("copy-amount") == null) {
+                                    box.addView(u.secondary("کپی مبلغ") {
+                                        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
+                                            .setPrimaryClip(ClipData.newPlainText("amount", payable.toString()))
+                                        toast("مبلغ کپی شد.")
+                                    }.apply { tag = "copy-amount" }, lp(MATCH, WRAP))
+                                }
+                            }
                             if (o.optString("pay_ref").isNotBlank())
                                 info.append("\nشناسه پرداخت: " + o.optString("pay_ref"))
                             ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 5000)

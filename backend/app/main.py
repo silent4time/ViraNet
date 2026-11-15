@@ -198,12 +198,15 @@ def api_config():
                     pid = int(o.get("product_id"))
                 except (TypeError, ValueError):
                     continue
+                kind = o.get("kind") or "both"
+                if kind not in ("new", "renew", "both"):
+                    kind = "both"
                 plans.append({
                     "id": pid,
                     "title": o.get("title") or str(pid),
                     "price_toman": int(o.get("sell_toman") or 0),
                     "renew_toman": int(o.get("renew_toman") or 0),
-                    "kind": "both",
+                    "kind": kind,
                     "product_id": str(pid),
                 })
             methods = remote.get("methods") or methods
@@ -253,8 +256,6 @@ def api_order(b: OrderIn):
         raise HTTPException(503, orders.MSG_DISABLED)
     method = (b.method or "card").strip().lower()
     if b.kind not in ("new", "renew"):
-        raise HTTPException(400, "اطلاعات پرداخت کامل نیست")
-    if method == "card" and len(b.tracking.strip()) < 4:
         raise HTTPException(400, "اطلاعات پرداخت کامل نیست")
     if b.kind == "renew":
         try:
