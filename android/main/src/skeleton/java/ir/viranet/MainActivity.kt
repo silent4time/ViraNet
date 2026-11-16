@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
+import android.widget.AdapterView
 import de.blinkt.openvpn.R
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.VpnStatus
@@ -81,6 +82,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private var unreachableHits = 0
     private var remotesInAttempt = 1
     private var serversCard: View? = null
+    private var serverSpinner: Spinner? = null
     private var account: JSONObject = JSONObject()
     /** Saved account username/password (decrypted from [CredStore] once at start); null = logged out. */
     private var creds: CredStore.Creds? = null
@@ -684,40 +686,48 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         stats.addView(ipRow, lp(MATCH, WRAP))
         col.addView(stats, lp(MATCH, WRAP))
 
-        // Servers
+        // One compact server menu instead of a radio row per server, so the home screen stays short.
         u.gap(col, 12)
-        val sv = u.card(20f, 16)
+        val sv = u.card(16f, 12)
         serversCard = sv
-        sv.addView(u.text("سرورها", 16f, true, P.ink))
-        sv.addView(u.text(if (Config.unified) "فقط سرورهای مربوط به حساب شما نمایش داده می‌شوند." else "فقط سرورهای همین نسخه نمایش داده می‌شوند.",
-            12.5f, false, P.muted).apply { setPaddingRelative(0, 0, 0, dp(8)) })
+        serverSpinner = null
         if (groupUnknown()) {
             val wg = Servers.isWireGuard(account)
             sv.addView(u.text(if (wg) Login.MSG_WIREGUARD_TITLE else Login.MSG_UNKNOWN_GROUP_TITLE, 15f, true, P.danger))
             sv.addView(u.text(if (wg) Login.MSG_WIREGUARD else Login.MSG_UNKNOWN_GROUP, 14f, false, P.ink).apply { setPaddingRelative(0, dp(4), 0, dp(10)) })
             sv.addView(u.primary(Login.RELOGIN, P.danger) { relogin() }, lp(MATCH, WRAP))
-        } else if (list.length() == 0) sv.addView(u.text("سروری برای این نسخه ثبت نشده است.", 14f, false, P.danger))
-        for (i in 0 until list.length()) {
-            val s = list.optJSONObject(i) ?: continue
-            val name = s.optString("name"); if (name.isBlank()) continue
-            val id = s.optInt("id")
-            val sel = id == selectedId
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = u.ripple(if (sel) u.outline(P.teal, 1, P.tealSoft, 14f) else u.outline(P.line, 1, Color.WHITE, 14f), 0x2216324F)
-                setPaddingRelative(dp(14), dp(8), dp(14), dp(8)); minimumHeight = dp(54); isClickable = true
-                contentDescription = name
-                setOnClickListener { onRow(s) }
+        } else if (list.length() == 0) {
+            sv.addView(u.text("سرورها", 15f, true, P.ink))
+            sv.addView(u.text("سروری برای این نسخه ثبت نشده است.", 14f, false, P.danger))
+        } else {
+            val choices = ArrayList<ServerChoice>()
+            var selected = 0
+            for (i in 0 until list.length()) {
+                val s = list.optJSONObject(i) ?: continue
+                val name = s.optString("name"); if (name.isBlank()) continue
+                if (s.optInt("id") == selectedId) selected = choices.size
+                val flag = Fmt.flag(s.optString("country"))
+                choices.add(ServerChoice(s, listOfNotNull(flag, name).joinToString("  ")))
             }
-            val radio = FrameLayout(this).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dp(2), if (sel) P.teal else P.fieldLine) }
-                if (sel) addView(View(this@MainActivity).apply { background = u.oval(P.teal) }, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(u.text("سرورها", 14f, true, P.navy).apply { setPaddingRelative(0, 0, dp(8), 0) })
+            val spin = Spinner(this).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                contentDescription = "انتخاب سرور"
+                minimumHeight = dp(48)
+                adapter = ServerMenu(this@MainActivity, font, choices)
+                setSelection(selected)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) {
+                        val choice = parent.getItemAtPosition(pos) as? ServerChoice ?: return
+                        onRow(choice.row)
+                    }
+                    override fun onNothingSelected(parent: AdapterView<*>) {}
+                }
             }
-            row.addView(radio, lp(dp(20), dp(20)))
-            val f = Fmt.flag(s.optString("country"))
-            row.addView(u.text(listOfNotNull(f, name).joinToString("  "), 16f, sel, P.ink).apply { setPaddingRelative(dp(12), 0, 0, 0) }, lp(0, WRAP, 1f))
-            if (sel && phase == Phase.CONNECTED && activeName == name) row.addView(u.text("متصل", 12.5f, true, P.teal))
-            sv.addView(row, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+            serverSpinner = spin
+            row.addView(spin, lp(0, WRAP, 1f))
+            sv.addView(row, lp(MATCH, WRAP))
         }
         col.addView(sv, lp(MATCH, WRAP))
 
@@ -841,10 +851,11 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
     }
 
-    /** Scrolls the home screen to the server list (from the "server unreachable" card). */
+    /** Brings the server menu into view and opens it (from the "server unreachable" card). */
     internal fun showServerList() {
-        val sc = homeScroll ?: return; val card = serversCard ?: return
-        sc.post { sc.smoothScrollTo(0, (card.top - dp(8)).coerceAtLeast(0)) }
+        val sc = homeScroll; val card = serversCard; val spin = serverSpinner
+        if (sc != null && card != null) sc.post { sc.smoothScrollTo(0, (card.top - dp(8)).coerceAtLeast(0)) }
+        spin?.performClick()
     }
 
     private fun cancelTimers() {
@@ -1326,5 +1337,27 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         if (p == Phase.CONNECTED) activeName = rowById(servers(), selectedId)?.optString("name")
         renderHome()
         pulse?.cancel()
+    }
+
+    private class ServerChoice(val row: JSONObject, val label: String) {
+        override fun toString() = label
+    }
+
+    /** Closed row shows the current server; the dropdown lists the account's servers only. */
+    private class ServerMenu(ctx: Context, private val font: Typeface, items: List<ServerChoice>) :
+        ArrayAdapter<ServerChoice>(ctx, 0, items) {
+        private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
+        override fun getView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
+        override fun getDropDownView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
+        private fun line(pos: Int) = TextView(context).apply {
+            text = getItem(pos)?.label.orEmpty()
+            typeface = font
+            textSize = 16f
+            setTextColor(Palette.ink)
+            textDirection = View.TEXT_DIRECTION_ANY_RTL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
+            minHeight = dp(48)
+        }
     }
 }

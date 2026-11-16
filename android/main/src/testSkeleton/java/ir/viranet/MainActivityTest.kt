@@ -152,7 +152,8 @@ class MainActivityTest {
             assertFalse(JSONObject(prefs.getString("cache", "{}")!!).optBoolean("offline"))
             val t = all(a)
             assertTrue(t.contains("سرورها"))
-            assertEquals(7, (1..7).count { n -> t.any { it.endsWith("سرور " + Fmt.fa(n)) } })
+            assertEquals(7, serverRows(a))
+            assertEquals((1..7).map { "سرور " + Fmt.fa(it) }.toSet(), serverLabels(a).toSet())
         } finally { srv.stop(0) }
     }
 
@@ -289,6 +290,12 @@ class MainActivityTest {
         assertTrue(t.contains(ConnectText.failure(Fail.UNREACHABLE)))
         assertTrue(t.contains("انتخاب سرور دیگر"))
         clickText(a, "انتخاب سرور دیگر"); idle()
+        val spin = serverSpinner(a)!!
+        assertTrue("the menu lists the other servers", spin.count > 1)
+        val before = spin.selectedItemPosition
+        spin.setSelection(if (before == 0) 1 else 0); idle()
+        assertTrue("choosing another server is remembered", spin.selectedItemPosition != before)
+        assertEquals(spin.selectedItem.toString(), serverLabels(a)[spin.selectedItemPosition])
     }
 
     @Test fun s7TriesUdpThenTcpBeforeCallingItDown() {
@@ -451,6 +458,47 @@ class MainActivityTest {
         assertShowsConnected(a, "10.8.0.4")
     }
 
+    @Test fun rememberedServerIsTheSpinnerSelection() {
+        prefs.edit().putInt("sel_id", 7).commit()
+        val a = loggedIn()
+        val spin = serverSpinner(a)!!
+        assertEquals("سرور " + Fmt.fa(7), spin.selectedItem.toString())
+        // Picking another server from the menu is remembered.
+        spin.setSelection(0); idle()
+        assertEquals(1, prefs.getInt("sel_id", -1))
+        assertEquals("سرور " + Fmt.fa(1), spin.selectedItem.toString())
+    }
+
+    @Test fun statusBarIconIsTheViranetSilhouetteForEveryState() {
+        val drawn = app.getDrawable(de.blinkt.openvpn.R.drawable.ic_stat_vpn)!!
+        val bmp = (drawn as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            ?: android.graphics.Bitmap.createBitmap(drawn.intrinsicWidth.coerceAtLeast(1), drawn.intrinsicHeight.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888).also {
+                val c = android.graphics.Canvas(it); drawn.setBounds(0, 0, it.width, it.height); drawn.draw(c)
+            }
+        var ink = 0; var clear = 0; var colored = 0
+        for (y in 0 until bmp.height) for (x in 0 until bmp.width) {
+            val p = bmp.getPixel(x, y)
+            val a = android.graphics.Color.alpha(p)
+            if (a < 40) clear++ else if (a > 200) {
+                ink++
+                // White silhouette, including premultiplied edges. A black key icon fails this.
+                val r = android.graphics.Color.red(p); val g = android.graphics.Color.green(p); val b = android.graphics.Color.blue(p)
+                if (r + 12 < a || g + 12 < a || b + 12 < a) colored++
+            }
+        }
+        assertTrue("silhouette has ink", ink > 20)
+        assertTrue("silhouette has transparent pixels", clear > 30)
+        assertEquals("status icon is white, not the colored OpenVPN key", 0, colored)
+        val svc = org.robolectric.Robolectric.buildService(de.blinkt.openvpn.core.OpenVPNService::class.java).create().get()
+        val method = de.blinkt.openvpn.core.OpenVPNService::class.java.getDeclaredMethod(
+            "getIconByConnectionStatus", de.blinkt.openvpn.core.ConnectionStatus::class.java)
+        method.isAccessible = true
+        for (level in de.blinkt.openvpn.core.ConnectionStatus.values())
+            assertEquals(de.blinkt.openvpn.R.drawable.ic_stat_vpn, method.invoke(svc, level))
+        // Launcher stays the adaptive viranet icon, not this silhouette.
+        assertNotNull(app.getDrawable(de.blinkt.openvpn.R.mipmap.ic_launcher))
+    }
+
     @Test fun aNewStartInvalidatesAStopThatIsStillBinding() {
         val ticket = Vpn.stopEpoch()
         assertTrue(Vpn.stopApplies(ticket))
@@ -557,7 +605,16 @@ class MainActivityTest {
 
     private fun acct(pid: String, group: String) = JSONObject().put("ok", true).put("username", "user1")
         .put("product_id", pid).put("group", group).put("status", "فعال")
-    private fun serverRows(a: Activity) = (1..9).count { n -> all(a).any { it.endsWith("سرور " + Fmt.fa(n)) } }
+    private fun serverSpinner(a: Activity): android.widget.Spinner? {
+        val l = ArrayList<View>()
+        a.window.decorView.findViewsWithText(l, "انتخاب سرور", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        return l.filterIsInstance<android.widget.Spinner>().firstOrNull()
+    }
+    private fun serverRows(a: Activity) = serverSpinner(a)?.count ?: 0
+    private fun serverLabels(a: Activity): List<String> {
+        val s = serverSpinner(a) ?: return emptyList()
+        return (0 until s.count).map { s.getItemAtPosition(it).toString() }
+    }
     private fun hostsShown(a: MainActivity): Set<String> {
         val c = (CredStore.load(app) as CredStore.Loaded.Ok).creds
         val rows = Servers.rowsFor(app, JSONObject(prefs.getString("cache", "{}")!!), c.group)

@@ -125,8 +125,39 @@ def main():
         monochrome(fg).save(f"{d}/vn_ic_launcher_monochrome.png", optimize=True)
         legacy(round(48 * s), mark, "rounded").save(f"{d}/ic_launcher.png", optimize=True)
         legacy(round(48 * s), mark, "circle").save(f"{d}/ic_launcher_round.png", optimize=True)
+    notification_icon(mark)
     if "--preview" in sys.argv:
         preview(mark, sys.argv[sys.argv.index("--preview") + 1])
+
+def notification_icon(mark):
+    """White-on-transparent status-bar silhouette. Android uses only the alpha channel."""
+    alpha = mark.getchannel("A")
+    box = alpha.point(lambda p: 255 if p > 40 else 0).getbbox()
+    cropped = alpha.crop(box)
+
+    def harden(p):
+        if p < 70:
+            return 0
+        if p > 150:
+            return 255
+        return int((p - 70) * 255 / 80)
+
+    solid = cropped.point(harden)
+    white = Image.new("L", solid.size, 255)
+    src = Image.merge("RGBA", (white, white, white, solid))
+    for name, px in {"mdpi": 24, "hdpi": 36, "xhdpi": 48, "xxhdpi": 72, "xxxhdpi": 96}.items():
+        pad = max(1, round(px * 0.06))
+        inner = px - 2 * pad
+        w, h = src.size
+        scale = inner / max(w, h)
+        nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+        fitted = src.resize((nw, nh), Image.Resampling.LANCZOS)
+        fitted = Image.merge("RGBA", (Image.new("L", fitted.size, 255),) * 3 + (fitted.getchannel("A").point(harden),))
+        canvas = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+        canvas.paste(fitted, ((px - nw) // 2, (px - nh) // 2), fitted)
+        folder = f"{RES}/drawable-{name}"
+        os.makedirs(folder, exist_ok=True)
+        canvas.save(f"{folder}/vn_stat_notify.png", optimize=True)
 
 def preview(mark, out):
     px, gap = 240, 60

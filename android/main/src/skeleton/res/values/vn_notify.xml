@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar / notification icon: the viranet mark as a white silhouette (vn_stat_notify).
+     Overrides the ics-openvpn key. The launcher icon is a different resource and stays as it is. -->
+<resources>
+    <drawable name="ic_stat_vpn">@drawable/vn_stat_notify</drawable>
+    <drawable name="ic_quick">@drawable/vn_stat_notify</drawable>
+</resources>
