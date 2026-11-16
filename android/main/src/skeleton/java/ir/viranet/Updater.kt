@@ -1,14 +1,17 @@
 package ir.viranet
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import de.blinkt.openvpn.R
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -21,6 +24,18 @@ object Updater {
     private const val TTL = 6 * 3600 * 1000L
     private const val MAX_APK = 100L * 1024 * 1024
     private const val MAX_META = 64 * 1024
+    /** «بعداً» hides this version's notice until the next day, then the next check may show it again. */
+    internal const val SNOOZE_MS = 24L * 3600 * 1000
+    internal const val NOTIFY_ID = 4711
+    internal const val EXTRA_CODE = "code"
+    internal const val ACTION_LATER = "ir.viravpn.app.UPDATE_LATER"
+
+    /**
+     * True only while this exact versionCode is inside its snooze window.
+     * A stored `upd_notified` value does not count: that used to hide the version forever.
+     */
+    internal fun snoozed(now: Long, version: Long, snoozeCode: Long, snoozeUntil: Long): Boolean =
+        version > 0 && snoozeCode == version && now < snoozeUntil
 
     fun currentCode(c: Context): Long { val p = c.packageManager.getPackageInfo(c.packageName, 0)
         return if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong() }
@@ -44,18 +59,35 @@ object Updater {
         return if (i.code > currentCode(c)) i else null
     }
 
-    fun notify(c: Context, u: Info) {
+    fun notify(c: Context, u: Info, now: Long = System.currentTimeMillis()) {
         val sp = c.getSharedPreferences("vira", 0)
-        if (sp.getLong("upd_notified", 0) == u.code) return
+        if (snoozed(now, u.code, sp.getLong("upd_snooze_code", 0), sp.getLong("upd_snooze_until", 0))) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = c.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("vira_update", "به‌روزرسانی", NotificationManager.IMPORTANCE_DEFAULT))
-        val pi = PendingIntent.getActivity(c, 7, Intent(c, MainActivity::class.java).putExtra("vira_about", true)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(c, 7, Intent(c, MainActivity::class.java).putExtra("vira_about", true)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK), flags)
+        val update = PendingIntent.getActivity(c, 8, Intent(c, MainActivity::class.java).putExtra("vira_update", true)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK), flags)
+        val later = PendingIntent.getBroadcast(c, 9, Intent(c, UpdateSnoozeReceiver::class.java)
+            .setAction(ACTION_LATER).putExtra(EXTRA_CODE, u.code), flags)
         val b = (if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(c, "vira_update") else @Suppress("DEPRECATION") android.app.Notification.Builder(c))
-            .setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("نسخه جدید " + u.name)
-            .setContentText("برای به‌روزرسانی بزنید").setContentIntent(pi).setAutoCancel(true)
-        try { nm.notify(4711, b.build()) } catch (_: SecurityException) {}
-        sp.edit().putLong("upd_notified", u.code).apply()
+            .setSmallIcon(R.drawable.ic_stat_vpn).setContentTitle("نسخه جدید " + u.name)
+            .setContentText("برای به‌روزرسانی بزنید").setContentIntent(open).setAutoCancel(true)
+            .addAction(0, "به‌روزرسانی", update).addAction(0, "بعداً", later)
+        try { nm.notify(NOTIFY_ID, b.build()) } catch (_: SecurityException) { return }
+        // Shown once per day for this version. «بعداً» dismisses it and keeps the same window.
+        // After the window, the next check may post it again. upd_notified is not a permanent block.
+        sp.edit().putLong("upd_snooze_code", u.code).putLong("upd_snooze_until", now + SNOOZE_MS).remove("upd_notified").apply()
+    }
+
+    /** «بعداً»: drop the notice and hide this versionCode until [SNOOZE_MS] has passed. */
+    fun snooze(c: Context, code: Long, now: Long = System.currentTimeMillis()) {
+        c.getSharedPreferences("vira", 0).edit()
+            .putLong("upd_snooze_code", code).putLong("upd_snooze_until", now + SNOOZE_MS).remove("upd_notified").apply()
+        try { c.getSystemService(NotificationManager::class.java).cancel(NOTIFY_ID) } catch (_: Exception) {}
     }
 
     fun downloadAndInstall(c: Context, u: Info) {

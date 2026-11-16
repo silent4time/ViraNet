@@ -12,7 +12,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.util.Log;
@@ -116,6 +118,7 @@ public class StatusListener implements VpnStatus.LogListener, VpnStatus.ProfileN
                     }
                 }
 
+                mRebinds = 0;
             } catch (RemoteException | IOException e) {
                 e.printStackTrace();
                 VpnStatus.logException(e);
@@ -127,23 +130,49 @@ public class StatusListener implements VpnStatus.LogListener, VpnStatus.ProfileN
             serviceStatus = null;
             VpnStatus.removeLogListener(StatusListener.this);
             VpnStatus.removeProfileStateListener(StatusListener.this);
+            // The :openvpn process is gone. The platform usually reconnects a BIND_AUTO_CREATE
+            // binding, but after a clean stop that does not always happen, and the UI then stays
+            // on "connecting" because no further STATE arrives. Rebind explicitly.
+            if (mContext != null && !mRebindPosted) {
+                mRebindPosted = true;
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    mRebindPosted = false;
+                    rebind();
+                });
+            }
         }
 
     };
     private Context mContext;
     private String pkgName = "(packageName not yet set)";
+    private boolean mRebindPosted = false;
+    private int mRebinds = 0;
 
     void init(Context c) {
         pkgName = c.getPackageName();
-        Intent intent = new Intent(c, OpenVPNStatusService.class);
-        intent.setAction(OpenVPNService.START_SERVICE);
         mCacheDir = c.getCacheDir();
-
-        c.bindService(intent, mConnection, Context.BIND_AUTO_CREATE);
         this.mContext = c;
+        bindStatusService();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
             logLatestExitReasons(c);
+    }
+
+    private void bindStatusService() {
+        Intent intent = new Intent(mContext, OpenVPNStatusService.class);
+        intent.setAction(OpenVPNService.START_SERVICE);
+        mContext.bindService(intent, mConnection, Context.BIND_AUTO_CREATE);
+    }
+
+    /** Drop the dead binding and connect again. Capped so a missing service cannot loop. */
+    private void rebind() {
+        if (mContext == null || mConnection.serviceStatus != null || mRebinds > 5) return;
+        mRebinds++;
+        try {
+            mContext.unbindService(mConnection);
+        } catch (Exception ignored) {
+        }
+        bindStatusService();
     }
 
     @RequiresApi(Build.VERSION_CODES.R)

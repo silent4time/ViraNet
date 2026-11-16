@@ -1,4 +1,5 @@
 import hashlib, hmac, json, os, secrets, time, re, pathlib, threading
+from urllib.parse import quote
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,7 +26,9 @@ class Guard(BaseHTTPMiddleware):
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/admin"):
             expect = request.session.get("csrf") or ""
             got = request.headers.get("x-csrf-token") or ""
-            if not _same(got, expect):
+            # An empty session token must not compare equal to a missing header: that let the
+            # first POST (before any page set a token) through, including after a login CSRF.
+            if not expect or not got or not _same(got, expect):
                     if request.url.path.startswith("/admin/api"):
                         return JSONResponse({"ok": False, "error": "نشست منقضی شده. صفحه را تازه کنید."}, status_code=403)
                     return RedirectResponse("/admin/login?msg=نشست منقضی شده. صفحه را تازه کنید.", 303)
@@ -41,8 +44,13 @@ class Guard(BaseHTTPMiddleware):
         )
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
         if request.url.path.startswith("/static/"):
-            response.headers["Cache-Control"] = "public, max-age=604800"
+            # Fonts have no query string; styles and script are versioned (?v=).
+            if request.url.path.endswith(".woff2"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.headers["Cache-Control"] = "public, max-age=604800"
         elif request.url.path.startswith("/admin"):
             response.headers["Cache-Control"] = "no-store"
         if request.url.scheme == "https":
@@ -77,7 +85,11 @@ def view_settings():
 
 def redir(path, msg):
     safe = updateguard.redact(msg).replace("\r", " ").replace("\n", " ")[:240]
-    return RedirectResponse(path + "?msg=" + safe, 303)
+    return RedirectResponse(path + "?msg=" + quote(safe), 303)
+
+# Failed admin passwords. Same window as app login. Does not trust X-Forwarded-For
+# unless the peer is loopback (updateguard.client_ip).
+_admin_fail = login.FailureLimiter()
 
 def too_many(retry):
     raise HTTPException(429, "درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید",
@@ -348,12 +360,10 @@ def ensure_csrf(req):
     return tok
 
 def render(req, name, **kw):
-    upd = None
-    if req.session.get("admin"):
-        try: upd = updater.status()
-        except Exception: upd = None
+    # Do not call updater.status() here. It opens GitHub when the cache is cold, and the
+    # value was not shown on these pages. /admin/about checks on purpose.
     return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"),
-                                          "csrf": ensure_csrf(req), "upd": upd, **kw})
+                                          "csrf": ensure_csrf(req), **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -361,21 +371,31 @@ def login_page(req: Request):
 
 @app.post("/admin/login")
 def login_post(req: Request, username: str = Form(...), password: str = Form(...)):
+    ip = updateguard.client_ip(req)
+    ukey = "u:" + (username or "")[:80]
+    retry = _admin_fail.blocked("ip:" + ip) or _admin_fail.blocked(ukey)
+    if retry:
+        return redir("/admin/login", "تلاش‌های ناموفق زیاد بود. چند دقیقه بعد دوباره امتحان کنید.")
     au = db.get("_admin_user")
     if not au:  # first run: create admin, only from the server itself (SSH tunnel), never via the public proxy
         peer = req.client.host if req.client else ""
         if peer not in ("127.0.0.1", "::1", "testclient") or req.headers.get("x-forwarded-for"):
-            return RedirectResponse("/admin/login?msg=حساب مدیر هنوز ساخته نشده؛ از روی خود سرور بسازید", 303)
+            return redir("/admin/login", "حساب مدیر هنوز ساخته نشده؛ از روی خود سرور بسازید")
         if len(password) < 8:
-            return RedirectResponse("/admin/login?msg=رمز حداقل ۸ کاراکتر", 303)
-        salt = secrets.token_hex(8); db.put("_admin_user", username); db.put("_admin_salt", salt)
+            return redir("/admin/login", "رمز حداقل ۸ کاراکتر")
+        salt = secrets.token_hex(16); db.put("_admin_user", username); db.put("_admin_salt", salt)
         db.put("_admin_hash", pw_hash(password, salt))
     elif not (username == au and hmac.compare_digest(pw_hash(password, db.get("_admin_salt")), db.get("_admin_hash"))):
-        time.sleep(1); return RedirectResponse("/admin/login?msg=اطلاعات ورود اشتباه است", 303)
+        _admin_fail.fail("ip:" + ip)
+        _admin_fail.fail(ukey)
+        return redir("/admin/login", "اطلاعات ورود اشتباه است")
+    # New session id material: drop anything planted before the password check.
+    req.session.clear()
     req.session["admin"] = True
+    req.session["csrf"] = secrets.token_urlsafe(32)
     return RedirectResponse("/admin", 303)
 
-@app.get("/admin/logout")
+@app.post("/admin/logout")
 def logout(req: Request):
     req.session.clear(); return RedirectResponse("/admin/login", 303)
 
@@ -387,7 +407,9 @@ def dash(req: Request):
     return render(req, "desk.html", shop=shop, shop_error=shop_error, orders=o, fa=orders.STATUS_FA,
                   sales_on=orders.enabled())
 
-def _load_shop():
+_shop_cache = {"t": 0.0, "shop": None, "err": None}
+
+def _load_shop_now():
     if not gateway.orders_ready():
         return None, "توکن سفارش روی این سرور نیست. بدون آن قیمت ذخیره نمی‌شود."
     try:
@@ -398,11 +420,25 @@ def _load_shop():
         return None, body.get("error_fa") or body.get("error") or "درگاه قیمت‌ها را نداد."
     return body, ""
 
+def _load_shop(force=False):
+    """Desk reads are cached briefly so a refresh does not wait on the gateway again."""
+    now = time.monotonic()
+    ttl = 3 if _shop_cache["err"] else 15
+    if not force and _shop_cache["err"] is not None and now - _shop_cache["t"] < ttl:
+        shop = _shop_cache["shop"]
+        return (json.loads(json.dumps(shop)) if isinstance(shop, dict) else None), _shop_cache["err"]
+    shop, err = _load_shop_now()
+    _shop_cache.update(t=now, shop=shop, err=err)
+    return (json.loads(json.dumps(shop)) if isinstance(shop, dict) else None), err
+
+def _invalidate_shop():
+    _shop_cache.update(t=0.0, shop=None, err=None)
+
 @app.post("/admin/sales")
 def sales_switch(req: Request, on: str = Form("0")):
     need(req)
     db.put("orders_enabled", "1" if on == "1" else "0")
-    return RedirectResponse("/admin?msg=" + ("خرید و تمدید روشن شد" if on == "1" else "خرید و تمدید خاموش شد"), 303)
+    return redir("/admin", "خرید و تمدید روشن شد" if on == "1" else "خرید و تمدید خاموش شد")
 
 @app.post("/admin/shop")
 async def shop_save(req: Request):
@@ -473,11 +509,11 @@ async def shop_save(req: Request):
     try:
         saved = gateway.save_shop(payload)
     except Exception:
-        return RedirectResponse("/admin?msg=درگاه پاسخ نداد", 303)
+        return redir("/admin", "درگاه پاسخ نداد")
     if saved.get("_http", 500) >= 400 or saved.get("ok") is False:
         text = saved.get("error_fa") or saved.get("error") or "ذخیره نشد"
-        return RedirectResponse("/admin?msg=" + str(text)[:180], 303)
-    return RedirectResponse("/admin?msg=قیمت‌ها ذخیره شد", 303)
+        return redir("/admin", str(text)[:180])
+    return redir("/admin", "قیمت‌ها ذخیره شد")
 
 def _commit_shop(shop):
     cards = []
@@ -494,6 +530,7 @@ def _commit_shop(shop):
         return None, "درگاه پاسخ نداد"
     if saved.get("_http", 500) >= 400 or saved.get("ok") is False:
         return None, saved.get("error_fa") or saved.get("error") or "ذخیره نشد"
+    _invalidate_shop()
     return saved, ""
 
 def _api_fail(msg, code=400):
@@ -604,7 +641,17 @@ async def api_card(req: Request):
 def order_act(req: Request, oid: int, act: str):
     need(req)
     m = orders.approve(oid) if act == "approve" else orders.reject(oid)
-    return RedirectResponse(f"/admin?msg={m}", 303)
+    return redir("/admin", str(m))
+
+def _png_icon_ok(data: bytes) -> bool:
+    """A small real PNG. The filename from the upload is not consulted."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 24 or len(data) > 512 * 1024:
+        return False
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or data[12:16] != b"IHDR":
+        return False
+    w = int.from_bytes(data[16:20], "big")
+    h = int.from_bytes(data[20:24], "big")
+    return 8 <= w <= 1024 and 8 <= h <= 1024
 
 SETTING_KEYS = ["app_name", "app_package", "backend_public_url", "gateway_url", "card_number", "card_holder",
                 "card_bank", "bot_platform", "bot_token", "admin_chat_id", "support_text", "default_group", "template_apk_url"]
@@ -632,9 +679,11 @@ async def settings_post(req: Request):
     icon = f.get("app_icon")
     if icon is not None and getattr(icon, "filename", ""):
         data = await icon.read()
-        if data[:8] == b"\x89PNG\r\n\x1a\n":
-            (db.DATA_DIR / "app_icon.png").write_bytes(data); db.put("app_icon", "app_icon.png")
-    return RedirectResponse("/admin/settings?msg=ذخیره شد", 303)
+        if not _png_icon_ok(data):
+            return redir("/admin/settings", "آیکون باید PNG مربع‌مانند تا ۵۱۲ کیلوبایت باشد")
+        # Fixed name under the data dir. The uploaded filename is never used as a path.
+        (db.DATA_DIR / "app_icon.png").write_bytes(data); db.put("app_icon", "app_icon.png")
+    return redir("/admin/settings", "ذخیره شد")
 
 @app.post("/admin/test/{what}")
 def test(req: Request, what: str):
@@ -677,16 +726,21 @@ def pmap_del(req: Request, pid: str):
 @app.post("/admin/servers")
 async def server_add(req: Request, group_code: str = Form(...), name: str = Form(...), sort: int = Form(0),
                      file: UploadFile = File(...), country: str = Form(""), slot: str = Form("")):
-    need(req); txt = (await file.read()).decode("utf-8", "replace")
-    if "remote " not in txt:
-        return RedirectResponse("/admin/servers?msg=فایل ovpn معتبر نیست", 303)
+    need(req)
+    raw = await file.read()
+    # The client filename is ignored. A huge or binary upload must not land in the database.
+    if len(raw) > 200_000 or b"\x00" in raw:
+        return redir("/admin/servers", "فایل ovpn معتبر نیست")
+    txt = raw.decode("utf-8", "replace")
+    if "remote " not in txt or len(txt) > 200_000:
+        return redir("/admin/servers", "فایل ovpn معتبر نیست")
     cc = _country(country)
     sl = _slot(slot)
     if cc is None or sl is False:
-        return RedirectResponse("/admin/servers?msg=کشور باید دو حرف لاتین یا خالی باشد و ردیف عدد ۱ تا ۹۹ یا خالی", 303)
+        return redir("/admin/servers", "کشور باید دو حرف لاتین یا خالی باشد و ردیف عدد ۱ تا ۹۹ یا خالی")
     db.q("INSERT INTO servers(group_code,name,ovpn,sort,country,slot) VALUES(?,?,?,?,?,?)",
-         (group_code, name, txt, sort, cc, sl))
-    return RedirectResponse("/admin/servers?msg=اضافه شد", 303)
+         (group_code[:40], name[:80], txt, sort, cc, sl))
+    return redir("/admin/servers", "اضافه شد")
 
 @app.post("/admin/servers/{sid}/edit")
 def server_edit(req: Request, sid: int, name: str = Form(...), sort: int = Form(0), group_code: str = Form(...),
@@ -695,7 +749,7 @@ def server_edit(req: Request, sid: int, name: str = Form(...), sort: int = Form(
     cc = _country(country)
     sl = _slot(slot)
     if cc is None or sl is False:
-        return RedirectResponse("/admin/servers?msg=کشور باید دو حرف لاتین یا خالی باشد و ردیف عدد ۱ تا ۹۹ یا خالی", 303)
+        return redir("/admin/servers", "کشور باید دو حرف لاتین یا خالی باشد و ردیف عدد ۱ تا ۹۹ یا خالی")
     db.q("UPDATE servers SET name=?,sort=?,group_code=?,enabled=?,country=?,slot=? WHERE id=?",
          (name, sort, group_code, 1 if enabled == "1" else 0, cc, sl, sid))
     return RedirectResponse("/admin/servers", 303)

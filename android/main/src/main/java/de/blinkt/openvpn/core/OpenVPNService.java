@@ -381,25 +381,9 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
     }
 
     private int getIconByConnectionStatus(ConnectionStatus level) {
-        switch (level) {
-            case LEVEL_CONNECTED:
-                return R.drawable.ic_stat_vpn;
-            case LEVEL_AUTH_FAILED:
-            case LEVEL_NONETWORK:
-            case LEVEL_NOTCONNECTED:
-                return R.drawable.ic_stat_vpn_offline;
-            case LEVEL_CONNECTING_NO_SERVER_REPLY_YET:
-            case LEVEL_WAITING_FOR_USER_INPUT:
-                return R.drawable.ic_stat_vpn_outline;
-            case LEVEL_CONNECTING_SERVER_REPLIED:
-                return R.drawable.ic_stat_vpn_empty_halo;
-            case LEVEL_VPNPAUSED:
-                return android.R.drawable.ic_media_pause;
-            case UNKNOWN_LEVEL:
-            default:
-                return R.drawable.ic_stat_vpn;
-
-        }
+        // One monochrome mark for every VPN state (connecting, connected, paused, error).
+        // The skeleton build points ic_stat_vpn at the viranet silhouette; the system paints that alpha white.
+        return R.drawable.ic_stat_vpn;
     }
 
     private void jbNotificationExtras(int priority,
@@ -629,8 +613,7 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
 
         Notification.Builder nbuilder = new Notification.Builder(this);
         nbuilder.setAutoCancel(true);
-        int icon = android.R.drawable.ic_dialog_info;
-        nbuilder.setSmallIcon(icon);
+        nbuilder.setSmallIcon(R.drawable.ic_stat_vpn);
 
         Intent launchVPNIntent = new Intent(this, LaunchVPN.class);
         launchVPNIntent.putExtra(LaunchVPN.EXTRA_KEY, startprofile.getUUIDString());
@@ -1438,8 +1421,7 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
 
         Notification.Builder nbuilder = new Notification.Builder(this);
         nbuilder.setAutoCancel(true);
-        int icon = android.R.drawable.ic_dialog_info;
-        nbuilder.setSmallIcon(icon);
+        nbuilder.setSmallIcon(R.drawable.ic_stat_vpn);
 
         Intent intent;
         int reason;
