@@ -140,9 +140,19 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             val up = try { Updater.check(this) } catch (_: Exception) { null }
             if (up != null) runOnUiThread { Updater.notify(this, up) }
         }
-        if (intent?.getBooleanExtra("vira_about", false) == true) showAbout()
+        openFromNotification(intent)
     }
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("vira_about", false)) showAbout() }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); openFromNotification(i) }
+
+    /** Body of the update notice opens About. «به‌روزرسانی» opens About and starts the same download. */
+    private fun openFromNotification(i: Intent?) {
+        if (i == null) return
+        val update = i.getBooleanExtra("vira_update", false)
+        val about = i.getBooleanExtra("vira_about", false)
+        if (!update && !about) return
+        i.removeExtra("vira_update"); i.removeExtra("vira_about")
+        showAbout(startUpdate = update)
+    }
 
     /** Test hook: Robolectric tests are not in this class, so they cannot call the protected lifecycle methods. */
     internal fun testPause() { onPause() }
@@ -1088,7 +1098,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private fun loggedIn() = creds != null && Login.isConfirmedSession(cached())
     private fun home() { if (loggedIn()) { account = cached(); showHome() } else showLogin(prefillUser = creds?.user) }
 
-    internal fun showAbout() = subPage("درباره و به‌روزرسانی", { home() }) { c ->
+    internal fun showAbout(startUpdate: Boolean = false) = subPage("درباره و به‌روزرسانی", { home() }) { c ->
         val head = u.card(20f, 20).apply { gravity = Gravity.CENTER_HORIZONTAL }
         head.addView(u.mark(64))
         u.gap(head, 10)
@@ -1110,14 +1120,16 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 if (up == null) { st.text = "شما آخرین نسخه را دارید."; return@runOnUiThread }
                 st.text = "نسخهٔ " + Fmt.fa(up.name) + " آمادهٔ دریافت است." + (if (up.notes.isNotBlank()) "\n\n" + up.notes else "")
                 val b = u.primary("به‌روزرسانی") {}
-                b.setOnClickListener {
+                fun runDownload() {
                     b.isEnabled = false; b.text = "در حال دریافت…"
                     thread {
                         val r = try { Updater.downloadAndInstall(this, up); null } catch (e: Exception) { e.message ?: "خطا" }
                         runOnUiThread { b.isEnabled = true; b.text = "به‌روزرسانی"; if (r != null) { st.text = r; st.setTextColor(P.danger) } }
                     }
                 }
+                b.setOnClickListener { runDownload() }
                 u.gap(box, 12); box.addView(b, lp(MATCH, WRAP))
+                if (startUpdate) runDownload()
             }
         }
     }

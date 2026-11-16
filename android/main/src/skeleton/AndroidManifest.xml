@@ -26,6 +26,7 @@
             android:targetActivity="de.blinkt.openvpn.activities.NotImplemented" />
         <activity-alias android:exported="true" android:name="de.blinkt.openvpn.activities.Req"
             android:targetActivity="de.blinkt.openvpn.activities.NotImplemented" />
+        <receiver android:name="ir.viranet.UpdateSnoozeReceiver" android:exported="false" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.viraupdate"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/vira_update_paths" />
