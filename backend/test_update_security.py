@@ -3,6 +3,7 @@ import os, tempfile, pathlib, hashlib, json, socket, time, unittest, urllib.pars
 from unittest import mock
 
 os.environ["VIRA_DATA_DIR"] = tempfile.mkdtemp(prefix="vira-upd-")
+os.environ.setdefault("VIRANET_COOKIE_INSECURE", "1")
 os.environ["VIRA_REPO"] = "example/viravpn"
 
 from fastapi.testclient import TestClient
@@ -312,7 +313,8 @@ class EndpointTests(unittest.TestCase):
         updater.RESOLVE = public_dns
         updater.TOKEN_FILE = pathlib.Path(tempfile.mkdtemp()) / "missing-token"
         cls.client = TestClient(main.app)
-        r = cls.client.post("/admin/login", data={"username": "admin", "password": "secret12345"}, follow_redirects=False)
+        from admintest import login
+        r = login(cls.client, "admin", "secret12345")
         assert r.status_code == 303, r.status_code
 
     @classmethod
@@ -406,13 +408,17 @@ class EndpointTests(unittest.TestCase):
         old = updateguard.MAX_UPLOAD_BODY
         updateguard.MAX_UPLOAD_BODY = 30
         try:
-            capped = self.client.post("/admin/app/upload", files={"apk": ("a.apk", b"x" * 80)}, data={"notes": "hi"}, follow_redirects=False)
+            from admintest import headers
+            capped = self.client.post("/admin/app/upload", files={"apk": ("a.apk", b"x" * 80)}, data={"notes": "hi"},
+                                      headers=headers(self.client), follow_redirects=False)
         finally:
             updateguard.MAX_UPLOAD_BODY = old
         self.assertEqual(capped.status_code, 303)
         self.assertIn("حجم", urllib.parse.unquote(capped.headers["location"]))
         self.assertFalse(main.APK_PATH.exists())
-        bad = self.client.post("/admin/app/upload", files={"apk": ("a.apk", b"not-an-apk")}, data={"notes": "hi"}, follow_redirects=False)
+        from admintest import headers
+        bad = self.client.post("/admin/app/upload", files={"apk": ("a.apk", b"not-an-apk")}, data={"notes": "hi"},
+                               headers=headers(self.client), follow_redirects=False)
         self.assertEqual(bad.status_code, 303)
         self.assertIn("معتبر", urllib.parse.unquote(bad.headers["location"]))
 
@@ -425,10 +431,13 @@ class EndpointTests(unittest.TestCase):
         self.assertNotIn("nv-panel-secret-value", page.text)
         self.assertIn("Fine-grained", page.text)
         self.assertIn("Contents", page.text)
-        saved = self.client.post("/admin/settings", data={"github_token": "not a token", "app_name": "ویرا وی‌پی‌ان"}, follow_redirects=False)
+        from admintest import headers
+        saved = self.client.post("/admin/settings", data={"github_token": "not a token", "app_name": "ویرا وی‌پی‌ان"},
+                                 headers=headers(self.client), follow_redirects=False)
         self.assertEqual(saved.status_code, 303)
         self.assertEqual(db.get("github_token"), TOKEN)
-        cleared = self.client.post("/admin/settings", data={"clear_github_token": "1", "app_name": "ویرا وی‌پی‌ان"}, follow_redirects=False)
+        cleared = self.client.post("/admin/settings", data={"clear_github_token": "1", "app_name": "ویرا وی‌پی‌ان"},
+                                   headers=headers(self.client), follow_redirects=False)
         self.assertEqual(cleared.status_code, 303)
         self.assertEqual(db.get("github_token"), "")
         self.assertEqual(db.get("gateway_token"), "nv-panel-secret-value")

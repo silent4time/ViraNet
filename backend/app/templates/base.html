@@ -5,7 +5,7 @@
 <title>{{ s.app_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=4">
+<link rel="stylesheet" href="/static/admin.css?v=5">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head><body>
 <a class="skip" href="#content">رفتن به محتوا</a>
@@ -20,7 +20,7 @@
 <a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
 <div class="grow"></div>
 <button type="button" class="ghost" data-theme>حالت تیره و روشن</button>
-<a href="/admin/logout">خروج</a>
+<form method="post" action="/admin/logout" class="logout"><button type="submit">خروج</button></form>
 </aside>
 <header class="bar"><a class="word" href="/admin">ویرانت</a>
 <nav aria-label="ناوبری بالا">
@@ -29,7 +29,7 @@
 <a href="/admin/settings">اتصال</a>
 <a href="/admin/app">برنامه</a>
 <a href="/admin/about">درباره</a>
-<a href="/admin/logout">خروج</a>
+<form method="post" action="/admin/logout" class="logout"><button type="submit">خروج</button></form>
 </nav>
 <button type="button" data-theme>حالت</button></header>
 {% endif %}
@@ -40,8 +40,8 @@
 <a href="/admin/servers">سرور</a>
 <a href="/admin/settings">اتصال</a>
 <a href="/admin/app">برنامه</a>
-<a href="/admin/logout">خروج</a>
+<form method="post" action="/admin/logout" class="logout"><button type="submit">خروج</button></form>
 </nav></div>{% endif %}
 <div class="toast" id="toast" role="status"></div>
-<script src="/static/admin.js" defer></script>
+<script src="/static/admin.js?v=5" defer></script>
 </body></html>

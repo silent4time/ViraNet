@@ -42,6 +42,10 @@ class MainActivityTest {
         CredStore.crypto = crypto
         prefs.edit().clear().commit(); ShadowVpnService.setPrepareResult(null)
         useConfig("https://vpn.example.com")
+        // VpnStatus is process-wide. A previous test must not leave LEVEL_CONNECTED behind, or the
+        // connect screen's resync would paint "متصل" during a later attempt.
+        de.blinkt.openvpn.core.VpnStatus.updateStateString(
+            "NOPROCESS", "", de.blinkt.openvpn.R.string.state_noprocess, ConnectionStatus.LEVEL_NOTCONNECTED)
     }
     @After fun done() { Config.frozen = false; Config.loadJson("{}"); CredStore.crypto = CredStore.KeystoreCrypto }
 
@@ -348,6 +352,112 @@ class MainActivityTest {
         a.onVpnState("NOPROCESS", "", ConnectionStatus.LEVEL_NOTCONNECTED)
         assertEquals(MainActivity.Phase.IDLE, a.phase)
         assertTrue(all(a).contains("برای اتصال، دکمه را بزنید."))
+    }
+
+    /** Button label after a full connect: "متصل" on the chip and "قطع اتصال" on the circle, never the connecting chip. */
+    private fun assertShowsConnected(a: MainActivity, ip: String? = null) {
+        assertEquals(MainActivity.Phase.CONNECTED, a.phase)
+        val t = all(a)
+        assertTrue("chip: $t", t.contains("متصل"))
+        assertTrue("button: $t", t.contains("قطع اتصال"))
+        assertFalse("still connecting: $t", t.contains("در حال اتصال"))
+        if (ip != null) assertTrue("tunnel $ip in $t", t.contains(ip))
+    }
+
+    @Test fun repeatedDisconnectConnectCyclesShowTheRealState() {
+        val a = loggedIn()
+        repeat(3) { n ->
+            byDesc(a, "اتصال").performClick(); idle()
+            // The previous stop's NOPROCESS can arrive after the tap, while the new start is still settling.
+            if (n > 0) a.onVpnState("NOPROCESS", "No process running.", ConnectionStatus.LEVEL_NOTCONNECTED)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MainActivity.STOP_SETTLE_MS + 400))
+            assertEquals("cycle $n still starting", MainActivity.Phase.CONNECTING, a.phase)
+            a.onVpnState("AUTH", "", ConnectionStatus.LEVEL_CONNECTING_SERVER_REPLIED)
+            assertTrue(all(a).contains("در حال بررسی نام کاربری و رمز…"))
+            val ip = "10.8.0." + (n + 2)
+            a.onVpnState("CONNECTED", "SUCCESS,$ip,5.202.161.125,70", ConnectionStatus.LEVEL_CONNECTED)
+            assertShowsConnected(a, ip)
+            byDesc(a, "قطع اتصال").performClick(); idle()
+            assertEquals(MainActivity.Phase.STOPPING, a.phase)
+            a.onVpnState("EXITING", "", ConnectionStatus.LEVEL_NOTCONNECTED)
+            assertEquals("cycle $n idle", MainActivity.Phase.IDLE, a.phase)
+            assertTrue(all(a).contains("برای اتصال، دکمه را بزنید."))
+        }
+    }
+
+    @Test fun s7UdpTimeoutThenTcpConnectedLeavesTheConnectingChip() {
+        prefs.edit().putInt("sel_id", 7).commit()
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("RECONNECTING", "server_poll,,,,,", ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET)
+        assertEquals("UDP 71 failed, TCP 70 still to try", MainActivity.Phase.CONNECTING, a.phase)
+        a.onVpnState("TCP_CONNECT", "", ConnectionStatus.LEVEL_CONNECTING_NO_SERVER_REPLY_YET)
+        a.onVpnState("CONNECTED", "SUCCESS,10.8.0.8,1.2.3.4,70", ConnectionStatus.LEVEL_CONNECTED)
+        assertShowsConnected(a, "10.8.0.8")
+    }
+
+    @Test fun networkLossAndServerDropThenConnectAgainTrackTheEngine() {
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.onVpnState("CONNECTED", "SUCCESS,10.8.0.6,x,70", ConnectionStatus.LEVEL_CONNECTED)
+        a.onVpnState("NONETWORK", "", ConnectionStatus.LEVEL_NONETWORK)
+        assertEquals(MainActivity.Phase.CONNECTING, a.phase)
+        assertTrue(all(a).contains("در حال اتصال"))
+        a.onVpnState("CONNECTED", "SUCCESS,10.8.0.6,x,70", ConnectionStatus.LEVEL_CONNECTED)
+        assertShowsConnected(a, "10.8.0.6")
+        // The server (or the process) closed the tunnel. The button must leave "متصل" without another tap.
+        a.onVpnState("NOPROCESS", "", ConnectionStatus.LEVEL_NOTCONNECTED)
+        assertEquals(MainActivity.Phase.IDLE, a.phase)
+        assertTrue(all(a).contains("برای اتصال، دکمه را بزنید."))
+        byDesc(a, "اتصال").performClick(); idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(MainActivity.STOP_SETTLE_MS + 400))
+        a.onVpnState("CONNECTED", "SUCCESS,10.8.0.9,x,71", ConnectionStatus.LEVEL_CONNECTED)
+        assertShowsConnected(a, "10.8.0.9")
+    }
+
+    @Test fun byteCountsWhileConnectingMeanTheTunnelIsUp() {
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.updateByteCount(0, 0, 0, 0); idle()
+        assertEquals("zeros are not a connection", MainActivity.Phase.CONNECTING, a.phase)
+        a.updateByteCount(4096, 1024, 4096, 1024); idle()
+        assertShowsConnected(a)
+    }
+
+    @Test fun connectedWhilePausedIsShownAgainOnResume() {
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.testPause()
+        // Status service (other process) moved the level; the activity listener was removed with the pause.
+        de.blinkt.openvpn.core.VpnStatus.updateStateString(
+            "CONNECTED", "SUCCESS,10.8.0.6,5.202.161.125,70,,",
+            de.blinkt.openvpn.R.string.state_connected, ConnectionStatus.LEVEL_CONNECTED)
+        assertEquals(MainActivity.Phase.CONNECTING, a.phase)
+        a.testResume(); idle()
+        assertShowsConnected(a, "10.8.0.6")
+    }
+
+    @Test fun missedConnectedCallbackIsRecoveredFromTheEngineLevel() {
+        val a = loggedIn()
+        byDesc(a, "اتصال").performClick(); idle()
+        a.testPause()
+        de.blinkt.openvpn.core.VpnStatus.updateStateString(
+            "CONNECTED", "SUCCESS,10.8.0.4,5.202.161.125,70,,",
+            de.blinkt.openvpn.R.string.state_connected, ConnectionStatus.LEVEL_CONNECTED)
+        // The engine level moved while the listener was off. After the resync interval the phase
+        // follows it, and coming back to the screen shows «متصل», not «در حال اتصال».
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1500))
+        a.testResume(); idle()
+        assertShowsConnected(a, "10.8.0.4")
+    }
+
+    @Test fun aNewStartInvalidatesAStopThatIsStillBinding() {
+        val ticket = Vpn.stopEpoch()
+        assertTrue(Vpn.stopApplies(ticket))
+        Vpn.beginStartEpoch()
+        assertFalse("late stopVPN must not SIGINT the session just started", Vpn.stopApplies(ticket))
+        val again = Vpn.stopEpoch()
+        assertTrue(Vpn.stopApplies(again))
     }
 
     @Test fun purchaseWithoutBackendExplainsInsteadOfDeadScreen() {
