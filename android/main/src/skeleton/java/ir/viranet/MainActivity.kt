@@ -1222,9 +1222,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val bankOn = methods != null && methods.optBoolean("bank")
         val prices = HashMap<Int, Long>()
         val group = RadioGroup(this)
-        for (i in 0 until plans.length()) {
-            val p = plans.optJSONObject(i) ?: continue
-            if (p.optString("kind") != "both" && p.optString("kind") != kind) continue
+        val shown = Shop.visible(plans, kind, account)
+        for (p in shown) {
             val price = if (kind == "renew" && p.has("renew_toman")) p.optLong("renew_toman") else p.optLong("price_toman")
             prices[p.getInt("id")] = price
             group.addView(RadioButton(this).apply {
@@ -1232,9 +1231,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 text = p.getString("title") + " — " + Fmt.money(price) + " تومان"
             })
         }
+        if (group.childCount == 1) group.check((group.getChildAt(0) as RadioButton).id)
         val plansCard = u.card(20f, 16)
-        plansCard.addView(u.text("انتخاب پلن", 15f, true, P.navy))
-        if (group.childCount == 0) plansCard.addView(u.text("فعلاً پلنی برای این بخش تعریف نشده است.", 14f, false, P.muted))
+        plansCard.addView(u.text(if (kind == "renew") "پلن این حساب" else "انتخاب پلن", 15f, true, P.navy))
+        if (group.childCount == 0) plansCard.addView(u.text(
+            if (kind == "renew") "پلنی برای تمدید این حساب پیدا نشد." else "فعلاً پلنی برای این بخش تعریف نشده است.",
+            14f, false, P.muted))
         plansCard.addView(group)
         if (cardOn && group.childCount > 0) {
             plansCard.addView(u.text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5f, false, P.muted).apply {

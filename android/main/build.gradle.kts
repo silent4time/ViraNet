@@ -51,8 +51,8 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 606
-        versionName = "0.6.6"
+        versionCode = 607
+        versionName = "0.6.7"
         // applicationId stays ir.viravpn.app so an existing install can upgrade. viraPackage remains a read alias.
         applicationId = (project.findProperty("viranetPackage") ?: project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
         manifestPlaceholders["viraAppName"] = (project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString()
