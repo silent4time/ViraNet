@@ -98,6 +98,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     internal var totalIn = -1L
     internal var totalOut = -1L
     internal var tunnelIp: String? = null
+    private var exitLine: String? = null
+    private var exitPending = false
+    private var exitGen = 0
 
     // Live views of the home screen
     private var homeScroll: ScrollView? = null
@@ -622,14 +625,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
         u.gap(hero, 14)
         val chosenName = chosen?.optString("name").orEmpty()
-        val place = ServerPlace.of(chosen)
-        val flag = Fmt.flag(place?.cc ?: chosen?.optString("country"))
-        hero.addView(u.text(listOfNotNull(flag, chosenName.ifBlank { null }).joinToString("  "), 18f, true, P.ink).apply { gravity = Gravity.CENTER })
-        place?.let {
-            hero.addView(u.text(ServerPlace.beside(it), 14f, false, P.navy).apply {
-                gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(2), 0, 0)
-            })
-        }
+        hero.addView(u.text(chosenName, 18f, true, P.ink).apply { gravity = Gravity.CENTER })
         detailView = u.text(detailText(), 14f, false, P.muted).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(2), 0, 0) }
         hero.addView(detailView, lp(MATCH, WRAP))
         if (!ready && chosen != null) hero.addView(u.text(ConnectText.failure(Fail.NO_PROFILE), 13f, false, P.danger).apply { gravity = Gravity.CENTER })
@@ -700,15 +696,19 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         tunnelView = TextView(this).apply { textSize = 15f; typeface = bold; setTextColor(P.ink); textDirection = View.TEXT_DIRECTION_LTR }
         ipRow.addView(tunnelView)
         stats.addView(ipRow, lp(MATCH, WRAP))
-        place?.let {
-            u.gap(stats, 8)
-            val srv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
-            srv.addView(u.text("آی‌پی سرور", 12.5f, false, P.muted))
-            srv.addView(u.text(ServerPlace.beside(it), 15f, true, P.ink).apply {
-                textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(2), 0, 0)
-            })
-            stats.addView(srv, lp(MATCH, WRAP))
+        u.gap(stats, 8)
+        val exitText = when {
+            phase != Phase.CONNECTED -> "بعد از اتصال، کشور و شهر سرور خروجی اینجا می‌آید"
+            exitLine == null -> "در حال پیدا کردن کشور و شهر سرور خروجی…"
+            else -> exitLine!!
         }
+        val srv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
+        srv.addView(u.text("سرور خروجی", 12.5f, false, P.muted))
+        srv.addView(u.text(exitText, 15f, phase == Phase.CONNECTED && exitLine != null, P.ink).apply {
+            textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(2), 0, 0)
+        })
+        stats.addView(srv, lp(MATCH, WRAP))
+        if (phase == Phase.CONNECTED) ensureExit()
         col.addView(stats, lp(MATCH, WRAP))
 
         // One compact server menu instead of a radio row per server, so the home screen stays short.
@@ -731,8 +731,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 val s = list.optJSONObject(i) ?: continue
                 val name = s.optString("name"); if (name.isBlank()) continue
                 if (s.optInt("id") == selectedId) selected = choices.size
-                val flag = Fmt.flag(ServerPlace.of(s)?.cc ?: s.optString("country"))
-                choices.add(ServerChoice(s, listOfNotNull(flag, name).joinToString("  ")))
+                choices.add(ServerChoice(s, name))
             }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             row.addView(u.text("سرورها", 14f, true, P.navy).apply { setPaddingRelative(0, 0, dp(8), 0) })
@@ -803,9 +802,27 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         tunnelView?.text = if (on && !tunnelIp.isNullOrBlank()) tunnelIp else "—"
     }
 
+    /** One lookup per connection. The request leaves through the tunnel, so the answer is the exit, not the entry. */
+    private fun ensureExit() {
+        if (exitLine != null || exitPending) return
+        exitPending = true
+        val gen = exitGen
+        Thread {
+            val line = try { ExitPlace.lookup() } catch (_: Exception) { null }
+            runOnUiThread {
+                if (gen != exitGen || isDestroyed) return@runOnUiThread
+                exitPending = false
+                if (phase != Phase.CONNECTED) return@runOnUiThread
+                exitLine = line ?: "مکان سرور خروجی مشخص نشد"
+                refreshHome()
+            }
+        }.start()
+    }
+
     private fun resetTraffic() {
         sampleIn = -1L; sampleOut = -1L; sampleAt = 0L
         downBps = -1.0; upBps = -1.0; totalIn = -1L; totalOut = -1L; tunnelIp = null
+        exitLine = null; exitPending = false; exitGen++
         paintMetrics()
     }
 
@@ -1377,10 +1394,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         override fun getView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
         override fun getDropDownView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
         private fun line(pos: Int) = TextView(context).apply {
-            val item = getItem(pos)
-            val place = item?.row?.let { ServerPlace.of(it) }
-            val where = place?.let { ServerPlace.beside(it) }
-            text = if (where.isNullOrBlank()) item?.label.orEmpty() else item?.label.orEmpty() + "\n" + where
+            text = getItem(pos)?.label.orEmpty()
             typeface = font
             textSize = 16f
             setTextColor(Palette.ink)

@@ -98,6 +98,9 @@ object Vpn {
         "pull-filter ignore \"ifconfig-ipv6\"",
         "pull-filter ignore \"route-ipv6\"",
         "route 0.0.0.0 0.0.0.0 $TUNNEL_GW",
+        // Bigger socket buffers. The servers stay on the profile cipher; this only stops the socket from choking.
+        "sndbuf 524288",
+        "rcvbuf 524288",
     )
 
     /**

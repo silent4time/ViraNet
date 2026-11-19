@@ -970,6 +970,12 @@ async def app_upload(req: Request):
     return redir("/admin/app", "نسخه " + str(inf.get("version_name")) + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند")
 
 def version_payload():
+    # The phone asks this process. The file itself comes from the latest GitHub release when a token is set.
+    try:
+        if updater.ensure_app_release(APK_PATH):
+            invalidate_publish_cache()
+    except Exception:
+        pass
     # Hash is cached by mtime. A changed file is rechecked before the old JSON is reused.
     digest = published_sha()
     sig = _apk_meta["sig"]

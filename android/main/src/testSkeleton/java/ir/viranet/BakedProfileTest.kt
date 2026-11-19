@@ -37,13 +37,7 @@ class BakedProfileTest {
         assertEquals(2, r.length())
         val remotes = (0 until 2).flatMap { OvpnMerge.remotesOf(Servers.profilesOf(r.getJSONObject(it))[0]) }
         assertEquals(listOf("mr.novinland.xyz:1370/tcp", "mr.novinland.xyz:1360/udp"), remotes)
-        for (i in 0 until 2) {
-            val row = r.getJSONObject(i)
-            assertEquals("IR", row.optString("country"))
-            assertEquals("ایران", row.optString("country_name"))
-            assertEquals("تهران", row.optString("city"))
-            assertEquals("91.223.146.13", row.optString("ip"))
-        }
+        for (i in 0 until 2) assertEquals("", r.getJSONObject(i).optString("country"))
     }
 
     @Test fun s1s7PackHasSevenRowsAndS7HasTwoTransports() {

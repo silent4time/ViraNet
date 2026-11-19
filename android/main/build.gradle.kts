@@ -51,8 +51,8 @@ android {
         minSdk = 23
         targetSdk = 37
         //targetSdkPreview = "UpsideDownCake"
-        versionCode = 604
-        versionName = "0.6.4"
+        versionCode = 605
+        versionName = "0.6.5"
         // applicationId stays ir.viravpn.app so an existing install can upgrade. viraPackage remains a read alias.
         applicationId = (project.findProperty("viranetPackage") ?: project.findProperty("viraPackage") ?: "ir.viravpn.app").toString()
         manifestPlaceholders["viraAppName"] = (project.findProperty("viranetAppName") ?: project.findProperty("viraAppName") ?: "viranet").toString()
@@ -337,25 +337,7 @@ abstract class BakeViranetAssetsTask : DefaultTask() {
                     require("remote " in t && "<ca>" in t) { "seed $f.ovpn is not a usable profile" }
                     t
                 }
-                val host = Regex("""(?m)^\s*remote\s+(\S+)""").find(ovpns[0])?.groupValues?.get(1)?.lowercase()
-                val place = mapOf(
-                    "mr.novinland.xyz" to listOf("91.223.146.13", "IR", "ایران", "تهران"),
-                    "s1.novinland.xyz" to listOf("91.223.146.5", "IR", "ایران", "تهران"),
-                    "s2.novinland.xyz" to listOf("91.223.146.6", "IR", "ایران", "تهران"),
-                    "s3.novinland.xyz" to listOf("91.223.146.3", "IR", "ایران", "تهران"),
-                    "s4.novinland.xyz" to listOf("5.202.161.126", "IR", "ایران", "تهران"),
-                    "s5.novinland.xyz" to listOf("91.223.146.11", "IR", "ایران", "تهران"),
-                    "s6.novinland.xyz" to listOf("91.223.146.10", "IR", "ایران", "تهران"),
-                    "s7.novinland.xyz" to listOf("5.202.161.125", "IR", "ایران", "تهران"),
-                )[host]
-                mapOf(
-                    "id" to n, "name" to "سرور " + fa(n),
-                    "country" to (place?.get(1) ?: ""),
-                    "country_name" to (place?.get(2) ?: ""),
-                    "city" to (place?.get(3) ?: ""),
-                    "ip" to (place?.get(0) ?: ""),
-                    "ovpns" to ovpns
-                )
+                mapOf("id" to n, "name" to "سرور " + fa(n), "country" to "", "ovpns" to ovpns)
             }
             val doc = mapOf("format" to "viranet-servers-v1", "group" to group, "servers" to servers)
             out.resolve("servers/$group.json").writeText(groovy.json.JsonOutput.toJson(doc))
