@@ -698,8 +698,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         stats.addView(ipRow, lp(MATCH, WRAP))
         u.gap(stats, 8)
         val exitText = when {
-            phase != Phase.CONNECTED -> "بعد از اتصال، کشور و شهر سرور خروجی اینجا می‌آید"
-            exitLine == null -> "در حال پیدا کردن کشور و شهر سرور خروجی…"
+            phase != Phase.CONNECTED -> "بعد از اتصال، شهر سرور خروجی اینجا می‌آید"
+            exitLine == null -> "در حال پیدا کردن شهر سرور خروجی…"
             else -> exitLine!!
         }
         val srv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
@@ -767,7 +767,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         if (!account.optBoolean("offline") && (status.isNotBlank() || expire.isNotBlank())) {
             val parts = ArrayList<String>()
             if (status.isNotBlank()) parts.add("اشتراک: $status")
-            if (expire.isNotBlank()) parts.add("انقضا: " + Fmt.fa(expire))
+            if (expire.isNotBlank()) parts.add("انقضا: " + Fmt.jalaliDate(expire))
             account.optJSONArray("status_badges")?.let { b -> (0 until b.length()).map { b.optString(it).trim() }.filter { it.isNotEmpty() && it != status }.forEach { parts.add(it) } }
             acc.addView(u.text(parts.joinToString("  ·  "), 14f, false, if (status == "فعال") P.teal else P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
         }
@@ -1337,8 +1337,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                             if (!o.isNull("password")) {
                                 remember(o.getString("username"), o.getString("password"), o)
                                 info.text = "نام کاربری: " + o.getString("username") + "\nرمز عبور: " + o.getString("password") +
-                                    "\nانقضا: " + Fmt.fa(o.optString("expire_at_jalali"))
-                            } else info.text = "تمدید انجام شد. انقضای جدید: " + Fmt.fa(o.optString("expire_at_jalali", ""))
+                                    "\nانقضا: " + Fmt.jalaliDate(o.optString("expire_at_jalali"))
+                            } else info.text = "تمدید انجام شد. انقضای جدید: " + Fmt.jalaliDate(o.optString("expire_at_jalali", ""))
                             prefs.edit().remove("order_id").apply()
                             u.gap(box, 12)
                             box.addView(u.primary("ورود به حساب") { refresh(); if (prefs.contains("cache")) home() else showLogin() }, lp(MATCH, WRAP))
