@@ -622,8 +622,14 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
         u.gap(hero, 14)
         val chosenName = chosen?.optString("name").orEmpty()
-        val flag = Fmt.flag(chosen?.optString("country"))
+        val place = ServerPlace.of(chosen)
+        val flag = Fmt.flag(place?.cc ?: chosen?.optString("country"))
         hero.addView(u.text(listOfNotNull(flag, chosenName.ifBlank { null }).joinToString("  "), 18f, true, P.ink).apply { gravity = Gravity.CENTER })
+        place?.let {
+            hero.addView(u.text(ServerPlace.beside(it), 14f, false, P.navy).apply {
+                gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(2), 0, 0)
+            })
+        }
         detailView = u.text(detailText(), 14f, false, P.muted).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(2), 0, 0) }
         hero.addView(detailView, lp(MATCH, WRAP))
         if (!ready && chosen != null) hero.addView(u.text(ConnectText.failure(Fail.NO_PROFILE), 13f, false, P.danger).apply { gravity = Gravity.CENTER })
@@ -694,6 +700,15 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         tunnelView = TextView(this).apply { textSize = 15f; typeface = bold; setTextColor(P.ink); textDirection = View.TEXT_DIRECTION_LTR }
         ipRow.addView(tunnelView)
         stats.addView(ipRow, lp(MATCH, WRAP))
+        place?.let {
+            u.gap(stats, 8)
+            val srv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
+            srv.addView(u.text("آی‌پی سرور", 12.5f, false, P.muted))
+            srv.addView(u.text(ServerPlace.beside(it), 15f, true, P.ink).apply {
+                textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(2), 0, 0)
+            })
+            stats.addView(srv, lp(MATCH, WRAP))
+        }
         col.addView(stats, lp(MATCH, WRAP))
 
         // One compact server menu instead of a radio row per server, so the home screen stays short.
@@ -716,7 +731,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 val s = list.optJSONObject(i) ?: continue
                 val name = s.optString("name"); if (name.isBlank()) continue
                 if (s.optInt("id") == selectedId) selected = choices.size
-                val flag = Fmt.flag(s.optString("country"))
+                val flag = Fmt.flag(ServerPlace.of(s)?.cc ?: s.optString("country"))
                 choices.add(ServerChoice(s, listOfNotNull(flag, name).joinToString("  ")))
             }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1352,7 +1367,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     }
 
     private class ServerChoice(val row: JSONObject, val label: String) {
-        override fun toString() = label
+        override fun toString() = row.optString("name").ifBlank { label }
     }
 
     /** Closed row shows the current server; the dropdown lists the account's servers only. */
@@ -1362,7 +1377,10 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         override fun getView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
         override fun getDropDownView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
         private fun line(pos: Int) = TextView(context).apply {
-            text = getItem(pos)?.label.orEmpty()
+            val item = getItem(pos)
+            val place = item?.row?.let { ServerPlace.of(it) }
+            val where = place?.let { ServerPlace.beside(it) }
+            text = if (where.isNullOrBlank()) item?.label.orEmpty() else item?.label.orEmpty() + "\n" + where
             typeface = font
             textSize = 16f
             setTextColor(Palette.ink)
