@@ -356,7 +356,8 @@ def ensure_app_release(dest):
     db.put("app_version_code", str(code))
     db.put("app_version_name", str(meta.get("version_name") or info.get("version") or "")[:64])
     db.put("app_sha256", digest)
-    db.put("app_notes", updateguard.redact(info.get("notes") or "")[:4000])
+    # The GitHub release text is not shown in the app. A note appears only after it is saved in the panel.
+    db.put("app_notes", "")
     return True
 
 

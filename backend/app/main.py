@@ -969,6 +969,15 @@ async def app_upload(req: Request):
         invalidate_publish_cache()
     return redir("/admin/app", "نسخه " + str(inf.get("version_name")) + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند")
 
+@app.post("/admin/app/notes")
+def app_notes_save(req: Request, notes: str = Form("")):
+    """The only text the phone may show under an update. Empty means no extra sentence."""
+    need(req)
+    text = updateguard.redact(notes.strip())[:500]
+    db.put("app_notes", text)
+    invalidate_publish_cache()
+    return redir("/admin/app", "توضیح ذخیره شد" if text else "توضیح پاک شد")
+
 def version_payload():
     # The phone asks this process. The file itself comes from the latest GitHub release when a token is set.
     try:

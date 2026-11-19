@@ -90,7 +90,7 @@ object Updater {
         try { c.getSystemService(NotificationManager::class.java).cancel(NOTIFY_ID) } catch (_: Exception) {}
     }
 
-    fun downloadAndInstall(c: Context, u: Info) {
+    fun downloadAndInstall(c: Context, u: Info, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
         if (Build.VERSION.SDK_INT >= 26 && !c.packageManager.canRequestPackageInstalls()) {
             c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             throw Exception("اجازه نصب از این برنامه را بدهید و دوباره «به‌روزرسانی» را بزنید")
@@ -120,6 +120,9 @@ object Updater {
                 if (code != 200) throw Exception("دانلود ناموفق بود ($code)")
                 val md = MessageDigest.getInstance("SHA-256")
                 var total = 0L
+                val length = h.contentLengthLong
+                var reported = 0L
+                onProgress(0, length)
                 h.inputStream.use { i -> f.outputStream().use { o ->
                     val buf = ByteArray(65536)
                     while (true) {
@@ -129,8 +132,13 @@ object Updater {
                         if (total > MAX_APK) throw Exception("فایل به‌روزرسانی بیش از حد بزرگ است")
                         md.update(buf, 0, n)
                         o.write(buf, 0, n)
+                        if (total - reported >= 256 * 1024) {
+                            reported = total
+                            onProgress(total, length)
+                        }
                     }
                 } }
+                onProgress(total, if (length > 0) length else total)
                 val got = md.digest().joinToString("") { "%02x".format(it) }
                 if (!got.equals(u.sha256, true)) throw Exception("فایل دانلودشده سالم نیست (checksum)")
                 break

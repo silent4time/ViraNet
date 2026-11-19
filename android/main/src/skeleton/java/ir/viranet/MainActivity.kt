@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -1150,17 +1151,55 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             runOnUiThread {
                 if (err != null) { st.text = err; st.setTextColor(P.danger); return@runOnUiThread }
                 if (up == null) { st.text = "شما آخرین نسخه را دارید."; return@runOnUiThread }
-                st.text = "نسخهٔ " + Fmt.fa(up.name) + " آمادهٔ دریافت است." + (if (up.notes.isNotBlank()) "\n\n" + up.notes else "")
+                st.text = "نسخهٔ " + Fmt.fa(up.name) + " آمادهٔ دریافت است."
+                if (up.notes.isNotBlank()) {
+                    box.addView(u.text(up.notes, 14f, false, P.muted).apply { setPaddingRelative(0, dp(8), 0, 0) })
+                }
+                val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    visibility = View.GONE
+                    max = 1000
+                    isIndeterminate = false
+                    progressTintList = ColorStateList.valueOf(P.teal)
+                    progressBackgroundTintList = ColorStateList.valueOf(P.line)
+                }
                 val b = u.primary("به‌روزرسانی") {}
+                fun showProgress(done: Long, total: Long) {
+                    bar.visibility = View.VISIBLE
+                    if (total > 0) {
+                        val pct = ((done * 1000L) / total).toInt().coerceIn(0, 1000)
+                        bar.isIndeterminate = false
+                        bar.progress = pct
+                        st.text = "در حال دریافت… " + Fmt.fa(pct / 10) + "٪"
+                    } else {
+                        bar.isIndeterminate = true
+                        st.text = "در حال دریافت… " + Fmt.total(done)
+                    }
+                }
                 fun runDownload() {
-                    b.isEnabled = false; b.text = "در حال دریافت…"
+                    b.isEnabled = false
+                    b.text = "در حال دریافت…"
+                    showProgress(0, -1)
                     thread {
-                        val r = try { Updater.downloadAndInstall(this, up); null } catch (e: Exception) { e.message ?: "خطا" }
-                        runOnUiThread { b.isEnabled = true; b.text = "به‌روزرسانی"; if (r != null) { st.text = r; st.setTextColor(P.danger) } }
+                        val r = try {
+                            Updater.downloadAndInstall(this, up) { done, total -> runOnUiThread { if (st.isAttachedToWindow) showProgress(done, total) } }
+                            null
+                        } catch (e: Exception) { e.message ?: "خطا" }
+                        runOnUiThread {
+                            if (!st.isAttachedToWindow) return@runOnUiThread
+                            if (r != null) {
+                                b.isEnabled = true; b.text = "به‌روزرسانی"; bar.visibility = View.GONE
+                                st.text = r; st.setTextColor(P.danger)
+                            } else {
+                                bar.progress = 1000
+                                st.text = "دریافت تمام شد. نصب را تأیید کنید."
+                                st.setTextColor(P.ink)
+                                b.text = "به‌روزرسانی"
+                            }
+                        }
                     }
                 }
                 b.setOnClickListener { runDownload() }
-                u.gap(box, 12); box.addView(b, lp(MATCH, WRAP))
+                u.gap(box, 12); box.addView(bar, lp(MATCH, dp(8))); u.gap(box, 12); box.addView(b, lp(MATCH, WRAP))
                 if (startUpdate) runDownload()
             }
         }
