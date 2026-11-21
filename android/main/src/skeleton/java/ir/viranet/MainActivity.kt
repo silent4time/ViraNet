@@ -698,18 +698,14 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         ipRow.addView(tunnelView)
         stats.addView(ipRow, lp(MATCH, WRAP))
         u.gap(stats, 8)
-        val exitText = when {
-            phase != Phase.CONNECTED -> "بعد از اتصال، شهر سرور خروجی اینجا می‌آید"
-            exitLine == null -> "در حال پیدا کردن شهر سرور خروجی…"
-            else -> exitLine!!
+        // The exit place appears only after connect: flag, city and IP, without a title.
+        if (phase == Phase.CONNECTED) {
+            val exitText = exitLine ?: "در حال پیدا کردن شهر…"
+            val srv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
+            srv.addView(u.text(exitText, 15f, exitLine != null, P.ink).apply { textDirection = View.TEXT_DIRECTION_LTR })
+            stats.addView(srv, lp(MATCH, WRAP))
+            ensureExit()
         }
-        val srv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
-        srv.addView(u.text("سرور خروجی", 12.5f, false, P.muted))
-        srv.addView(u.text(exitText, 15f, phase == Phase.CONNECTED && exitLine != null, P.ink).apply {
-            textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(2), 0, 0)
-        })
-        stats.addView(srv, lp(MATCH, WRAP))
-        if (phase == Phase.CONNECTED) ensureExit()
         col.addView(stats, lp(MATCH, WRAP))
 
         // One compact server menu instead of a radio row per server, so the home screen stays short.
@@ -814,7 +810,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 if (gen != exitGen || isDestroyed) return@runOnUiThread
                 exitPending = false
                 if (phase != Phase.CONNECTED) return@runOnUiThread
-                exitLine = line ?: "مکان سرور خروجی مشخص نشد"
+                exitLine = line ?: "مکان مشخص نشد"
                 refreshHome()
             }
         }.start()
