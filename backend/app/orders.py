@@ -1,5 +1,5 @@
 import json, os, time, secrets
-from . import db, gateway, mailer
+from . import db, gateway, mailer, mail_template
 
 MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
 
@@ -125,9 +125,35 @@ def maybe_mail(o):
     if len(lines) < 2:
         return
     title = "تمدید اکانت ویرانت" if o.get("kind") == "renew" else "اکانت جدید ویرانت"
-    if not mailer.send(to, title, "\n".join(lines)):
+    extras = _mail_extras()
+    html = mail_template.render(
+        kind=o.get("kind"),
+        plan=view.get("plan") or "",
+        username=view.get("username") or "",
+        password=view.get("password") or "",
+        expire=view.get("expire_at_jalali") or "",
+        **extras,
+    )
+    if not mailer.send(to, title, "\n".join(lines), html=html):
         return
     _set(o["id"], mailed=1)
+
+
+def _mail_extras():
+    """Read shop settings at send time so this module does not import main at load."""
+    from . import main
+    host = main.shop_public_host()
+    logo = ("https://" + host + "/static/apple-touch-icon.png") if host else ""
+    note = str(db.get("support_text") or "").strip()
+    return {
+        "download_url": main.app_download_url(),
+        "app_version": str(db.get("app_version_name") or "").strip(),
+        "support_links": main.shop_support_links(),
+        "support_text": note,
+        "logo_url": logo,
+        "app_name": str(db.get("app_name") or "").strip() or "ویرانت",
+    }
+
 
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
