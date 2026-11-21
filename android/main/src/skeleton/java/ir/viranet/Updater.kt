@@ -14,6 +14,8 @@ import androidx.core.content.FileProvider
 import de.blinkt.openvpn.R
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -90,66 +92,185 @@ object Updater {
         try { c.getSystemService(NotificationManager::class.java).cancel(NOTIFY_ID) } catch (_: Exception) {}
     }
 
-    fun downloadAndInstall(c: Context, u: Info, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
-        if (Build.VERSION.SDK_INT >= 26 && !c.packageManager.canRequestPackageInstalls()) {
-            c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            throw Exception("اجازه نصب از این برنامه را بدهید و دوباره «به‌روزرسانی» را بزنید")
+    /** Drops a saved file once its version (or a newer one) is installed. */
+    fun discardInstalled(c: Context) {
+        val s = readSaved(c) ?: return
+        if (currentCode(c) >= s.code) clearFile(c)
+    }
+
+    /** True when the whole file for [u] is on disk and its SHA-256 matches. */
+    fun ready(c: Context, u: Info): Boolean {
+        val s = readSaved(c) ?: return false
+        val f = apkFile(c)
+        return s.complete && s.code == u.code && s.sha.equals(u.sha256, true) &&
+            f.isFile && f.length() > 0 && sha256(f).equals(u.sha256, true)
+    }
+
+    /** True when part of the file for [u] is saved and the next download can continue from it. */
+    fun hasPartial(c: Context, u: Info): Boolean {
+        val s = readSaved(c) ?: return false
+        val f = apkFile(c)
+        return !s.complete && s.code == u.code && s.sha.equals(u.sha256, true) && f.isFile && f.length() > 0
+    }
+
+    fun partialBytes(c: Context, u: Info): Long = if (hasPartial(c, u)) apkFile(c).length() else 0L
+
+    /**
+     * Downloads the update into the cache. A cut download is kept and continued with an HTTP Range
+     * request next time; it is checked against the SHA-256 before it counts as ready.
+     * This only downloads. [install] opens the installer after the user taps «نصب».
+     */
+    fun download(c: Context, u: Info, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
+        if (!u.sha256.matches(SHA_RE)) throw Exception("اطلاعات به‌روزرسانی ناقص است")
+        val f = apkFile(c)
+        val saved = readSaved(c)
+        var start = 0L
+        if (saved != null && saved.code == u.code && saved.sha.equals(u.sha256, true) && f.isFile) {
+            if (saved.complete && sha256(f).equals(u.sha256, true)) { onProgress(f.length(), f.length()); return }
+            if (saved.complete) f.delete()
+            start = if (f.isFile) f.length().coerceAtLeast(0) else 0L
+            if (start > MAX_APK) { f.delete(); start = 0L }
+        } else {
+            clearFile(c)
         }
-        if (!u.sha256.matches(Regex("^[0-9a-fA-F]{64}$"))) throw Exception("اطلاعات به‌روزرسانی ناقص است")
-        val dir = File(c.cacheDir, "updates").apply { mkdirs() }
-        val f = File(dir, "update.apk")
-        var conn: HttpURLConnection? = null
-        try {
-            var current = safeUrl(u.url, "/download/")
-            var redirects = 0
-            while (true) {
-                val h = current.openConnection() as HttpURLConnection
-                conn = h
-                h.instanceFollowRedirects = false
-                h.connectTimeout = 15000
-                h.readTimeout = 60000
-                h.setRequestProperty("Accept", "application/vnd.android.package-archive")
-                val code = h.responseCode
-                if (code in 300..399) {
+        writeMeta(c, u.code, u.sha256, false)
+        var attempt = 0
+        while (attempt < 2) {
+            attempt++
+            val resume = start > 0
+            var conn: HttpURLConnection? = null
+            try {
+                var current = safeUrl(u.url, "/download/")
+                var redirects = 0
+                var h: HttpURLConnection
+                while (true) {
+                    h = current.openConnection() as HttpURLConnection
+                    conn = h
+                    h.instanceFollowRedirects = false
+                    h.connectTimeout = 15000
+                    h.readTimeout = 60000
+                    h.setRequestProperty("Accept", "application/vnd.android.package-archive")
+                    if (resume) h.setRequestProperty("Range", "bytes=$start-")
+                    val code = h.responseCode
+                    if (code !in 300..399) break
                     val loc = h.getHeaderField("Location") ?: throw Exception("دانلود ناموفق بود")
                     h.disconnect()
                     if (++redirects > 3) throw Exception("دانلود ناموفق بود")
                     current = safeUrl(resolve(current, loc), "/download/")
+                }
+                val code = h.responseCode
+                if (code == 416) {
+                    // The server says the saved part already covers the whole file.
+                    h.disconnect()
+                    if (f.isFile && sha256(f).equals(u.sha256, true)) {
+                        writeMeta(c, u.code, u.sha256, true)
+                        onProgress(f.length(), f.length())
+                        return
+                    }
+                    f.delete()
+                    if (attempt >= 2) throw Exception("دانلود ناقص ماند؛ دوباره تلاش کنید")
+                    start = 0L
                     continue
                 }
-                if (code != 200) throw Exception("دانلود ناموفق بود ($code)")
-                val md = MessageDigest.getInstance("SHA-256")
-                var total = 0L
-                val length = h.contentLengthLong
-                var reported = 0L
-                onProgress(0, length)
-                h.inputStream.use { i -> f.outputStream().use { o ->
+                if (code != 200 && code != 206) throw Exception("دانلود ناموفق بود ($code)")
+                val range = contentRange(h)
+                val append = code == 206 && resume && range != null && range.start == start
+                if (code == 206 && !append) {
+                    // A partial answer that does not start where our file ends: start over.
+                    h.disconnect()
+                    f.delete()
+                    if (attempt >= 2) throw Exception("دانلود ناموفق بود")
+                    start = 0L
+                    continue
+                }
+                var done = if (append) start else 0L
+                val total = when {
+                    range != null && range.total > 0 -> range.total
+                    !append && h.contentLengthLong > 0 -> h.contentLengthLong
+                    else -> -1L
+                }
+                if (!append && f.exists()) f.delete()
+                var reported = done
+                onProgress(done, total)
+                h.inputStream.use { i -> FileOutputStream(f, append).use { o ->
                     val buf = ByteArray(65536)
                     while (true) {
                         val n = i.read(buf)
                         if (n < 0) break
-                        total += n
-                        if (total > MAX_APK) throw Exception("فایل به‌روزرسانی بیش از حد بزرگ است")
-                        md.update(buf, 0, n)
+                        done += n
+                        if (done > MAX_APK) throw Exception(MSG_TOO_BIG)
                         o.write(buf, 0, n)
-                        if (total - reported >= 256 * 1024) {
-                            reported = total
-                            onProgress(total, length)
+                        if (done - reported >= 256 * 1024) {
+                            reported = done
+                            onProgress(done, total)
                         }
                     }
                 } }
-                onProgress(total, if (length > 0) length else total)
-                val got = md.digest().joinToString("") { "%02x".format(it) }
-                if (!got.equals(u.sha256, true)) throw Exception("فایل دانلودشده سالم نیست (checksum)")
-                break
-            }
-        } catch (e: Exception) {
-            f.delete()
-            throw e
-        } finally { conn?.disconnect() }
-        val uri = FileProvider.getUriForFile(c, c.packageName + ".viraupdate", f)
+                onProgress(done, if (total > 0) total else done)
+                if (!sha256(f).equals(u.sha256, true)) throw Exception(MSG_BAD_FILE)
+                writeMeta(c, u.code, u.sha256, true)
+                return
+            } catch (e: Exception) {
+                // A broken or oversized file is thrown away; a cut connection keeps the part for «ادامهٔ دریافت».
+                if (e.message == MSG_BAD_FILE || e.message == MSG_TOO_BIG) clearFile(c)
+                throw e
+            } finally { conn?.disconnect() }
+        }
+    }
+
+    /** Opens the system installer for a file that [ready] has confirmed. */
+    fun install(c: Context, u: Info) {
+        if (!ready(c, u)) throw Exception("فایل نصب آماده نیست")
+        if (Build.VERSION.SDK_INT >= 26 && !c.packageManager.canRequestPackageInstalls()) {
+            c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            throw Exception("اجازه نصب از این برنامه را بدهید و دوباره «نصب» را بزنید")
+        }
+        val uri = FileProvider.getUriForFile(c, c.packageName + ".viraupdate", apkFile(c))
         c.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private const val MSG_BAD_FILE = "فایل دانلودشده سالم نیست"
+    private const val MSG_TOO_BIG = "فایل به‌روزرسانی بیش از حد بزرگ است"
+    private val SHA_RE = Regex("^[0-9a-fA-F]{64}$")
+
+    /** update.meta holds three lines: versionCode, SHA-256 and 1 when the file is complete. */
+    private data class Saved(val code: Long, val sha: String, val complete: Boolean)
+    private data class Slice(val start: Long, val total: Long)
+
+    private fun apkFile(c: Context) = File(File(c.cacheDir, "updates").apply { mkdirs() }, "update.apk")
+    private fun metaFile(c: Context) = File(File(c.cacheDir, "updates").apply { mkdirs() }, "update.meta")
+
+    private fun readSaved(c: Context): Saved? {
+        val m = metaFile(c)
+        if (!m.isFile) return null
+        val parts = m.readText().split('\n')
+        if (parts.size < 3) return null
+        val code = parts[0].toLongOrNull() ?: return null
+        if (!parts[1].matches(SHA_RE)) return null
+        return Saved(code, parts[1], parts[2] == "1")
+    }
+
+    private fun writeMeta(c: Context, code: Long, sha: String, complete: Boolean) {
+        metaFile(c).writeText(code.toString() + "\n" + sha + "\n" + (if (complete) "1" else "0") + "\n")
+    }
+
+    private fun clearFile(c: Context) { apkFile(c).delete(); metaFile(c).delete() }
+
+    private fun sha256(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(f).use { i ->
+            val buf = ByteArray(65536)
+            while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Reads `Content-Range: bytes 100-199/200`; total is -1 when the server sends `*`. */
+    private fun contentRange(h: HttpURLConnection): Slice? {
+        val m = Regex("bytes (\\d+)-\\d+/(\\d+|\\*)").find(h.getHeaderField("Content-Range") ?: return null) ?: return null
+        val start = m.groupValues[1].toLongOrNull() ?: return null
+        return Slice(start, m.groupValues[2].toLongOrNull() ?: -1L)
     }
 
     private fun readVersion(): String {
