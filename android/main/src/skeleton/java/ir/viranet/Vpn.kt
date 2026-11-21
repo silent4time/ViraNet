@@ -17,6 +17,19 @@ import java.io.StringReader
 
 /** Embeds ics-openvpn: parse the .ovpn text, inject credentials, start the built-in OpenVPNService. */
 object Vpn {
+    /**
+     * Disconnect binds to OpenVPNService and only then calls stopVPN. That callback can land after the user has
+     * already started again. stopVPN sends SIGINT to every live management thread and then ignores further STATE
+     * lines, so the new session stays up (or comes up) while the UI never hears CONNECTED. A start bumps [opEpoch]
+     * and a stop captured earlier must not run.
+     */
+    private val opLock = Any()
+    private var opEpoch = 0
+
+    internal fun stopEpoch(): Int = synchronized(opLock) { opEpoch }
+    internal fun beginStartEpoch(): Int = synchronized(opLock) { ++opEpoch }
+    internal fun stopApplies(ticket: Int): Boolean = synchronized(opLock) { ticket == opEpoch }
+
     /** A connect attempt that failed before OpenVPN was started; [kind] picks the Persian message. */
     class StartError(val kind: Fail, detail: String? = null) : Exception(detail ?: kind.name)
 
@@ -85,6 +98,9 @@ object Vpn {
         "pull-filter ignore \"ifconfig-ipv6\"",
         "pull-filter ignore \"route-ipv6\"",
         "route 0.0.0.0 0.0.0.0 $TUNNEL_GW",
+        // Bigger socket buffers. The servers stay on the profile cipher; this only stops the socket from choking.
+        "sndbuf 524288",
+        "rcvbuf 524288",
     )
 
     /**
@@ -132,6 +148,7 @@ object Vpn {
         if (user.isBlank() || pass.isEmpty()) throw StartError(Fail.NO_CREDENTIALS)
         val p = buildProfile(name, ovpn, user, pass)
         validate(ctx, p)
+        beginStartEpoch()
         try {
             ProfileManager.setTemporaryProfile(ctx, p)
             VPNLaunchHelper.startOpenVpn(p, ctx.applicationContext, "viranet", true)
@@ -144,11 +161,14 @@ object Vpn {
 
     fun stop(ctx: Context) {
         val app = ctx.applicationContext
+        val ticket = stopEpoch()
         val i = Intent(app, OpenVPNService::class.java).setAction(OpenVPNService.START_SERVICE)
         try {
             app.bindService(i, object : ServiceConnection {
                 override fun onServiceConnected(n: ComponentName?, b: IBinder?) {
-                    try { IOpenVPNServiceInternal.Stub.asInterface(b).stopVPN(false) } catch (_: Exception) {}
+                    try {
+                        if (stopApplies(ticket)) IOpenVPNServiceInternal.Stub.asInterface(b).stopVPN(false)
+                    } catch (_: Exception) {}
                     try { app.unbindService(this) } catch (_: Exception) {}
                 }
                 override fun onServiceDisconnected(n: ComponentName?) {}

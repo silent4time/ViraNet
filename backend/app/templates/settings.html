@@ -1,24 +1,36 @@
-{% extends "base.html" %}{% block c %}<form method="post" enctype="multipart/form-data"><div class="g">
-<div class="card"><h3>اپلیکیشن</h3><label>نام اپ</label><input name="app_name" value="{{s.app_name}}">
-<label>شناسه بسته (package) — فقط برای ساخت قالب از سورس؛ سازنده آفلاین آن را تغییر نمی‌دهد</label><input name="app_package" dir="ltr" value="{{s.app_package}}">
-<label>آدرس عمومی همین بک‌اند (در سازنده آفلاین داخل APK قرار می‌گیرد)</label><input name="backend_public_url" dir="ltr" value="{{s.backend_public_url}}">
-<label>توکن GitHub برای بررسی/دریافت ریلیز {% if s.github_token_set %}(ذخیره شده؛ خالی بگذارید تا تغییر نکند){% else %}(خالی = استفاده از فایل سرور){% endif %}</label>
-<input name="github_token" dir="ltr" type="password" autocomplete="new-password" value="">
-{% if s.github_token_set %}<label><input type="checkbox" name="clear_github_token" value="1" style="width:auto"> حذف توکن ذخیره‌شده در پنل</label>{% endif %}
-<p>توکن را Fine-grained بسازید، فقط برای همین ریپو، با دسترسی Contents فقط خواندنی. این پنل سطح دسترسی واقعی توکن را از GitHub اثبات نمی‌کند. ترجیح با فایل <span dir="ltr">/etc/viranet/token</span> است؛ فایل قبلی <span dir="ltr">/etc/viravpn/token</span> هم خوانده می‌شود. دسترسی باید ۶۰۰ یا ۴۰۰ باشد (فایل معمولی، نه لینک). توکن داخل APK، سازنده، پاسخ عمومی، لاگ و آدرس ریدایرکت قرار نمی‌گیرد.</p>
-<label>لینک دانلود APK قالب</label><input name="template_apk_url" dir="ltr" value="{{s.template_apk_url}}">
-<label>آیکون اپ (PNG مربعی ۵۱۲×۵۱۲)</label><input type="file" name="app_icon" accept="image/png">
-<label>متن پشتیبانی</label><textarea name="support_text">{{s.support_text}}</textarea></div>
-<div class="card"><h3>کارت به کارت</h3><label>شماره کارت</label><input name="card_number" dir="ltr" value="{{s.card_number}}">
-<label>نام صاحب کارت</label><input name="card_holder" value="{{s.card_holder}}"><label>بانک</label><input name="card_bank" value="{{s.card_bank}}"></div>
-<div class="card"><h3>ربات مدیر</h3><label>پیام‌رسان</label><select name="bot_platform">
-<option value="telegram" {{'selected' if s.bot_platform=='telegram'}}>تلگرام</option><option value="bale" {{'selected' if s.bot_platform=='bale'}}>بله</option></select>
-<label>توکن ربات</label><input name="bot_token" dir="ltr" value="{{s.bot_token}}"><label>شناسه چت مدیر (chat id)</label><input name="admin_chat_id" dir="ltr" value="{{s.admin_chat_id}}"></div>
-<div class="card"><h3>درگاه NV Panel</h3><label>آدرس درگاه</label><input name="gateway_url" dir="ltr" value="{{s.gateway_url}}">
-<label>توکن API درگاه {% if s.gateway_token_set %}(تنظیم شده؛ خالی بگذارید تا تغییر نکند){% endif %}</label><input name="gateway_token" dir="ltr" type="password" autocomplete="new-password">
-<label>توکن سفارش ویرانت {% if s.gateway_orders_token_set %}(تنظیم شده؛ خالی بگذارید تا تغییر نکند){% endif %}</label><input name="gateway_orders_token" dir="ltr" type="password" autocomplete="new-password">
-<p>توکن سفارش جدا از توکن ورود است. نوعش در nvpanel باید «ویرانت» باشد. با آن فقط سفارش ثبت می‌شود و ساخت یا تمدید مستقیم نمی‌زند. داخل برنامه نمی‌رود. خرید همچنان تا <span dir="ltr">VIRANET_ORDERS_ENABLED=1</span> خاموش است. اگر این توکن خالی باشد، سفارش روشن‌شده مثل قبل روی پلن محلی می‌ماند.</p>
-<label>گروه پیش‌فرض برای محصولات بدون نگاشت</label><select name="default_group">{% for g in groups %}<option value="{{g.code}}" {{'selected' if s.default_group==g.code}}>{{g.title}}</option>{% endfor %}</select></div>
-</div><button>ذخیره تنظیمات</button></form><br>
-<form class="i" method="post" action="/admin/test/gateway"><button>تست اتصال درگاه</button></form>
-<form class="i" method="post" action="/admin/test/bot"><button>ارسال پیام آزمایشی ربات</button></form>{% endblock %}
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast"><div class="hd"><div><p class="eyebrow">پیکربندی</p><h1>اتصال</h1></div></div></header>
+<form id="settings" method="post" enctype="multipart/form-data" class="settings">
+<section class="card"><div class="hd"><h2>اپلیکیشن</h2>{{ h("نام برنامه، شناسه بسته و آدرس همین سایت برای سازندهٔ آفلاین است. این مقادیر داخل گوشی مشتری جدا ذخیره می‌شوند و از این صفحه مستقیم به برنامهٔ نصب‌شده نمی‌روند.") }}</div>
+<div class="fields narrow">
+<label>نام اپ<input name="app_name" value="{{s.app_name}}"></label>
+<div class="field"><div class="lab"><span>نام پنل</span>{{ h("همین نام روی صفحهٔ ورود و بالای پنل، بعد از ورود، دیده می‌شود. نام اپ جداست و برای برنامهٔ گوشی است.") }}</div>
+<input name="panel_name" value="{{ s.panel_name }}" maxlength="40"></div>
+<div class="field"><div class="lab"><span>شناسه بسته</span>{{ h("شناسهٔ نصب اندروید. برای اینکه به‌روزرسانی روی نصب‌های قبلی بنشیند، همین ir.viravpn.app بماند.") }}</div>
+<input name="app_package" dir="ltr" value="{{s.app_package}}"></div>
+<div class="field"><div class="lab"><span>آدرس عمومی بک‌اند</span>{{ h("آدرسی که برنامه برای ورود، خرید و دانلود استفاده می‌کند. باید همین سایت باشد و با https شروع شود.") }}</div>
+<input name="backend_public_url" dir="ltr" value="{{s.backend_public_url}}"></div>
+<div class="field"><div class="lab"><span>توکن GitHub{% if s.github_token_set %} — ذخیره شده، خالی یعنی بدون تغییر{% else %} — خالی یعنی استفاده از فایل سرور{% endif %}</span>{{ h("توکن را Fine-grained و فقط برای همین مخزن، با دسترسی خواندنِ محتوا بسازید. ترجیح با فایل سرور /etc/viranet/token است. توکن داخل برنامه، لاگ و آدرس دانلود قرار نمی‌گیرد.") }}</div>
+<input name="github_token" dir="ltr" type="password" autocomplete="new-password" value=""></div>
+{% if s.github_token_set %}<label class="tick"><input type="checkbox" name="clear_github_token" value="1"> حذف توکن ذخیره‌شده در پنل</label>{% endif %}
+<label>لینک دانلود قالب APK<input name="template_apk_url" dir="ltr" value="{{s.template_apk_url}}"></label>
+<label>آیکون اپ، PNG مربعی<input type="file" name="app_icon" accept="image/png"></label>
+</div></section>
+<div class="bots">
+<section class="card botcard"><div class="hd"><h2><span class="brand tg" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.5 4.4 2.7 11.6c-1.3.5-1.3 1.2-.2 1.5l4.8 1.5 1.9 5.8c.2.7.1.9.8.9.5 0 .7-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.7c.3-1.2-.5-1.8-1.4-1.4zM8.8 14.6l9.3-5.9c.5-.3.9-.1.5.2l-7.6 6.9-.3 3.2-1.9-4.4z"/></svg></span>تلگرام</h2>{{ h("اگر توکن و شناسه چت پر باشد، پیام پرداخت و دکمه‌های تأیید و رد به همین گفتگوی تلگرام می‌رود. خالی گذاشتن یعنی تلگرام خاموش است.") }}</div>
+<div class="fields">
+<label>توکن ربات<input name="tg_bot_token" dir="ltr" value="{{ s.tg_bot_token }}" autocomplete="off" spellcheck="false"></label>
+<label>شناسه چت مدیر<input name="tg_chat_id" dir="ltr" value="{{ s.tg_chat_id }}" inputmode="numeric" autocomplete="off"></label>
+</div></section>
+<section class="card botcard"><div class="hd"><h2><span class="brand bale" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M5 4.5h10.2A4.8 4.8 0 0 1 20 9.3v4.2a4.8 4.8 0 0 1-4.8 4.8H9.2L4.5 21v-3.2A4.8 4.8 0 0 1 5 4.5z"/><text x="12" y="14.2" text-anchor="middle" font-size="8" font-family="Vazirmatn,sans-serif" fill="#fff">ب</text></svg></span>بله</h2>{{ h("همان کار تلگرام، روی پیام‌رسان بله. توکن را از بازوی بله بگیرید. هر دو باکس می‌توانند هم‌زمان پر باشند و هر دو پیام را می‌گیرند.") }}</div>
+<div class="fields">
+<label>توکن ربات<input name="bale_bot_token" dir="ltr" value="{{ s.bale_bot_token }}" autocomplete="off" spellcheck="false"></label>
+<label>شناسه چت مدیر<input name="bale_chat_id" dir="ltr" value="{{ s.bale_chat_id }}" inputmode="numeric" autocomplete="off"></label>
+</div></section>
+</div>
+</form>
+<div class="actions">
+<button type="submit" form="settings">ذخیره تنظیمات</button>
+<form method="post" action="/admin/test/bot"><button class="ghost">پیام آزمایشی ربات</button></form>
+</div>
+{% endblock %}

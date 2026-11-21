@@ -1,6 +1,7 @@
 """Smoke test with a mocked gateway (no real panel / bot calls)."""
 import os, tempfile, json
 os.environ["VIRA_DATA_DIR"] = tempfile.mkdtemp()
+os.environ.setdefault("VIRANET_COOKIE_INSECURE", "1")
 from unittest import mock
 from fastapi.testclient import TestClient
 from app import main, gateway, bot
@@ -31,7 +32,9 @@ with mock.patch.object(gateway, "create") as cr0, mock.patch.object(gateway, "re
     assert "غیرفعال" in _orders.approve(1) and not cr0.called and not rn0.called
 os.environ["VIRANET_ORDERS_ENABLED"] = "1"   # mocked below; no real gateway call
 sent = []
-with mock.patch.object(bot, "call", side_effect=lambda m, **d: sent.append((m, d)) or {"ok": True, "result": {"message_id": 5}}):
+from app import db as _db
+_db.put("tg_bot_token", "123:test-token"); _db.put("tg_chat_id", "1")   # fake values; call_ep is mocked
+with mock.patch.object(bot, "call_ep", side_effect=lambda ep, m, **d: sent.append((m, d)) or {"ok": True, "result": {"message_id": 5}}):
     o = c.post("/api/orders", json={"kind": "new", "plan_id": 1, "tracking": "123456", "card_last4": "1234"}).json()
 print("bot msg:", sent[0][1]["text"].splitlines()[0], sent[0][1]["reply_markup"]["inline_keyboard"][0][0]["text"])
 created = {"ok": True, "_http": 200, "username": "user9", "password": "Pw9", "expire_at_jalali": "1405-10-01"}
@@ -39,14 +42,15 @@ with mock.patch.object(gateway, "create", return_value=created) as cr:
     from app import orders; print(orders.approve(o["id"])); print("create args:", cr.call_args)
 print(c.get(f"/api/orders/{o['id']}", params={"token": o["token"]}).json())
 print(c.get("/api/config").json())
-r = c.post("/admin/login", data={"username": "admin", "password": "secret123"}, follow_redirects=False); print("admin", r.status_code)
+from admintest import login, headers
+r = login(c, "admin", "secret123"); print("admin", r.status_code)
 for p in ["/admin", "/admin/settings", "/admin/servers", "/admin/plans", "/admin/app"]:
     assert c.get(p).status_code == 200, p
 print("admin pages OK")
 import io
 from urllib.parse import unquote
 bad = {"format": "viranet-setup-v1", "gateway_token": "secret-value", "profiles": [], "plans": []}
-rej = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(bad).encode()), "application/json")}, follow_redirects=False)
+rej = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(bad).encode()), "application/json")}, headers=headers(c), follow_redirects=False)
 assert rej.status_code == 303 and "پذیرفته" in unquote(rej.headers.get("location", "")), rej.headers
 sample = "client\ndev tun\nremote example.test 1194 udp\n<ca>\nPLACEHOLDER\n</ca>\n"
 good = {"format": "viranet-setup-v1", "app_name": "viranet", "card_number": "0000", "card_holder": "نمونه",
@@ -58,9 +62,9 @@ good = {"format": "viranet-setup-v1", "app_name": "viranet", "card_number": "000
             {"group": "old", "name": "ردیف هفت", "country": "", "slot": 7, "ovpn": sample + "#b\n"},
         ]}
 bad_cc = json.loads(json.dumps(good)); bad_cc["profiles"][0]["country"] = "ایران"
-rej2 = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(bad_cc).encode()), "application/json")}, follow_redirects=False)
+rej2 = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(bad_cc).encode()), "application/json")}, headers=headers(c), follow_redirects=False)
 assert "پذیرفته" in unquote(rej2.headers.get("location", ""))
-ok = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(good).encode()), "application/json")}, follow_redirects=False)
+ok = c.post("/admin/setup", files={"file": ("s.json", io.BytesIO(json.dumps(good).encode()), "application/json")}, headers=headers(c), follow_redirects=False)
 assert ok.status_code == 303 and "وارد" in unquote(ok.headers.get("location", "")), ok.headers
 os.environ.pop("VIRANET_ORDERS_ENABLED", None)
 got = main.servers_of("new")

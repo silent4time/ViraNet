@@ -1,9 +1,39 @@
-{% extends "base.html" %}{% block c %}<div class="card"><h3>پلن‌ها</h3><p>«محصول» = شناسه یا نام مستعار محصول در درگاه (مثلاً 19) برای خرید جدید. تمدید همان سرویس فعلی را تمدید می‌کند.</p>
-{% for p in plans + [{'id':0,'title':'','price_toman':0,'product':'','kind':'both','sort':0,'enabled':1}] %}
-<form method="post" action="/admin/plans" class="g" style="align-items:end"><input type="hidden" name="id" value="{{p.id}}">
-<div><label>عنوان</label><input name="title" value="{{p.title}}" required></div><div><label>قیمت (تومان)</label><input name="price_toman" type="number" value="{{p.price_toman}}"></div>
-<div><label>محصول درگاه</label><input name="product" dir="ltr" value="{{p.product}}"></div>
-<div><label>نوع</label><select name="kind">{% for k,t in [('both','خرید و تمدید'),('new','فقط خرید'),('renew','فقط تمدید')] %}<option value="{{k}}" {{'selected' if p.kind==k}}>{{t}}</option>{% endfor %}</select></div>
-<div><label>ترتیب</label><input name="sort" type="number" value="{{p.sort}}"></div><div><label>فعال</label><select name="enabled"><option value="1">بله</option><option value="0" {{'selected' if not p.enabled}}>خیر</option></select></div>
-<div><button>{{ 'ذخیره' if p.id else 'افزودن پلن' }}</button></div></form>
-{% if p.id %}<form method="post" action="/admin/plans/{{p.id}}/delete"><button class="r">حذف</button></form>{% endif %}<hr>{% endfor %}</div>{% endblock %}
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast"><div class="hd"><div><p class="eyebrow">فروش محلی</p><h1>پلن‌ها</h1></div>
+{{ h("شناسهٔ محصول همان شماره یا نام در درگاه است، مثلاً ۱۹ برای خرید تازه. تمدید همان سرویس فعلی را تمدید می‌کند. اگر درگاه وصل باشد، قیمت‌های میز کار بر این فهرست مقدم است.") }}
+</div></header>
+<div class="plans">
+{% for p in plans %}
+<article class="plan">
+<form method="post" action="/admin/plans" class="fields">
+<input type="hidden" name="id" value="{{p.id}}">
+<label>عنوان<input name="title" value="{{p.title}}" required></label>
+<div class="pair">
+<label>قیمت، تومان<input name="price_toman" type="number" value="{{p.price_toman}}"></label>
+<label>محصول درگاه<input name="product" dir="ltr" value="{{p.product}}"></label>
+<label>نوع<select name="kind">{% for k,t in [('both','خرید و تمدید'),('new','فقط خرید'),('renew','فقط تمدید')] %}<option value="{{k}}" {{'selected' if p.kind==k}}>{{t}}</option>{% endfor %}</select></label>
+<label>ترتیب<input name="sort" type="number" value="{{p.sort}}"></label>
+</div>
+<label>فعال<select name="enabled"><option value="1">بله</option><option value="0" {{'selected' if not p.enabled}}>خیر</option></select></label>
+<div class="actions"><button>ذخیره</button></div>
+</form>
+<form method="post" action="/admin/plans/{{p.id}}/delete" class="actions"><button class="r">حذف</button></form>
+</article>
+{% endfor %}
+<article class="plan">
+<div class="hd"><h2>پلن تازه</h2></div>
+<form method="post" action="/admin/plans" class="fields">
+<input type="hidden" name="id" value="0">
+<label>عنوان<input name="title" required></label>
+<div class="pair">
+<label>قیمت، تومان<input name="price_toman" type="number" value="0"></label>
+<label>محصول درگاه<input name="product" dir="ltr"></label>
+<label>نوع<select name="kind"><option value="both">خرید و تمدید</option><option value="new">فقط خرید</option><option value="renew">فقط تمدید</option></select></label>
+<label>ترتیب<input name="sort" type="number" value="0"></label>
+</div>
+<label>فعال<select name="enabled"><option value="1">بله</option><option value="0">خیر</option></select></label>
+<div class="actions"><button>افزودن پلن</button></div>
+</form>
+</article>
+</div>
+{% endblock %}

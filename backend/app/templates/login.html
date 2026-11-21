@@ -1,4 +1,7 @@
-{% extends "base.html" %}{% block c %}<div class="card" style="max-width:380px;margin:60px auto">
-<h2>ورود به پنل مدیریت</h2>{% if first %}<p>اولین ورود: نام کاربری و رمز دلخواه مدیر را وارد کنید تا ساخته شود.</p>{% endif %}
-<form method="post"><label>نام کاربری</label><input name="username" required><label>رمز عبور</label>
-<input name="password" type="password" required><button>ورود</button></form></div>{% endblock %}
+{% extends "base.html" %}{% block c %}<div class="card login-card">
+<p class="eyebrow">{{ s.panel_name }}</p>
+<h1>ورود</h1>
+{% if first %}<p>اولین ورود. نام و رمز مدیر را بسازید. رمز حداقل ۸ نویسه باشد.</p>{% else %}<p>میز کار فروش فقط با همین حساب باز می‌شود.</p>{% endif %}
+<form class="stack" method="post"><label>نام کاربری<input name="username" autocomplete="username" required></label>
+<label>رمز عبور<input name="password" type="password" autocomplete="current-password" required></label>
+<div class="actions"><button>ورود</button></div></form></div>{% endblock %}

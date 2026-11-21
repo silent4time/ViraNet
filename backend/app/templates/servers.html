@@ -1,24 +1,60 @@
-{% extends "base.html" %}{% block c %}<div class="g"><div class="card"><h3>گروه‌ها</h3><table>{% for g in groups %}<tr><td dir="ltr">{{g.code}}</td><td>{{g.title}}</td>
-<td><form method="post" action="/admin/groups/{{g.id}}/delete"><button class="r">حذف</button></form></td></tr>{% endfor %}</table>
-<form method="post" action="/admin/groups"><input name="code" placeholder="کد (لاتین)" dir="ltr" required><input name="title" placeholder="عنوان" required><button>افزودن/ویرایش گروه</button></form></div>
-<div class="card"><h3>نگاشت محصول → گروه</h3><table>{% for m in pmap %}<tr><td>محصول {{m.product_id}}</td><td>{{m.group_code}}</td>
-<td><form method="post" action="/admin/pmap/{{m.product_id}}/delete"><button class="r">حذف</button></form></td></tr>{% endfor %}</table>
-<form method="post" action="/admin/pmap"><input name="product_id" placeholder="product_id (مثلاً 19)" dir="ltr" required><select name="group_code">{% for g in groups %}<option value="{{g.code}}">{{g.title}}</option>{% endfor %}</select><button>ذخیره</button></form></div></div>
-<div class="card"><h3>سرورها</h3><p>کد کشور دو حرفی و شمارهٔ ردیف اختیاری‌اند و فقط همین‌جا تنظیم می‌شوند. کشور خالی یعنی اپ پرچم نشان نمی‌دهد و از نام میزبان حدس نمی‌زند. اگر چند پیکربندی یک شمارهٔ ردیف داشته باشند، اپ یکی را خودش انتخاب نمی‌کند.</p>
-<table><tr><th>نام</th><th>گروه</th><th>remote</th><th>ترتیب</th><th>کشور</th><th>ردیف</th><th>فعال</th><th></th></tr>
-{% for v in servers %}<tr><form method="post" action="/admin/servers/{{v.id}}/edit"><td><input name="name" value="{{v.name}}"></td>
-<td><select name="group_code">{% for g in groups %}<option value="{{g.code}}" {{'selected' if g.code==v.group_code}}>{{g.code}}</option>{% endfor %}</select></td>
-<td dir="ltr">{{ remotes[v.id] }}</td><td><input name="sort" type="number" value="{{v.sort}}" style="width:70px"></td>
-<td><input name="country" value="{{ v.country or '' }}" dir="ltr" maxlength="2" style="width:54px" placeholder="—"></td>
-<td><input name="slot" value="{{ v.slot if v.slot is not none else '' }}" dir="ltr" style="width:54px" placeholder="—"></td>
-<td><select name="enabled"><option value="1">بله</option><option value="0" {{'selected' if not v.enabled}}>خیر</option></select></td><td><button>ذخیره</button></form>
-<form class="i" method="post" action="/admin/servers/{{v.id}}/delete"><button class="r">حذف</button></form></td></tr>{% endfor %}</table>
-<h4>ورود پروندهٔ سازنده</h4>
-<p>فایل <span dir="ltr">viranet-setup.json</span> قیمت، کارت و پروفایل‌ها را وارد پنل می‌کند. توکن درگاه و GitHub را قبول نمی‌کند. گروه موجود در پرونده جایگزین سرورهای همان گروه می‌شود.</p>
-<form method="post" action="/admin/setup" enctype="multipart/form-data"><input type="file" name="file" accept=".json,application/json" required><button>ورود پرونده</button></form>
-<h4>افزودن سرور (آپلود فایل ovpn)</h4><form method="post" action="/admin/servers" enctype="multipart/form-data" class="g" style="align-items:end">
-<div><label>گروه</label><select name="group_code">{% for g in groups %}<option value="{{g.code}}">{{g.title}}</option>{% endfor %}</select></div>
-<div><label>نام</label><input name="name" placeholder="سرور ۹" required></div><div><label>ترتیب</label><input name="sort" type="number" value="0"></div>
-<div><label>کشور (اختیاری)</label><input name="country" dir="ltr" maxlength="2" placeholder="خالی"></div>
-<div><label>ردیف (اختیاری)</label><input name="slot" dir="ltr" placeholder="خالی"></div>
-<div><label>فایل</label><input type="file" name="file" accept=".ovpn" required></div><div><button>افزودن</button></div></form></div>{% endblock %}
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast"><div class="hd"><div><p class="eyebrow">پیکربندی</p><h1>سرورها</h1></div>
+{{ h("کشور با دو حرف انگلیسی است و ردیف اختیاری است. کشور خالی یعنی برنامه پرچم نشان نمی‌دهد. اگر چند سرور یک ردیف داشته باشند، برنامه خودش یکی را انتخاب نمی‌کند.") }}
+</div></header>
+<div class="g">
+<section class="card"><div class="hd"><h2>گروه‌ها</h2></div>
+{% if groups %}<ul class="rows">{% for g in groups %}<li><span>{{g.title}}</span>
+<form method="post" action="/admin/groups/{{g.id}}/delete"><button class="r">حذف</button></form></li>{% endfor %}</ul>
+{% else %}<p class="hint">هنوز گروهی نیست.</p>{% endif %}
+<form method="post" action="/admin/groups" class="fields">
+<label>کد لاتین<input name="code" dir="ltr" required placeholder="old"></label>
+<label>عنوان<input name="title" required placeholder="۷ سرور"></label>
+<div class="actions"><button>افزودن گروه</button></div>
+</form></section>
+<section class="card"><div class="hd"><h2>نگاشت محصول</h2>{{ h("شناسهٔ محصول درگاه را به یک گروه سرور وصل می‌کند. محصولی که اینجا نباشد از گروه پیش‌فرض در بخش پنل استفاده می‌کند.") }}</div>
+{% if pmap %}<ul class="rows">{% for m in pmap %}<li><span>محصول {{m.product_id}}</span><span>{{ (groups|selectattr('code','equalto', m.group_code)|map(attribute='title')|first) or m.group_code }}</span>
+<form method="post" action="/admin/pmap/{{m.product_id}}/delete"><button class="r">حذف</button></form></li>{% endfor %}</ul>
+{% else %}<p class="hint">هنوز نگاشتی نیست.</p>{% endif %}
+<form method="post" action="/admin/pmap" class="fields">
+<label>شناسه محصول<input name="product_id" dir="ltr" required placeholder="19"></label>
+<label>گروه<select name="group_code">{% for g in groups %}<option value="{{g.code}}">{{g.title}}</option>{% endfor %}</select></label>
+<div class="actions"><button>ذخیره نگاشت</button></div>
+</form></section>
+</div>
+<section class="card"><div class="hd"><h2>فهرست سرورها</h2></div>
+{% if servers %}<div class="plans">{% for v in servers %}<article class="plan srv">
+<p class="mono" dir="ltr">{{ remotes[v.id] or "remote ندارد" }}</p>
+<form id="s{{v.id}}" method="post" action="/admin/servers/{{v.id}}/edit" class="fields">
+<label>نام<input name="name" value="{{v.name}}"></label>
+<label>گروه<select name="group_code">{% for g in groups %}<option value="{{g.code}}" {{'selected' if g.code==v.group_code}}>{{g.title}}</option>{% endfor %}</select></label>
+<div class="pair">
+<label>ترتیب<input name="sort" type="number" value="{{v.sort}}"></label>
+<label>کشور<input name="country" value="{{ v.country or '' }}" dir="ltr" maxlength="2" placeholder="خالی"></label>
+<label>ردیف<input name="slot" value="{{ v.slot if v.slot is not none else '' }}" dir="ltr" placeholder="خالی"></label>
+<label>فعال<select name="enabled"><option value="1">بله</option><option value="0" {{'selected' if not v.enabled}}>خیر</option></select></label>
+</div>
+</form>
+<div class="actions">
+<button type="submit" form="s{{v.id}}">ذخیره</button>
+<form method="post" action="/admin/servers/{{v.id}}/delete"><button class="r">حذف</button></form>
+</div>
+</article>{% endfor %}</div>{% else %}<p class="hint">هنوز سروری نیست.</p>{% endif %}</section>
+<section class="card"><div class="hd"><h2>ورود پرونده سازنده</h2>{{ h("پروندهٔ viranet-setup.json پلن، کارت و سرورها را وارد می‌کند. توکن درگاه و گیت‌هاب را قبول نمی‌کند. سرورهای گروهی که در پرونده هست جایگزین همان گروه می‌شوند.") }}</div>
+<form method="post" action="/admin/setup" enctype="multipart/form-data" class="fields">
+<label>پرونده JSON<input type="file" name="file" accept=".json,application/json" required></label>
+<div class="actions"><button>ورود پرونده</button></div>
+</form></section>
+<section class="card"><div class="hd"><h2>سرور تازه</h2></div>
+<form method="post" action="/admin/servers" enctype="multipart/form-data" class="fields">
+<label>گروه<select name="group_code">{% for g in groups %}<option value="{{g.code}}">{{g.title}}</option>{% endfor %}</select></label>
+<label>نام<input name="name" placeholder="سرور ۹" required></label>
+<div class="pair">
+<label>ترتیب<input name="sort" type="number" value="0"></label>
+<label>کشور<input name="country" dir="ltr" maxlength="2" placeholder="خالی"></label>
+<label>ردیف<input name="slot" dir="ltr" placeholder="خالی"></label>
+</div>
+<label>فایل ovpn<input type="file" name="file" accept=".ovpn" required></label>
+<div class="actions"><button>افزودن سرور</button></div>
+</form></section>
+{% endblock %}

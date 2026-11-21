@@ -1,6 +1,7 @@
 """Login against NV Panel with a mocked gateway. No real panel, no /create, no /renew."""
 import os, tempfile, json, time, unittest
 os.environ["VIRANET_DATA_DIR"] = tempfile.mkdtemp(prefix="viranet-login-")
+os.environ.setdefault("VIRANET_COOKIE_INSECURE", "1")
 os.environ["NV_GATEWAY_TOKEN"] = "TESTTOKEN-must-never-leak-0123456789abcdef0123"
 from unittest import mock
 import httpx
@@ -253,10 +254,15 @@ class LoginTests(unittest.TestCase):
             self.assertNotIn(TOKEN, r.text)
 
     def test_public_admin_first_run_refused(self):
+        from admintest import token
+        from urllib.parse import unquote
+        tok = token(self.c)
         r = self.c.post("/admin/login", data={"username": "a", "password": "longenough1"},
-                        headers={"x-forwarded-for": "203.0.113.9"}, follow_redirects=False)
+                        headers={"x-forwarded-for": "203.0.113.9", "X-CSRF-Token": tok},
+                        follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertIn("/admin/login", r.headers["location"])
+        self.assertIn("خود سرور", unquote(r.headers["location"]))
 
 
 if __name__ == "__main__":

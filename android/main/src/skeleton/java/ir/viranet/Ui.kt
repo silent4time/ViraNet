@@ -44,6 +44,22 @@ object Palette {
 /** Persian digits and number formats shared by the screens (pure, unit tested). */
 object Fmt {
     fun fa(n: Any?): String = n.toString().map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString("")
+
+    /**
+     * Subscription date only, as yyyy/mm/dd. The year stays on the left and the day on the right.
+     * A clock time after the date is dropped.
+     */
+    fun jalaliDate(raw: String): String {
+        val ascii = raw.map {
+            when (it) {
+                in '۰'..'۹' -> '0' + (it - '۰')
+                in '٠'..'٩' -> '0' + (it - '٠')
+                else -> it
+            }
+        }.joinToString("")
+        val m = Regex("""(\d{4})\D+(\d{1,2})\D+(\d{1,2})""").find(ascii) ?: return fa(raw)
+        return fa("${m.groupValues[1]}/${m.groupValues[2].padStart(2, '0')}/${m.groupValues[3].padStart(2, '0')}")
+    }
     /** Persian digits with the Persian decimal separator, for measured values. */
     fun dec(s: String): String = fa(s).replace('.', '٫')
     fun money(n: Long): String = fa(String.format(Locale.US, "%,d", n)).replace(',', '٬')

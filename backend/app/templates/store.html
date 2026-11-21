@@ -1,0 +1,81 @@
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast"><div class="hd"><div><p class="eyebrow">فروشگاه</p><h1>صفحه خرید</h1></div></div></header>
+<form id="store" method="post" action="/admin/store" class="settings">
+<section class="card"><div class="hd"><h2>دامنه</h2>{{ h("دامنهٔ جدا برای خرید و تمدید. این فیلد دامنه را نمی‌خرد؛ دی‌ان‌اس آن باید به سرور برسد و گواهی امن هم لازم است. دامنه‌های پنل اینجا قبول نمی‌شوند. خالی گذاشتن یعنی صفحه فقط روی دامنهٔ پنل باز می‌شود.") }}</div>
+<div class="fields">
+<label>دامنه<input name="shop_public_host" dir="ltr" value="{{ s.shop_public_host }}" placeholder="nvlshop.site" autocomplete="off" spellcheck="false"></label>
+</div>
+{% if s.shop_link %}
+<div class="actions" style="margin-top:14px">
+<button type="button" class="ghost" data-copy="{{ s.shop_link }}">کپی لینک مشتری</button>
+<a class="btn ghost" href="{{ s.shop_link }}" target="_blank" rel="noopener">باز کردن صفحه</a>
+</div>
+<p class="hint" dir="ltr">{{ s.shop_link }}</p>
+{% endif %}
+</section>
+<section class="card"><div class="hd"><h2>نوشته‌های صفحهٔ اول</h2>{{ h("همین متن‌ها بالای فرم ورود دیده می‌شوند. عنوان تا ۹۰ حرف، توضیح تا ۲۴۰ حرف و هر برچسب تا ۴۰ حرف. برچسب خالی نشان داده نمی‌شود.") }}</div>
+<div class="fields">
+<label>عنوان<input name="shop_hero_title" value="{{ s.shop_hero_title }}" maxlength="90" required></label>
+<label>توضیح<textarea name="shop_hero_text" maxlength="240">{{ s.shop_hero_text }}</textarea></label>
+<label>برچسب اول<input name="shop_point" value="{{ s.shop_points[0] if s.shop_points|length > 0 else '' }}" maxlength="40"></label>
+<label>برچسب دوم<input name="shop_point" value="{{ s.shop_points[1] if s.shop_points|length > 1 else '' }}" maxlength="40"></label>
+<label>برچسب سوم<input name="shop_point" value="{{ s.shop_points[2] if s.shop_points|length > 2 else '' }}" maxlength="40"></label>
+</div>
+</section>
+<section class="card"><div class="hd"><h2>پشتیبانی</h2>{{ h("دکمهٔ بالای صفحهٔ خرید همین لینک‌ها را باز می‌کند. برای تلگرام، بله، اینستاگرام، روبیکا، ایتا و سروش می‌توانید @نام بگذارید. برای واتساپ شماره را با صفر اول بنویسید. حداکثر هشت مورد. توضیح کوتاه، اگر لینک نباشد، داخل همان دکمه نشان داده می‌شود.") }}</div>
+<div class="fields">
+<label class="wide">توضیح کوتاه<textarea name="support_text" maxlength="300">{{ s.support_text }}</textarea></label>
+</div>
+<div class="fields" id="support-rows" style="margin-top:16px">
+{% for row in s.shop_support %}
+<div class="srow">
+<label>شبکه<select name="support_kind">{% for key, title in [("telegram","تلگرام"),("whatsapp","واتساپ"),("bale","بله"),("instagram","اینستاگرام"),("rubika","روبیکا"),("eitaa","ایتا"),("soroush","سروش"),("custom","سایر")] %}<option value="{{ key }}"{% if row.kind == key %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+<label>عنوان<input name="support_label" value="{{ row.label }}" maxlength="40"></label>
+<label>لینک یا شناسه<input name="support_url" dir="ltr" value="{{ row.url }}" placeholder="https:// یا @نام" autocomplete="off" spellcheck="false"></label>
+<button type="button" class="ghost" data-remove>حذف</button>
+</div>
+{% endfor %}
+{% if not s.shop_support %}
+<div class="srow">
+<label>شبکه<select name="support_kind"><option value="telegram">تلگرام</option><option value="whatsapp">واتساپ</option><option value="bale">بله</option><option value="instagram">اینستاگرام</option><option value="rubika">روبیکا</option><option value="eitaa">ایتا</option><option value="soroush">سروش</option><option value="custom">سایر</option></select></label>
+<label>عنوان<input name="support_label" value="" maxlength="40" placeholder="مثلاً پشتیبانی"></label>
+<label>لینک یا شناسه<input name="support_url" dir="ltr" value="" placeholder="https:// یا @نام" autocomplete="off" spellcheck="false"></label>
+<button type="button" class="ghost" data-remove>حذف</button>
+</div>
+{% endif %}
+</div>
+<div class="actions" style="margin-top:14px"><button type="button" class="ghost" id="add-support">افزودن شبکه</button></div>
+</section>
+</form>
+<div class="actions">
+<button type="submit" form="store">ذخیره تنظیمات</button>
+</div>
+<script>
+(function () {
+  var box = document.getElementById("support-rows");
+  var add = document.getElementById("add-support");
+  if (!box || !add) return;
+  function bind(row) {
+    var rm = row.querySelector("[data-remove]");
+    if (!rm) return;
+    rm.onclick = function () {
+      if (box.children.length === 1) {
+        row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
+        return;
+      }
+      row.remove();
+    };
+  }
+  Array.prototype.forEach.call(box.children, bind);
+  add.onclick = function () {
+    if (box.children.length >= 8) return;
+    var row = box.children[0].cloneNode(true);
+    row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
+    var sel = row.querySelector("select");
+    if (sel) sel.value = "telegram";
+    box.appendChild(row);
+    bind(row);
+  };
+})();
+</script>
+{% endblock %}

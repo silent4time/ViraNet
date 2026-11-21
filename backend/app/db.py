@@ -24,6 +24,7 @@ _lock = threading.RLock()
 
 DEFAULT_SETTINGS = {
     "app_name": "viranet",
+    "panel_name": "ویرانت",
     "app_package": "ir.viravpn.app",
     "backend_public_url": "https://vpn.example.com",   # put into the APK by the offline builder
     "gateway_url": "http://127.0.0.1:8090",   # gateway on the same server (public: https://nvpanel.silentping.site),
@@ -32,14 +33,24 @@ DEFAULT_SETTINGS = {
     "card_number": "",
     "card_holder": "",
     "card_bank": "",
-    "bot_platform": "telegram",                          # telegram | bale
+    "bot_platform": "telegram",                          # telegram | bale (kept for the older single-bot path)
     "bot_token": "",
     "admin_chat_id": "",
+    "tg_bot_token": "",
+    "tg_chat_id": "",
+    "bale_bot_token": "",
+    "bale_chat_id": "",
     "support_text": "",
+    "shop_support": [],                                  # customer-page social links: kind, label, url
     "default_group": "old",                              # group used when product_id not mapped
     "template_apk_url": "https://github.com/silent4time/ViraNet/releases",
     "github_token": "",
     "app_icon": "",                                      # file name in data/ (png)
+    "orders_enabled": "",                                # "" follows the env flag; "0" or "1" is the panel switch
+    "shop_public_host": "",                             # customer shop domain; empty means the shop link is off
+    "shop_hero_title": "خرید و تمدید اکانت ویرانت، ساده و بدون پیچیدگی",
+    "shop_hero_text": "مبلغ فاکتور را کارت‌به‌کارت کنید؛ با تأیید واریز، اکانت خودکار ساخته یا تمدید می‌شود.",
+    "shop_points": ["تأیید خودکار واریز", "مشخصات در ایمیل و همین صفحه", "یک اکانت در هر فاکتور"],
 }
 
 SCHEMA = """
@@ -100,6 +111,10 @@ def migrate():
         q("ALTER TABLE orders ADD COLUMN remote_id TEXT")
     if "method" not in ocols:
         q("ALTER TABLE orders ADD COLUMN method TEXT")
+    if "customer_email" not in ocols:
+        q("ALTER TABLE orders ADD COLUMN customer_email TEXT")
+    if "mailed" not in ocols:
+        q("ALTER TABLE orders ADD COLUMN mailed INTEGER DEFAULT 0")
 
 def init():
     with _lock:
@@ -110,8 +125,8 @@ def init():
 
 def seed():
     """Prefill defaults (all editable later in the admin panel)."""
-    q("INSERT INTO groups(code,title) VALUES('new','سرورهای جدید (mr)')")
-    q("INSERT INTO groups(code,title) VALUES('old','سرورهای قدیمی')")
+    q("INSERT INTO groups(code,title) VALUES('new','۲ سرور')")
+    q("INSERT INTO groups(code,title) VALUES('old','۷ سرور')")
     q("INSERT INTO product_map(product_id,group_code) VALUES('19','new')")
     seed_dir = pathlib.Path(__file__).resolve().parent.parent / "seed"
     fa = "۰۱۲۳۴۵۶۷۸۹"

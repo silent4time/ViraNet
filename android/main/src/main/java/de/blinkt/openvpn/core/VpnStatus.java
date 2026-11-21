@@ -75,6 +75,19 @@ public class VpnStatus {
         return mLastLevel != ConnectionStatus.LEVEL_AUTH_FAILED && !(mLastLevel == ConnectionStatus.LEVEL_NOTCONNECTED);
     }
 
+    /** Last level/state seen in this process. The UI resyncs from these when a callback was missed. */
+    public synchronized static ConnectionStatus getLastLevel() {
+        return mLastLevel;
+    }
+
+    public synchronized static String getLastState() {
+        return mLaststate;
+    }
+
+    public synchronized static String getLastStateMessage() {
+        return mLaststatemsg;
+    }
+
     public static String getLastCleanLogMessage(Context c) {
         return getLastCleanLogMessage(c, false);
     }

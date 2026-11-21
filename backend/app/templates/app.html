@@ -1,11 +1,35 @@
-{% extends "base.html" %}{% block c %}<div class="card"><h3>ساخت اپلیکیشن (آفلاین، روی کامپیوتر خودتان)</h3>
-<p>ساخت اپ دیگر روی سرور انجام نمی‌شود. مراحل:</p><ol>
-<li><a href="/admin/app/builder.html">دانلود سازنده آفلاین (یک فایل HTML)</a> — با Chrome یا Firefox باز کنید، اینترنت لازم نیست.</li>
-<li>APK قالب: {% if info.tpl %}<a href="/admin/app/template.apk">دانلود قالب نسخه {{info.tpl_ver}}</a>{% else %}هنوز دریافت نشده{% endif %}
- <form class="i" method="post" action="/admin/app/pull-template"><button>⬇️ دریافت آخرین قالب از GitHub</button></form>
- (یا <a href="{{template_url}}" target="_blank">صفحه ریلیز</a>)</li>
-<li>در سازنده، آدرس بک‌اند را <b dir="ltr">{{s.backend_public_url}}</b> و نام اپ را <b>{{s.app_name}}</b> وارد کنید، کلید بسازید/بارگذاری کنید و APK بسازید.</li>
-<li>«شماره نسخه» را در سازنده همیشه بزرگ‌تر بدهید (پیش‌فرض خودکار است). APK ساخته‌شده را این‌جا بارگذاری کنید تا مشتری‌ها از لینک عمومی دانلود کنند و اپ‌های نصب‌شده اعلان «نسخه جدید» و دکمه «به‌روزرسانی» بگیرند.</li></ol>
-<form method="post" action="/admin/app/upload" enctype="multipart/form-data"><input type="file" name="apk" accept=".apk" required><label>تغییرات این نسخه (به کاربر نشان داده می‌شود)</label><textarea name="notes" rows="3"></textarea> <button>📤 انتشار APK</button></form>
-<p>{% if info.has %}نسخه منتشرشده: <b dir="ltr">{{info.name}} ({{info.code}})</b> — {{info.size}} KB — {{info.when}}{% else %}هنوز APKی منتشر نشده.{% endif %}</p>
-<p>لینک عمومی برای مشتری‌ها: <a href="/download/latest.apk" dir="ltr">{{s.backend_public_url}}/download/latest.apk</a></p></div>{% endblock %}
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast"><div class="hd"><div><p class="eyebrow">خروجی</p><h1>برنامه</h1></div>
+{{ h("برنامه روی این سرور ساخته نمی‌شود. سازنده را روی کامپیوتر خودتان باز کنید، نسخه را بزرگ‌تر بگذارید و فایل ساخته‌شده را اینجا منتشر کنید تا مشتری از لینک عمومی بگیرد.") }}
+</div></header>
+<section class="card">
+<ol class="steps">
+<li><span>سازنده آفلاین را دانلود کنید و با Chrome یا Firefox باز کنید. اینترنت لازم نیست.</span>
+<div class="actions"><a class="btn" href="/admin/app/builder.html">دانلود سازنده</a></div></li>
+<li><span>قالب APK را بگیرید{% if info.tpl %}، نسخه {{info.tpl_ver}}{% else %}. هنوز دریافت نشده{% endif %}.</span>
+<div class="actions">
+{% if info.tpl %}<a class="btn ghost" href="/admin/app/template.apk">دانلود قالب</a>{% endif %}
+<form method="post" action="/admin/app/pull-template"><button>دریافت از GitHub</button></form>
+<a class="btn ghost" href="{{template_url}}" target="_blank" rel="noopener">صفحه ریلیز</a>
+</div></li>
+<li>در سازنده، آدرس بک‌اند را <b dir="ltr">{{s.backend_public_url}}</b> و نام اپ را <b>{{s.app_name}}</b> بگذارید، کلید را بسازید یا بارگذاری کنید و APK را بسازید.</li>
+</ol>
+</section>
+<section class="card"><div class="hd"><h2>انتشار برای مشتری</h2></div>
+<form method="post" action="/admin/app/upload" enctype="multipart/form-data" class="fields">
+<label>فایل APK<input type="file" name="apk" accept=".apk" required></label>
+<label>تغییرات این نسخه<textarea name="notes" rows="3"></textarea></label>
+<div class="actions"><button>انتشار</button></div>
+</form>
+<p class="hint">{% if info.has %}نسخه منتشرشده: <b dir="ltr">{{info.name}} ({{info.code}})</b> — {{info.size}} KB — {{info.when}}{% else %}هنوز APK منتشر نشده.{% endif %}</p>
+<p>لینک مشتری: <a href="/download/latest.apk" dir="ltr">{{s.backend_public_url}}/download/latest.apk</a></p>
+</section>
+<section class="card"><div class="hd"><h2>توضیح به‌روزرسانی</h2>
+{{ h("متنی که مشتری هنگام دیدن نسخهٔ تازه، زیر شمارهٔ نسخه می‌خواند. اگر خالی بماند، برنامه فقط می‌گوید نسخهٔ جدید آمادهٔ دریافت است.") }}
+</div>
+<form method="post" action="/admin/app/notes" class="fields">
+<label>متن تأییدشده<textarea name="notes" rows="3" maxlength="500">{{ info.notes }}</textarea></label>
+<div class="actions"><button>ذخیره توضیح</button></div>
+</form>
+</section>
+{% endblock %}

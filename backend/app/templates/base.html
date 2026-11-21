@@ -1,18 +1,67 @@
-<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ s.app_name }} | پنل مدیریت</title><style>
-@font-face{font-family:Vazirmatn;src:url(/static/Vazirmatn.ttf);font-weight:400}
-@font-face{font-family:Vazirmatn;src:url(/static/VazirmatnB.ttf);font-weight:700}
-*{font-family:Vazirmatn;box-sizing:border-box}body{margin:0;background:#f3f5fb;color:#1d2340}
-nav{background:#3b2fc9;color:#fff;padding:12px 16px;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
-nav a{color:#fff;text-decoration:none}nav b{margin-left:auto}main{max-width:1100px;margin:auto;padding:16px}
-.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px #0001}
-input,select,textarea{width:100%;padding:8px;border:1px solid #ccd;border-radius:8px;margin:4px 0 10px}
-button{background:#3b2fc9;color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
-button.r{background:#c62f4b}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #eee;text-align:right;font-size:14px}
-.msg{background:#e7f6ec;padding:10px;border-radius:8px;margin-bottom:12px}.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
-pre{direction:ltr;text-align:left;background:#111;color:#cfc;padding:10px;border-radius:8px;max-height:400px;overflow:auto;font-family:monospace;font-size:12px}
-form.i{display:inline}</style></head><body>
-<header style="background:#fff;text-align:center;padding:12px"><img src="/static/viranet-logo-horizontal.png" alt="viranet" style="max-width:min(520px,92%);height:auto"></header>
-{% if request.session.get('admin') %}<nav><b>{{ s.app_name }}</b><a href="/admin">سفارش‌ها</a><a href="/admin/plans">پلن‌ها و قیمت‌ها</a>
-<a href="/admin/servers">سرورها و گروه‌ها</a><a href="/admin/settings">تنظیمات</a><a href="/admin/app">اپلیکیشن</a><a href="/admin/about">درباره{% if upd and upd.available %} 🔔{% endif %}</a><a href="/admin/logout">خروج</a></nav>{% endif %}
-<main>{% if upd and upd.available and request.url.path != "/admin/about" %}<div class="msg" style="background:#fff4d6">🔔 نسخه جدید {{upd.latest}} منتشر شده (نسخه فعلی {{upd.current}}). <a href="/admin/about">مشاهده تغییرات و به‌روزرسانی</a></div>{% endif %}{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main></body></html>
+<!doctype html><html lang="fa" dir="rtl" class="{{ 'dark' if request.cookies.get('vira-theme')=='dark' else '' }}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="میز کار مدیریت فروش ویرانت">
+<meta name="csrf" content="{{ csrf }}">
+<title>{{ s.panel_name }} | مدیریت</title>
+<link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/admin.css?v=16">
+<link rel="icon" href="/static/favicon.png?v=2" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">
+</head><body>
+{% macro theme_btn() -%}
+<button type="button" class="iconbtn" data-theme aria-label="حالت" title="حالت"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.2a9.8 9.8 0 1 0 9.8 9.8A8 8 0 0 1 12 2.2z"/></svg></button>
+{%- endmacro %}
+{% macro out_btn() -%}
+<form method="post" action="/admin/logout" class="logout"><button type="submit" class="iconbtn" aria-label="خروج" title="خروج"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3v8"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/></svg></button></form>
+{%- endmacro %}
+<a class="skip" href="#content">رفتن به محتوا</a>
+{% set path = request.url.path %}
+{% set signed = request.session.get('admin') and not path.startswith('/admin/login') %}
+{% if signed %}<div class="app">
+<aside class="side">
+<div class="sidehead"><a class="word" href="/admin">{{ s.panel_name }}</a><div class="sideacts">{{ theme_btn() }}{{ out_btn() }}</div></div>
+<nav aria-label="ناوبری کناری">
+<a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
+<a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
+<a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">صفحه خرید</a>
+<a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
+<a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرورها</a>
+<a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
+<a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
+<a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
+</nav>
+</aside>
+<header class="bar">
+<a class="word" href="/admin">{{ s.panel_name }}</a>
+<nav aria-label="ناوبری بالا">
+<a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
+<a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
+<a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">صفحه خرید</a>
+<a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
+<a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرورها</a>
+<a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
+<a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
+<a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
+</nav>
+<div class="sideacts">{{ theme_btn() }}{{ out_btn() }}</div>
+</header>
+{% endif %}
+<main id="content" tabindex="-1">{% if msg %}<div class="msg {{ 'err' if 'نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main>
+{% if signed %}
+<nav class="dock" aria-label="ناوبری">
+<a href="/admin" class="{{ 'on' if path=='/admin' }}">میز</a>
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت</a>
+<a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
+<a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">خرید</a>
+<a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربر</a>
+<a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرور</a>
+<a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
+<a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
+<a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
+</nav></div>{% endif %}
+<div class="toast" id="toast" role="status"></div>
+<script src="/static/admin.js?v=11" defer></script>
+</body></html>

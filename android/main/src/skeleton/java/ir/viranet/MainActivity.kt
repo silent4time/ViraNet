@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -23,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
+import android.widget.AdapterView
 import de.blinkt.openvpn.R
 import de.blinkt.openvpn.core.ConnectionStatus
 import de.blinkt.openvpn.core.VpnStatus
@@ -59,6 +61,17 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     internal var failDetail: String? = null
     private var progressState: String? = null
     private var vpnState: ConnectionStatus = ConnectionStatus.LEVEL_NOTCONNECTED
+    /** True once OpenVPNService was started for the current tap. Events before that belong to the previous session. */
+    private var launched = false
+    /** A non-connected state arrived after this tap, so a later CONNECTED is this attempt and not a stale snapshot. */
+    private var sawDowngrade = false
+    private var levelAtStart = ConnectionStatus.LEVEL_NOTCONNECTED
+    private var connectMono = 0L
+    private var byteBaseIn = -1L
+    private var byteBaseOut = -1L
+    private var listenersOn = false
+    private var resumed = false
+    private var uiDirty = false
     private var connectStartedAt = 0L
     private var lastStopAt = 0L
     private var selectedId = -1
@@ -70,6 +83,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private var unreachableHits = 0
     private var remotesInAttempt = 1
     private var serversCard: View? = null
+    private var serverSpinner: Spinner? = null
     private var account: JSONObject = JSONObject()
     /** Saved account username/password (decrypted from [CredStore] once at start); null = logged out. */
     private var creds: CredStore.Creds? = null
@@ -85,6 +99,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     internal var totalIn = -1L
     internal var totalOut = -1L
     internal var tunnelIp: String? = null
+    private var exitLine: String? = null
+    private var exitPending = false
+    private var exitGen = 0
 
     // Live views of the home screen
     private var homeScroll: ScrollView? = null
@@ -106,7 +123,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             if (attempts.size > 1 && attemptAt < attempts.size - 1) nextAttempt() else fail(Fail.EXITED)
         }
     }
-    private val stopSettle = Runnable { if (phase == Phase.STOPPING) { phase = Phase.IDLE; renderHome() } }
+    private val stopSettle = Runnable { if (phase == Phase.STOPPING) { launched = false; phase = Phase.IDLE; refreshHome() } }
+    /** While the button says "connecting", pull the engine's last level in case the callback was dropped. */
+    private val resync = Runnable { resyncFromEngine() }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -118,27 +137,102 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         selectedId = prefs.getInt("sel_id", -1)
         activeName = prefs.getString("active_name", null)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+        listenVpn()
         route()
 
         if (Config.hasBackend) thread {
             val up = try { Updater.check(this) } catch (_: Exception) { null }
             if (up != null) runOnUiThread { Updater.notify(this, up) }
         }
-        if (intent?.getBooleanExtra("vira_about", false) == true) showAbout()
+        openFromNotification(intent)
     }
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("vira_about", false)) showAbout() }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); openFromNotification(i) }
+
+    /** Body of the update notice opens About. «به‌روزرسانی» opens About and starts the same download. */
+    private fun openFromNotification(i: Intent?) {
+        if (i == null) return
+        val update = i.getBooleanExtra("vira_update", false)
+        val about = i.getBooleanExtra("vira_about", false)
+        if (!update && !about) return
+        i.removeExtra("vira_update"); i.removeExtra("vira_about")
+        showAbout(startUpdate = update)
+    }
+
+    /** Test hook: Robolectric tests are not in this class, so they cannot call the protected lifecycle methods. */
+    internal fun testPause() { onPause() }
+    internal fun testResume() { onResume() }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        listenVpn()
+        // Replay can be dropped while the listener was off. Read the engine level directly.
+        resyncFromEngine()
+        if (uiDirty) { uiDirty = false; if (screen == "home") renderHome() }
+        watchConnection()
+    }
+    override fun onPause() {
+        // The listener is removed, but VpnStatus in this process keeps the last level (StatusListener
+        // fills it from the :openvpn process). onResume resyncs from that so a CONNECTED missed while
+        // the VPN permission dialog or another activity was in front still moves the button.
+        resumed = false
+        unlistenVpn()
+        super.onPause()
+    }
+    override fun onDestroy() {
+        unlistenVpn()
+        pulse?.cancel(); ui.removeCallbacksAndMessages(null); super.onDestroy()
+    }
+
+    private fun listenVpn() {
+        if (listenersOn) return
+        listenersOn = true
         VpnStatus.addStateListener(this)
         VpnStatus.addByteCountListener(this)
     }
-    override fun onPause() {
-        VpnStatus.removeByteCountListener(this)
+    private fun unlistenVpn() {
+        if (!listenersOn) return
+        listenersOn = false
         VpnStatus.removeStateListener(this)
-        super.onPause()
+        VpnStatus.removeByteCountListener(this)
     }
-    override fun onDestroy() { pulse?.cancel(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    /** Home is visible: rebuild it. Home is paused: remember to rebuild on the next resume. */
+    private fun refreshHome() {
+        if (screen != "home" || isDestroyed) return
+        if (!resumed) { uiDirty = true; return }
+        renderHome()
+    }
+
+    private fun watchConnection() {
+        ui.removeCallbacks(resync)
+        if (!isDestroyed && phase == Phase.CONNECTING) ui.postDelayed(resync, 1000)
+    }
+
+    /**
+     * The UI process and the :openvpn process do not share VpnStatus. StatusListener copies the engine level
+     * across. If that copy says CONNECTED and this attempt has actually started, the button must say so even
+     * when the StateListener callback was dropped (killed status-callback list, pause, or a stale stop).
+     */
+    private fun resyncFromEngine() {
+        if (isDestroyed) return
+        val level = try { VpnStatus.getLastLevel() } catch (_: Exception) { return }
+        if (phase == Phase.CONNECTED && level == ConnectionStatus.LEVEL_NOTCONNECTED) {
+            onVpnState(VpnStatus.getLastState(), VpnStatus.getLastStateMessage(), level)
+            return
+        }
+        if (phase != Phase.CONNECTING) return
+        val waited = SystemClock.elapsedRealtime() - connectMono
+        // A level that was already CONNECTED before this tap is the previous session until we see the
+        // engine leave it, or until the new start has had time to replace that snapshot.
+        val fresh = launched && (sawDowngrade || levelAtStart != ConnectionStatus.LEVEL_CONNECTED || waited >= 2_000L)
+        if (level == ConnectionStatus.LEVEL_CONNECTED && fresh) {
+            onVpnState(VpnStatus.getLastState(), VpnStatus.getLastStateMessage(), level)
+            if (phase == Phase.CONNECTING) watchConnection()
+            return
+        }
+        watchConnection()
+    }
 
     @Deprecated("Activity back for API < 33")
     override fun onBackPressed() {
@@ -532,8 +626,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
         u.gap(hero, 14)
         val chosenName = chosen?.optString("name").orEmpty()
-        val flag = Fmt.flag(chosen?.optString("country"))
-        hero.addView(u.text(listOfNotNull(flag, chosenName.ifBlank { null }).joinToString("  "), 18f, true, P.ink).apply { gravity = Gravity.CENTER })
+        hero.addView(u.text(chosenName, 18f, true, P.ink).apply { gravity = Gravity.CENTER })
         detailView = u.text(detailText(), 14f, false, P.muted).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(2), 0, 0) }
         hero.addView(detailView, lp(MATCH, WRAP))
         if (!ready && chosen != null) hero.addView(u.text(ConnectText.failure(Fail.NO_PROFILE), 13f, false, P.danger).apply { gravity = Gravity.CENTER })
@@ -604,42 +697,58 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         tunnelView = TextView(this).apply { textSize = 15f; typeface = bold; setTextColor(P.ink); textDirection = View.TEXT_DIRECTION_LTR }
         ipRow.addView(tunnelView)
         stats.addView(ipRow, lp(MATCH, WRAP))
+        u.gap(stats, 8)
+        // The exit place appears only after connect: flag, city and IP, without a title.
+        if (phase == Phase.CONNECTED) {
+            val exitText = exitLine ?: "در حال پیدا کردن شهر…"
+            val srv = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
+            srv.addView(u.text(exitText, 15f, exitLine != null, P.ink).apply { textDirection = View.TEXT_DIRECTION_LTR })
+            stats.addView(srv, lp(MATCH, WRAP))
+            ensureExit()
+        }
         col.addView(stats, lp(MATCH, WRAP))
 
-        // Servers
+        // One compact server menu instead of a radio row per server, so the home screen stays short.
         u.gap(col, 12)
-        val sv = u.card(20f, 16)
+        val sv = u.card(16f, 12)
         serversCard = sv
-        sv.addView(u.text("سرورها", 16f, true, P.ink))
-        sv.addView(u.text(if (Config.unified) "فقط سرورهای مربوط به حساب شما نمایش داده می‌شوند." else "فقط سرورهای همین نسخه نمایش داده می‌شوند.",
-            12.5f, false, P.muted).apply { setPaddingRelative(0, 0, 0, dp(8)) })
+        serverSpinner = null
         if (groupUnknown()) {
             val wg = Servers.isWireGuard(account)
             sv.addView(u.text(if (wg) Login.MSG_WIREGUARD_TITLE else Login.MSG_UNKNOWN_GROUP_TITLE, 15f, true, P.danger))
             sv.addView(u.text(if (wg) Login.MSG_WIREGUARD else Login.MSG_UNKNOWN_GROUP, 14f, false, P.ink).apply { setPaddingRelative(0, dp(4), 0, dp(10)) })
             sv.addView(u.primary(Login.RELOGIN, P.danger) { relogin() }, lp(MATCH, WRAP))
-        } else if (list.length() == 0) sv.addView(u.text("سروری برای این نسخه ثبت نشده است.", 14f, false, P.danger))
-        for (i in 0 until list.length()) {
-            val s = list.optJSONObject(i) ?: continue
-            val name = s.optString("name"); if (name.isBlank()) continue
-            val id = s.optInt("id")
-            val sel = id == selectedId
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = u.ripple(if (sel) u.outline(P.teal, 1, P.tealSoft, 14f) else u.outline(P.line, 1, Color.WHITE, 14f), 0x2216324F)
-                setPaddingRelative(dp(14), dp(8), dp(14), dp(8)); minimumHeight = dp(54); isClickable = true
-                contentDescription = name
-                setOnClickListener { onRow(s) }
+        } else if (list.length() == 0) {
+            sv.addView(u.text("سرورها", 15f, true, P.ink))
+            sv.addView(u.text("سروری برای این نسخه ثبت نشده است.", 14f, false, P.danger))
+        } else {
+            val choices = ArrayList<ServerChoice>()
+            var selected = 0
+            for (i in 0 until list.length()) {
+                val s = list.optJSONObject(i) ?: continue
+                val name = s.optString("name"); if (name.isBlank()) continue
+                if (s.optInt("id") == selectedId) selected = choices.size
+                choices.add(ServerChoice(s, name))
             }
-            val radio = FrameLayout(this).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dp(2), if (sel) P.teal else P.fieldLine) }
-                if (sel) addView(View(this@MainActivity).apply { background = u.oval(P.teal) }, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(u.text("سرورها", 14f, true, P.navy).apply { setPaddingRelative(0, 0, dp(8), 0) })
+            val spin = Spinner(this).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                contentDescription = "انتخاب سرور"
+                minimumHeight = dp(48)
+                adapter = ServerMenu(this@MainActivity, font, choices)
+                setSelection(selected)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) {
+                        val choice = parent.getItemAtPosition(pos) as? ServerChoice ?: return
+                        onRow(choice.row)
+                    }
+                    override fun onNothingSelected(parent: AdapterView<*>) {}
+                }
             }
-            row.addView(radio, lp(dp(20), dp(20)))
-            val f = Fmt.flag(s.optString("country"))
-            row.addView(u.text(listOfNotNull(f, name).joinToString("  "), 16f, sel, P.ink).apply { setPaddingRelative(dp(12), 0, 0, 0) }, lp(0, WRAP, 1f))
-            if (sel && phase == Phase.CONNECTED && activeName == name) row.addView(u.text("متصل", 12.5f, true, P.teal))
-            sv.addView(row, lp(MATCH, WRAP).apply { bottomMargin = dp(8) })
+            serverSpinner = spin
+            row.addView(spin, lp(0, WRAP, 1f))
+            sv.addView(row, lp(MATCH, WRAP))
         }
         col.addView(sv, lp(MATCH, WRAP))
 
@@ -655,7 +764,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         if (!account.optBoolean("offline") && (status.isNotBlank() || expire.isNotBlank())) {
             val parts = ArrayList<String>()
             if (status.isNotBlank()) parts.add("اشتراک: $status")
-            if (expire.isNotBlank()) parts.add("انقضا: " + Fmt.fa(expire))
+            if (expire.isNotBlank()) parts.add("انقضا: " + Fmt.jalaliDate(expire))
             account.optJSONArray("status_badges")?.let { b -> (0 until b.length()).map { b.optString(it).trim() }.filter { it.isNotEmpty() && it != status }.forEach { parts.add(it) } }
             acc.addView(u.text(parts.joinToString("  ·  "), 14f, false, if (status == "فعال") P.teal else P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
         }
@@ -690,9 +799,27 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         tunnelView?.text = if (on && !tunnelIp.isNullOrBlank()) tunnelIp else "—"
     }
 
+    /** One lookup per connection. The request leaves through the tunnel, so the answer is the exit, not the entry. */
+    private fun ensureExit() {
+        if (exitLine != null || exitPending) return
+        exitPending = true
+        val gen = exitGen
+        Thread {
+            val line = try { ExitPlace.lookup() } catch (_: Exception) { null }
+            runOnUiThread {
+                if (gen != exitGen || isDestroyed) return@runOnUiThread
+                exitPending = false
+                if (phase != Phase.CONNECTED) return@runOnUiThread
+                exitLine = line ?: "مکان مشخص نشد"
+                refreshHome()
+            }
+        }.start()
+    }
+
     private fun resetTraffic() {
         sampleIn = -1L; sampleOut = -1L; sampleAt = 0L
         downBps = -1.0; upBps = -1.0; totalIn = -1L; totalOut = -1L; tunnelIp = null
+        exitLine = null; exitPending = false; exitGen++
         paintMetrics()
     }
 
@@ -763,14 +890,16 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
     }
 
-    /** Scrolls the home screen to the server list (from the "server unreachable" card). */
+    /** Brings the server menu into view and opens it (from the "server unreachable" card). */
     internal fun showServerList() {
-        val sc = homeScroll ?: return; val card = serversCard ?: return
-        sc.post { sc.smoothScrollTo(0, (card.top - dp(8)).coerceAtLeast(0)) }
+        val sc = homeScroll; val card = serversCard; val spin = serverSpinner
+        if (sc != null && card != null) sc.post { sc.smoothScrollTo(0, (card.top - dp(8)).coerceAtLeast(0)) }
+        spin?.performClick()
     }
 
     private fun cancelTimers() {
         ui.removeCallbacks(watchdog); ui.removeCallbacks(fallback); ui.removeCallbacks(exitCheck); ui.removeCallbacks(stopSettle)
+        ui.removeCallbacks(resync)
     }
 
     private fun connect(row: JSONObject) {
@@ -779,14 +908,18 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         cancelTimers()
         activeName = name; prefs.edit().putString("active_name", name).apply()
         failKind = null; failDetail = null; progressState = null
+        launched = false; sawDowngrade = false; byteBaseIn = -1L; byteBaseOut = -1L
+        levelAtStart = try { VpnStatus.getLastLevel() } catch (_: Exception) { ConnectionStatus.LEVEL_NOTCONNECTED }
         resetTraffic()
         if (profiles.isEmpty()) { fail(Fail.NO_PROFILE); return }
         if (user().isBlank() || pass().isEmpty()) { fail(Fail.NO_CREDENTIALS); return }
         phase = Phase.CONNECTING
         connectStartedAt = System.currentTimeMillis()
+        connectMono = SystemClock.elapsedRealtime()
         pending = profiles
         val ask = try { VpnService.prepare(this) } catch (e: Exception) { fail(Fail.SERVICE, e.javaClass.simpleName); return }
         renderHome()
+        watchConnection()
         if (ask != null) {
             try { startActivityForResult(ask, REQ_VPN) } catch (e: Exception) { pending = null; fail(Fail.PERMISSION, e.javaClass.simpleName) }
         } else beginTunnel()
@@ -817,6 +950,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val ovpn = attempts.getOrNull(attemptAt) ?: return
         unreachableHits = 0
         remotesInAttempt = OvpnMerge.remotesOf(ovpn).size.coerceAtLeast(1)
+        launched = true
         try {
             Vpn.start(this, activeName ?: "viranet", ovpn, user(), pass())
         } catch (e: Vpn.StartError) {
@@ -838,12 +972,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     private fun disconnect() {
         cancelTimers()
+        launched = false
         phase = Phase.STOPPING
         Vpn.stop(this); lastStopAt = SystemClock.elapsedRealtime()
         activeName = null; prefs.edit().remove("active_name").apply()
         resetTraffic()
         ui.postDelayed(stopSettle, 4_000)
-        renderHome()
+        refreshHome()
     }
 
     /** Copies the OpenVPN log (no passwords: OpenVPN masks them) so support can see PUSH_REPLY and the installed routes. */
@@ -893,11 +1028,21 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         phase = Phase.FAILED
         activeName = null; prefs.edit().remove("active_name").apply()
         resetTraffic()
-        if (screen == "home") renderHome()
+        refreshHome()
     }
 
     override fun updateByteCount(`in`: Long, out: Long, diffIn: Long, diffOut: Long) {
         ui.post {
+            if (isDestroyed) return@post
+            // Tun bytes only move once the data channel is up. A missed CONNECTED state still shows up here.
+            if (phase == Phase.CONNECTING && launched) {
+                if (byteBaseIn < 0) { byteBaseIn = `in`; byteBaseOut = out }
+                else if (`in` > byteBaseIn || out > byteBaseOut) {
+                    byteBaseIn = `in`; byteBaseOut = out
+                    val msg = try { VpnStatus.getLastStateMessage() } catch (_: Exception) { null }
+                    onVpnState("CONNECTED", msg, ConnectionStatus.LEVEL_CONNECTED)
+                }
+            }
             if (phase != Phase.CONNECTED) return@post
             val now = SystemClock.elapsedRealtime()
             if (sampleIn >= 0 && (`in` < sampleIn || out < sampleOut)) { sampleIn = -1L; sampleOut = -1L; sampleAt = 0L; downBps = -1.0; upBps = -1.0 }
@@ -918,15 +1063,24 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     }
 
     internal fun onVpnState(state: String?, log: String?, level: ConnectionStatus) {
-        vpnState = level
-        when (level) {
+        if (isDestroyed) return
+        // Management sometimes reports the word CONNECTED with a connecting level. Trust the word.
+        val effective = if (state.equals("CONNECTED", true) &&
+            level != ConnectionStatus.LEVEL_AUTH_FAILED && level != ConnectionStatus.LEVEL_NOTCONNECTED)
+            ConnectionStatus.LEVEL_CONNECTED else level
+        vpnState = effective
+        if (phase == Phase.CONNECTING && effective != ConnectionStatus.LEVEL_CONNECTED &&
+            effective != ConnectionStatus.LEVEL_NOTCONNECTED) sawDowngrade = true
+        when (effective) {
             ConnectionStatus.LEVEL_CONNECTED -> {
                 Fmt.tunnelFromState(state, log)?.let { tunnelIp = it }
-                if (phase != Phase.CONNECTED && phase != Phase.STOPPING) {
+                // Still waiting out the previous stop, or the user asked to disconnect: not this attempt.
+                if (phase == Phase.STOPPING || (phase == Phase.CONNECTING && !launched)) return
+                if (phase != Phase.CONNECTED) {
                     cancelTimers(); failKind = null; failDetail = null
                     if (activeName == null) activeName = prefs.getString("active_name", null)
                     phase = Phase.CONNECTED
-                    if (screen == "home") renderHome()
+                    refreshHome()
                 } else paintMetrics()
             }
             // ics-openvpn reports a rejected key password as AUTH_FAILED with "Private Key" in the message, and a
@@ -936,14 +1090,17 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                     log?.takeIf { it.isNotBlank() }?.let { "AUTH_FAILED: $it" })
             ConnectionStatus.LEVEL_WAITING_FOR_USER_INPUT -> if (phase == Phase.CONNECTING) fail(Fail.PERMISSION)
             ConnectionStatus.LEVEL_NOTCONNECTED -> when (phase) {
-                Phase.STOPPING -> { cancelTimers(); phase = Phase.IDLE; if (screen == "home") renderHome() }
-                Phase.CONNECTING -> { ui.removeCallbacks(exitCheck); ui.postDelayed(exitCheck, EXIT_RECHECK_MS) }
-                Phase.CONNECTED -> { phase = Phase.IDLE; activeName = null; resetTraffic(); if (screen == "home") renderHome() }
+                Phase.STOPPING -> { cancelTimers(); launched = false; phase = Phase.IDLE; refreshHome() }
+                Phase.CONNECTING -> if (launched) { ui.removeCallbacks(exitCheck); ui.postDelayed(exitCheck, EXIT_RECHECK_MS) }
+                Phase.CONNECTED -> { cancelTimers(); launched = false; phase = Phase.IDLE; activeName = null; resetTraffic(); refreshHome() }
                 else -> {}
             }
             ConnectionStatus.LEVEL_NONETWORK -> if (phase == Phase.CONNECTING || phase == Phase.CONNECTED) {
                 progressState = "NONETWORK"
-                if (phase == Phase.CONNECTED) { phase = Phase.CONNECTING; if (screen == "home") renderHome() } else detailView?.text = detailText()
+                if (phase == Phase.CONNECTED) {
+                    phase = Phase.CONNECTING; launched = true; sawDowngrade = true
+                    refreshHome(); watchConnection()
+                } else detailView?.text = detailText()
             }
             else -> if (phase == Phase.CONNECTING) {
                 ui.removeCallbacks(exitCheck)
@@ -970,7 +1127,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private fun loggedIn() = creds != null && Login.isConfirmedSession(cached())
     private fun home() { if (loggedIn()) { account = cached(); showHome() } else showLogin(prefillUser = creds?.user) }
 
-    internal fun showAbout() = subPage("درباره و به‌روزرسانی", { home() }) { c ->
+    internal fun showAbout(startUpdate: Boolean = false) = subPage("درباره و به‌روزرسانی", { home() }) { c ->
+        Updater.discardInstalled(this)
         val head = u.card(20f, 20).apply { gravity = Gravity.CENTER_HORIZONTAL }
         head.addView(u.mark(64))
         u.gap(head, 10)
@@ -979,29 +1137,113 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         c.addView(head, lp(MATCH, WRAP))
         u.gap(c, 12)
         val box = u.card(20f, 18)
-        val st = u.text(if (Config.hasBackend) "در حال بررسی نسخهٔ جدید…" else
+        val st = u.text(if (Config.hasBackend) "برای دیدن نسخهٔ جدید، بررسی را بزنید." else
             "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5f)
         box.addView(st)
         c.addView(box, lp(MATCH, WRAP))
         if (!Config.hasBackend) return@subPage
-        thread {
-            var err: String? = null
-            val up = try { Updater.check(this, force = true) } catch (e: Exception) { err = e.message ?: "بررسی نسخه ناموفق بود."; null }
-            runOnUiThread {
-                if (err != null) { st.text = err; st.setTextColor(P.danger); return@runOnUiThread }
-                if (up == null) { st.text = "شما آخرین نسخه را دارید."; return@runOnUiThread }
-                st.text = "نسخهٔ " + Fmt.fa(up.name) + " آمادهٔ دریافت است." + (if (up.notes.isNotBlank()) "\n\n" + up.notes else "")
-                val b = u.primary("به‌روزرسانی") {}
-                b.setOnClickListener {
-                    b.isEnabled = false; b.text = "در حال دریافت…"
-                    thread {
-                        val r = try { Updater.downloadAndInstall(this, up); null } catch (e: Exception) { e.message ?: "خطا" }
-                        runOnUiThread { b.isEnabled = true; b.text = "به‌روزرسانی"; if (r != null) { st.text = r; st.setTextColor(P.danger) } }
-                    }
-                }
-                u.gap(box, 12); box.addView(b, lp(MATCH, WRAP))
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            visibility = View.GONE
+            max = 1000
+            isIndeterminate = false
+            progressTintList = ColorStateList.valueOf(P.teal)
+            progressBackgroundTintList = ColorStateList.valueOf(P.line)
+        }
+        u.gap(box, 12); box.addView(bar, lp(MATCH, dp(8)))
+        u.gap(head, 12)
+        val b = u.primary("بررسی به‌روزرسانی") {}
+        head.addView(b, lp(MATCH, WRAP))
+        var notesShown = false
+        var busy = false
+        fun showProgress(done: Long, total: Long) {
+            bar.visibility = View.VISIBLE
+            if (total > 0) {
+                val pct = ((done * 1000L) / total).toInt().coerceIn(0, 1000)
+                bar.isIndeterminate = false
+                bar.progress = pct
+                st.text = "در حال دریافت… " + Fmt.fa(pct / 10) + "٪"
+            } else {
+                bar.isIndeterminate = true
+                st.text = "در حال دریافت… " + Fmt.total(done)
+            }
+            st.setTextColor(P.ink)
+        }
+        // A finished file waits for the user: the button turns into «نصب» instead of opening the installer by itself.
+        fun paintReady(name: String) {
+            bar.progress = 1000
+            bar.visibility = View.GONE
+            st.text = "فایل نسخهٔ " + Fmt.fa(name) + " آماده است. نصب را تأیید کنید."
+            st.setTextColor(P.ink)
+            b.isEnabled = true
+            b.text = "نصب"
+        }
+        fun installNow(up: Updater.Info) {
+            val r = try { Updater.install(this, up); null } catch (e: Exception) { e.message ?: "خطا" }
+            if (st.isAttachedToWindow && r != null) {
+                st.text = r; st.setTextColor(P.danger)
+                b.isEnabled = true; b.text = "نصب"
             }
         }
+        fun runDownload(up: Updater.Info) {
+            if (busy) return
+            busy = true
+            b.isEnabled = false
+            b.text = "در حال دریافت…"
+            showProgress(Updater.partialBytes(this, up), -1)
+            thread {
+                val r = try {
+                    Updater.download(this, up) { done, total -> runOnUiThread { if (st.isAttachedToWindow) showProgress(done, total) } }
+                    null
+                } catch (e: Exception) { e.message ?: "خطا" }
+                runOnUiThread {
+                    busy = false
+                    if (!st.isAttachedToWindow) return@runOnUiThread
+                    if (r != null && !Updater.ready(this, up)) {
+                        // A cut download stays on disk; the next tap continues from the same byte.
+                        val partial = Updater.hasPartial(this, up)
+                        b.isEnabled = true
+                        b.text = if (partial) "ادامهٔ دریافت" else "به‌روزرسانی"
+                        bar.visibility = View.GONE
+                        st.setTextColor(P.danger)
+                        st.text = if (partial) "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود." else r
+                    } else {
+                        paintReady(up.name)
+                    }
+                }
+            }
+        }
+        fun runCheck() {
+            if (busy) return
+            b.isEnabled = false
+            b.text = "در حال بررسی…"
+            st.setTextColor(P.ink)
+            st.text = "در حال بررسی نسخهٔ جدید…"
+            thread {
+                var err: String? = null
+                val up = try { Updater.check(this, force = true) } catch (e: Exception) { err = e.message ?: "بررسی نسخه ناموفق بود."; null }
+                runOnUiThread {
+                    if (!st.isAttachedToWindow) return@runOnUiThread
+                    if (err != null) {
+                        st.text = err; st.setTextColor(P.danger)
+                        b.isEnabled = true; b.text = "بررسی به‌روزرسانی"
+                        return@runOnUiThread
+                    }
+                    if (up == null) {
+                        st.text = "شما آخرین نسخه را دارید."; st.setTextColor(P.ink)
+                        b.isEnabled = true; b.text = "بررسی به‌روزرسانی"
+                        return@runOnUiThread
+                    }
+                    if (!notesShown && up.notes.isNotBlank()) {
+                        box.addView(u.text(up.notes, 14f, false, P.muted).apply { setPaddingRelative(0, dp(8), 0, 0) }, 1)
+                        notesShown = true
+                    }
+                    b.setOnClickListener { if (Updater.ready(this, up)) installNow(up) else runDownload(up) }
+                    if (Updater.ready(this, up)) paintReady(up.name) else runDownload(up)
+                }
+            }
+        }
+        b.setOnClickListener { runCheck() }
+        if (startUpdate) runCheck()
     }
 
     private fun simpleField(label: String, num: Boolean): Pair<LinearLayout, EditText> {
@@ -1060,9 +1302,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val bankOn = methods != null && methods.optBoolean("bank")
         val prices = HashMap<Int, Long>()
         val group = RadioGroup(this)
-        for (i in 0 until plans.length()) {
-            val p = plans.optJSONObject(i) ?: continue
-            if (p.optString("kind") != "both" && p.optString("kind") != kind) continue
+        val shown = Shop.visible(plans, kind, account)
+        for (p in shown) {
             val price = if (kind == "renew" && p.has("renew_toman")) p.optLong("renew_toman") else p.optLong("price_toman")
             prices[p.getInt("id")] = price
             group.addView(RadioButton(this).apply {
@@ -1070,10 +1311,18 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 text = p.getString("title") + " — " + Fmt.money(price) + " تومان"
             })
         }
+        if (group.childCount == 1) group.check((group.getChildAt(0) as RadioButton).id)
         val plansCard = u.card(20f, 16)
-        plansCard.addView(u.text("انتخاب پلن", 15f, true, P.navy))
-        if (group.childCount == 0) plansCard.addView(u.text("فعلاً پلنی برای این بخش تعریف نشده است.", 14f, false, P.muted))
+        plansCard.addView(u.text(if (kind == "renew") "پلن این حساب" else "انتخاب پلن", 15f, true, P.navy))
+        if (group.childCount == 0) plansCard.addView(u.text(
+            if (kind == "renew") "پلنی برای تمدید این حساب پیدا نشد." else "فعلاً پلنی برای این بخش تعریف نشده است.",
+            14f, false, P.muted))
         plansCard.addView(group)
+        if (cardOn && group.childCount > 0) {
+            plansCard.addView(u.text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5f, false, P.muted).apply {
+                setPaddingRelative(0, dp(8), 0, 0)
+            })
+        }
         c.addView(plansCard, lp(MATCH, WRAP)); u.gap(c, 12)
         val cardNo = cfg.optString("card_number")
         val cards = cfg.optJSONArray("cards")
@@ -1122,14 +1371,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             methodsCard.addView(methodGroup)
             c.addView(methodsCard, lp(MATCH, WRAP)); u.gap(c, 12)
         }
-        val (trackBox, track) = simpleField("کد پیگیری واریز", true)
+        val (trackBox, track) = simpleField("کد پیگیری، اگر بانک داده", true)
         val (lastBox, last4) = simpleField("۴ رقم آخر کارت پرداخت‌کننده", true)
         val err = u.text("", 14f, false, P.danger).apply { visibility = View.GONE; setPaddingRelative(0, dp(8), 0, 0) }
         val send = u.primary("ثبت پرداخت") {}
         send.setOnClickListener {
             if (group.checkedRadioButtonId == -1) { err.text = "یک پلن انتخاب کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
             val method = selectedMethod()
-            if (method == "card" && track.text.length < 4) { err.text = "کد پیگیری را وارد کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
             val amount = prices[group.checkedRadioButtonId] ?: 0L
             err.visibility = View.GONE; send.isEnabled = false; send.text = "در حال ثبت…"
             thread {
@@ -1171,15 +1419,29 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                             if (!o.isNull("password")) {
                                 remember(o.getString("username"), o.getString("password"), o)
                                 info.text = "نام کاربری: " + o.getString("username") + "\nرمز عبور: " + o.getString("password") +
-                                    "\nانقضا: " + Fmt.fa(o.optString("expire_at_jalali"))
-                            } else info.text = "تمدید انجام شد. انقضای جدید: " + Fmt.fa(o.optString("expire_at_jalali", ""))
+                                    "\nانقضا: " + Fmt.jalaliDate(o.optString("expire_at_jalali"))
+                            } else info.text = "تمدید انجام شد. انقضای جدید: " + Fmt.jalaliDate(o.optString("expire_at_jalali", ""))
                             prefs.edit().remove("order_id").apply()
                             u.gap(box, 12)
                             box.addView(u.primary("ورود به حساب") { refresh(); if (prefs.contains("cache")) home() else showLogin() }, lp(MATCH, WRAP))
                         }
                         "rejected" -> { info.text = "پرداخت تأیید نشد."; info.setTextColor(P.danger) }
+                        "expired" -> { info.text = "مهلت این سفارش تمام شد. دوباره ثبت کنید و مبلغ تازه را واریز کنید."; info.setTextColor(P.danger) }
                         else -> {
-                            info.text = "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود."
+                            val payable = o.optLong("amount")
+                            info.text = if (payable > 0 && o.optString("method", "card") == "card")
+                                "دقیقاً " + Fmt.money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
+                            else "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود."
+                            if (payable > 0) {
+                                u.gap(box, 10)
+                                if (box.findViewWithTag<View>("copy-amount") == null) {
+                                    box.addView(u.secondary("کپی مبلغ") {
+                                        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
+                                            .setPrimaryClip(ClipData.newPlainText("amount", payable.toString()))
+                                        toast("مبلغ کپی شد.")
+                                    }.apply { tag = "copy-amount" }, lp(MATCH, WRAP))
+                                }
+                            }
                             if (o.optString("pay_ref").isNotBlank())
                                 info.append("\nشناسه پرداخت: " + o.optString("pay_ref"))
                             ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 5000)
@@ -1201,5 +1463,27 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         if (p == Phase.CONNECTED) activeName = rowById(servers(), selectedId)?.optString("name")
         renderHome()
         pulse?.cancel()
+    }
+
+    private class ServerChoice(val row: JSONObject, val label: String) {
+        override fun toString() = row.optString("name").ifBlank { label }
+    }
+
+    /** Closed row shows the current server; the dropdown lists the account's servers only. */
+    private class ServerMenu(ctx: Context, private val font: Typeface, items: List<ServerChoice>) :
+        ArrayAdapter<ServerChoice>(ctx, 0, items) {
+        private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
+        override fun getView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
+        override fun getDropDownView(pos: Int, convert: View?, parent: ViewGroup) = line(pos)
+        private fun line(pos: Int) = TextView(context).apply {
+            text = getItem(pos)?.label.orEmpty()
+            typeface = font
+            textSize = 16f
+            setTextColor(Palette.ink)
+            textDirection = View.TEXT_DIRECTION_ANY_RTL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
+            minHeight = dp(48)
+        }
     }
 }

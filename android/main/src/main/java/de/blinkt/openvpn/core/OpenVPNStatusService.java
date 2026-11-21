@@ -32,7 +32,12 @@ public class OpenVPNStatusService extends Service implements VpnStatus.LogListen
     }
 
 
-    static final RemoteCallbackList<IStatusCallbacks> mCallbacks =
+    /**
+     * Not static: onDestroy() calls kill(), and a killed RemoteCallbackList rejects every later register().
+     * The :openvpn process often stays alive (this service is bound from the UI), so a static list stayed
+     * dead after the first destroy and the UI never heard CONNECTED again.
+     */
+    private final RemoteCallbackList<IStatusCallbacks> mCallbacks =
             new RemoteCallbackList<>();
 
     @Override
@@ -206,37 +211,47 @@ public class OpenVPNStatusService extends Service implements VpnStatus.LogListen
                 return;
             callbacks = service.get().mCallbacks;
             // Broadcast to all clients the new value.
-            final int N = callbacks.beginBroadcast();
-            for (int i = 0; i < N; i++) {
-                try {
-                    IStatusCallbacks broadcastItem = callbacks.getBroadcastItem(i);
-
-                    switch (msg.what) {
-                        case SEND_NEW_LOGITEM:
-                            broadcastItem.newLogItem((LogItem) msg.obj);
-                            break;
-                        case SEND_NEW_BYTECOUNT:
-                            Pair<Long, Long> inout = (Pair<Long, Long>) msg.obj;
-                            broadcastItem.updateByteCount(inout.first, inout.second);
-                            break;
-                        case SEND_NEW_STATE:
-                            sendUpdate(broadcastItem, (UpdateMessage) msg.obj);
-                            break;
-
-                        case SEND_NEW_CONNECTED_VPN:
-                            broadcastItem.connectedVPN((String) msg.obj);
-                            break;
-
-                        case SEND_NEW_PROFILE_VERSION:
-                            Pair<String, Integer> profileupdate =  (Pair<String, Integer>) msg.obj;
-                            broadcastItem.notifyProfileVersionChanged(profileupdate.first, profileupdate.second);
-                    }
-                } catch (RemoteException e) {
-                    // The RemoteCallbackList will take care of removing
-                    // the dead object for us.
-                }
+            // finishBroadcast must run even when a callback throws, otherwise the next
+            // beginBroadcast throws IllegalStateException and every later status is dropped.
+            final int N;
+            try {
+                N = callbacks.beginBroadcast();
+            } catch (IllegalStateException e) {
+                return;
             }
-            callbacks.finishBroadcast();
+            try {
+                for (int i = 0; i < N; i++) {
+                    try {
+                        IStatusCallbacks broadcastItem = callbacks.getBroadcastItem(i);
+
+                        switch (msg.what) {
+                            case SEND_NEW_LOGITEM:
+                                broadcastItem.newLogItem((LogItem) msg.obj);
+                                break;
+                            case SEND_NEW_BYTECOUNT:
+                                Pair<Long, Long> inout = (Pair<Long, Long>) msg.obj;
+                                broadcastItem.updateByteCount(inout.first, inout.second);
+                                break;
+                            case SEND_NEW_STATE:
+                                sendUpdate(broadcastItem, (UpdateMessage) msg.obj);
+                                break;
+
+                            case SEND_NEW_CONNECTED_VPN:
+                                broadcastItem.connectedVPN((String) msg.obj);
+                                break;
+
+                            case SEND_NEW_PROFILE_VERSION:
+                                Pair<String, Integer> profileupdate =  (Pair<String, Integer>) msg.obj;
+                                broadcastItem.notifyProfileVersionChanged(profileupdate.first, profileupdate.second);
+                        }
+                    } catch (RemoteException e) {
+                        // The RemoteCallbackList will take care of removing
+                        // the dead object for us.
+                    }
+                }
+            } finally {
+                callbacks.finishBroadcast();
+            }
         }
     }
 

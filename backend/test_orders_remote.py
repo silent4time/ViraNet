@@ -8,6 +8,7 @@ from unittest import mock
 from urllib.parse import unquote
 
 os.environ["VIRANET_DATA_DIR"] = tempfile.mkdtemp(prefix="viranet-orders-")
+os.environ.setdefault("VIRANET_COOKIE_INSECURE", "1")
 os.environ["VIRANET_ORDERS_ENABLED"] = "1"
 os.environ["NV_GATEWAY_URL"] = "http://gateway.test"
 os.environ["NV_GATEWAY_TOKEN"] = "login-readonly-token"
@@ -125,19 +126,19 @@ class RemoteOrderTests(unittest.TestCase):
             os.environ["VIRANET_ORDERS_ENABLED"] = "1"
 
     def test_orders_token_is_not_imported_or_echoed(self):
-        self.c.post("/admin/login", data={"username": "admin", "password": "secret123"}, follow_redirects=False)
+        from admintest import login, headers
+        login(self.c, "admin", "secret123")
         bad = {"format": "viranet-setup-v1", "gateway_orders_token": "secret-value", "profiles": [], "plans": []}
         rej = self.c.post("/admin/setup", files={
             "file": ("s.json", io.BytesIO(json.dumps(bad).encode()), "application/json"),
-        }, follow_redirects=False)
+        }, headers=headers(self.c), follow_redirects=False)
         self.assertEqual(rej.status_code, 303)
         self.assertIn("پذیرفته", unquote(rej.headers.get("location", "")))
-        self.c.post("/admin/login", data={"username": "admin", "password": "secret123"}, follow_redirects=False)
         db.put("gateway_orders_token", "orders-secret-value")
         page = self.c.get("/admin/settings")
         self.assertNotIn("orders-secret-value", page.text)
         saved = self.c.post("/admin/settings", data={"gateway_orders_token": "next-secret-value", "app_name": "viranet"},
-                            follow_redirects=False)
+                            headers=headers(self.c), follow_redirects=False)
         self.assertEqual(saved.status_code, 303)
         self.assertEqual(db.get("gateway_orders_token"), "next-secret-value")
         self.assertNotIn("next-secret-value", self.c.get("/admin/settings").text)

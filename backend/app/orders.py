@@ -1,14 +1,18 @@
 import json, os, time, secrets
-from . import db, gateway
+from . import db, gateway, mailer
 
 MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
 
 def enabled():
-    """Purchases/renewals reach the gateway's /create and /renew (wallet money). Off unless explicitly enabled."""
+    """On when the admin switch is saved. If it was never saved, the server env still decides."""
+    flag = str(db.get("orders_enabled") or "")
+    if flag in ("0", "1"):
+        return flag == "1"
     return os.environ.get("VIRANET_ORDERS_ENABLED", "").strip() == "1"
 
 STATUS_FA = {"pending": "در انتظار تایید پرداخت", "processing": "در حال ساخت اکانت",
-             "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر"}
+             "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر",
+             "expired": "مهلت پرداخت تمام شد"}
 
 def create(kind, plan_id, username, tracking, card_last4, method="card", amount=None):
     if gateway.orders_ready():
@@ -64,7 +68,9 @@ def refresh(o):
         fields["result"] = json.dumps(body, ensure_ascii=False)
         fields["username"] = body.get("username") or o.get("username") or ""
     _set(o["id"], **fields)
-    return db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True)
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True)
+    maybe_mail(fresh)
+    return fresh
 
 def _set(oid, **kw):
     kw["updated"] = time.time()
@@ -81,6 +87,7 @@ def approve(oid):
         if r.get("ok") and r.get("status") == "done":
             _set(oid, status="done", result=json.dumps(r, ensure_ascii=False), error="",
                  username=r.get("username") or o.get("username") or "")
+            maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
             return "✅ انجام شد " + (r.get("username") or "")
         st = "review" if r.get("status") in ("review", "paid") or r.get("_http") == 202 else "failed"
         _set(oid, status=st, error=r.get("code") or r.get("error") or "error", result=json.dumps(r, ensure_ascii=False))
@@ -90,14 +97,45 @@ def approve(oid):
     r = gateway.create(key, o["product"]) if o["kind"] == "new" else gateway.renew(o["username"], key)
     if r.get("ok"):
         _set(oid, status="done", result=json.dumps(r, ensure_ascii=False), error="")
+        maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
         return "✅ انجام شد " + (r.get("username") or "") + " تا " + str(r.get("expire_at_jalali") or r.get("expire_at") or "")
     code = r.get("code") or r.get("status") or "error"
     st = "review" if r.get("_http") == 202 else "failed"
     _set(oid, status=st, error=code, result=json.dumps(r, ensure_ascii=False))
     return f"⚠️ {code} (با دکمه تایید دوباره، همان کلید تکرار می‌شود و خرید دوباره انجام نمی‌شود)"
 
+def remember_email(oid, email):
+    _set(oid, customer_email=email)
+
+
+def maybe_mail(o):
+    if not o or o.get("status") != "done" or int(o.get("mailed") or 0):
+        return
+    to = str(o.get("customer_email") or "").strip()
+    if not to:
+        return
+    view = public(o)
+    lines = ["پلن: " + str(view.get("plan") or "")]
+    if view.get("username"):
+        lines.append("نام کاربری: " + str(view["username"]))
+    if view.get("password"):
+        lines.append("رمز: " + str(view["password"]))
+    if view.get("expire_at_jalali"):
+        lines.append("انقضا: " + str(view["expire_at_jalali"]))
+    if len(lines) < 2:
+        return
+    title = "تمدید اکانت ویرانت" if o.get("kind") == "renew" else "اکانت جدید ویرانت"
+    if not mailer.send(to, title, "\n".join(lines)):
+        return
+    _set(o["id"], mailed=1)
+
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
+
+def _fa_amount(n) -> str:
+    s = f"{int(n):,}".replace(",", "٬")
+    return s.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
 
 def public(o):
     r = json.loads(o["result"] or "{}") if o["status"] == "done" else {}
@@ -105,6 +143,8 @@ def public(o):
             "kind": o["kind"], "plan": o["plan_title"], "amount": o["amount"],
             "username": r.get("username") or o["username"], "password": r.get("password"),
             "expire_at_jalali": r.get("expire_at_jalali")}
+    if o.get("status") == "pending" and (o.get("method") or "card") == "card" and o.get("amount"):
+        out["status_fa"] = "دقیقاً %s تومان را واریز کنید" % _fa_amount(o["amount"])
     if o.get("remote_id"):
         out["pay_ref"] = o["remote_id"]
     if o.get("method"):

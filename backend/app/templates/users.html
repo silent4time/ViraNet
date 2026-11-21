@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast">
+<div class="hd">
+<div>
+<p class="eyebrow">پنل اصلی</p>
+<h1>لیست کاربران</h1>
+</div>
+{{ h("این فهرست روی سرور خودتان ذخیره شده و هر چند دقیقه از پنل اصلی تازه می‌شود. رمز کاربران اینجا نیست. جستجو بین همین ردیف‌هاست و زدن روی عنوان ستون، جدول را مرتب می‌کند.") }}
+</div>
+</header>
+<div class="actions page-actions">
+<form method="post" action="/admin/users/sync"><button>به‌روزرسانی از پنل</button></form>
+</div>
+{% if synced %}<p class="hint">آخرین همگام‌سازی: <b dir="ltr">{{ synced }}</b></p>{% endif %}
+{% if sync_error %}<div class="card err">آخرین همگام‌سازی ناموفق بود. فهرست ذخیره‌شده هنوز نشان داده می‌شود.</div>{% endif %}
+{% if users_error %}<div class="card err">{{ users_error }}</div>{% endif %}
+<section class="card">
+<div class="hd"><h2>کاربران ثبت‌شده</h2><span class="pid" id="user-count">{{ users|length }}</span></div>
+<label class="userfind">جستجو<input id="user-q" type="search" placeholder="نام، شناسه، محصول یا تاریخ" autocomplete="off"></label>
+<div class="table-wrap"><table id="users">
+<thead><tr>
+<th data-sort="num">شناسه</th><th data-sort="text">نام کاربری</th><th data-sort="text">محصول</th>
+<th data-sort="text">وضعیت</th><th data-sort="text">منقضی</th><th data-sort="text">تاریخ انقضا</th><th data-sort="text">تاریخ ساخت</th>
+</tr></thead>
+<tbody>
+{% for u in users %}<tr>
+<td dir="ltr">{{ u.service_id or '—' }}</td>
+<td dir="ltr">{{ u.username or '—' }}</td>
+<td>{{ u.product or '—' }}</td>
+<td>{{ u.status or '—' }}</td>
+<td>{% if u.expired is none %}—{% elif u.expired %}بله{% else %}خیر{% endif %}</td>
+<td dir="ltr">{{ u.expire_at or '—' }}</td>
+<td>{{ u.created_at or '—' }}</td>
+</tr>{% else %}<tr><td colspan="7">هنوز کاربری در پایگاه سرور نیست.</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="pager" id="user-pager">
+<label class="pager-size">در هر صفحه<select id="user-size"><option value="10" selected>۱۰</option><option value="20">۲۰</option><option value="50">۵۰</option><option value="100">۱۰۰</option></select></label>
+<div class="pager-nav"><button type="button" class="ghost" id="user-prev">قبلی</button><span id="user-page"></span><button type="button" class="ghost" id="user-next">بعدی</button></div>
+</div>
+</section>
+{% endblock %}

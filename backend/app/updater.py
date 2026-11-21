@@ -4,7 +4,7 @@ The GitHub token stays in this process. Asset URLs from the API are accepted
 only when they are this repository's release-asset endpoints; redirects are
 limited to known GitHub download hosts and never carry the token.
 """
-import hashlib, json, os, shutil, subprocess, threading, time, urllib.parse
+import hashlib, json, os, re, shutil, subprocess, threading, time, urllib.parse
 import httpx
 from . import db, updateguard
 
@@ -21,6 +21,7 @@ TOKEN_FILE = TOKEN_FILES[0]
 LOG = db.DATA_DIR / "update.log"
 TEMPLATE_PATH = db.DATA_DIR / "template.apk"
 _WANTED = frozenset(set(TEMPLATE_ASSET_ALIASES) | {SUMS_ASSET})
+_APP_RE = re.compile(r"^viranet-\d+\.\d+\.\d+\.apk$")
 _meta_lock = threading.Lock()
 _pull_lock = threading.Lock()
 _last_pull_attempt = 0.0
@@ -282,13 +283,16 @@ def _fetch_meta(repo, tok):
         raise RuntimeError("برچسب نسخه نامعتبر است")
     assets = {}
     for item in data.get("assets") or []:
-        if not isinstance(item, dict) or item.get("name") not in _WANTED:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or (name not in _WANTED and not _APP_RE.match(name)):
             continue
         link = item.get("url")
         if not isinstance(link, str):
             continue
         try:
-            assets[item["name"]] = updateguard.validate_asset_api(link, repo)
+            assets[name] = updateguard.validate_asset_api(link, repo)
         except updateguard.UrlRejected:
             continue
     page = ""
@@ -301,6 +305,60 @@ def _fetch_meta(repo, tok):
     return {"at": time.time(), "version": tag.lstrip("vV"), "error": "",
             "notes": updateguard.redact(data.get("body") or "")[:8000], "url": page,
             "tag": tag, "assets": assets, "repo": repo}
+
+
+def ensure_app_release(dest):
+    """Cache the latest full APK from GitHub (never the template) when a token is configured.
+
+    Returns True when dest and the stored version fields now match that release.
+    Returns False when there is no token, so the caller keeps the admin-uploaded file.
+    """
+    tok, problem = token_state()
+    if problem or not tok:
+        return False
+    info = latest(False)
+    if info.get("error") or not info.get("version"):
+        raise RuntimeError(info.get("error") or "نسخه‌ای در گیت‌هاب پیدا نشد")
+    assets = info.get("assets") or {}
+    names = [n for n in assets if _APP_RE.match(n)]
+    if not names:
+        raise RuntimeError("فایل کامل APK در ریلیز گیت‌هاب نیست")
+    name = sorted(names, key=lambda n: _ver(n[len("viranet-"):-4]))[-1]
+    tag = str(info.get("tag") or info.get("version"))
+    if str(db.get("github_app_tag") or "") == tag and dest.is_file() and not dest.is_symlink():
+        return False
+    repo = info.get("repo") or _repo()
+    url = updateguard.validate_asset_api(assets[name], repo)
+    expected = ""
+    sums_url = assets.get(SUMS_ASSET)
+    if sums_url:
+        blob = _get_bytes(updateguard.validate_asset_api(sums_url, repo), repo, tok,
+                          "application/octet-stream", updateguard.MAX_SUMS_BYTES, 3)
+        try:
+            expected = updateguard.parse_sha256sums(blob.decode("utf-8"), name)
+        except (UnicodeError, RuntimeError):
+            expected = ""
+    tmp, digest = _get_file(url, repo, tok, dest, updateguard.MAX_APK_BYTES)
+    try:
+        if expected and not updateguard.same_digest(digest, expected):
+            raise RuntimeError("checksum فایل گیت‌هاب نمی‌خواند")
+        from . import apkinfo
+        meta = apkinfo.info(tmp.read_bytes())
+        code = int(meta.get("version_code") or 0)
+        if code <= 0:
+            raise RuntimeError("versionCode فایل گیت‌هاب خوانده نشد")
+        os.replace(tmp, dest)
+    except Exception:
+        if tmp.exists() and not tmp.is_symlink():
+            tmp.unlink()
+        raise
+    db.put("github_app_tag", tag)
+    db.put("app_version_code", str(code))
+    db.put("app_version_name", str(meta.get("version_name") or info.get("version") or "")[:64])
+    db.put("app_sha256", digest)
+    # The GitHub release text is not shown in the app. A note appears only after it is saved in the panel.
+    db.put("app_notes", "")
+    return True
 
 
 def latest(force=False):
@@ -332,10 +390,36 @@ def status(force=False):
     info = latest(force)
     cur = current()
     version = info.get("version") or ""
+    prog = progress()
     return {"current": cur, "latest": version,
             "available": bool(version) and newer(version, cur),
             "notes": info.get("notes") or "", "url": info.get("url") or "",
-            "error": info.get("error") or "", "checked": info.get("at"), "running": running()}
+            "error": info.get("error") or "", "checked": info.get("at"), "running": running(),
+            "pct": prog["pct"], "step": prog["step"], "line": prog["line"]}
+
+
+def progress():
+    """Coarse stages. The shell script does not report a real percentage."""
+    try:
+        text = LOG.read_text(encoding="utf-8", errors="replace")[-4000:]
+    except OSError:
+        text = ""
+    text = updateguard.redact(text)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    last = lines[-1][:180] if lines else ""
+    if not running():
+        return {"pct": 0, "step": "", "line": last}
+    if "به‌روزرسانی انجام شد" in text or "آخرین نسخه است" in text:
+        pct, step = 96, "نسخه جایگزین شد؛ سرویس در حال بالا آمدن است"
+    elif "پکیج" in text:
+        pct, step = 74, "وابستگی‌ها نصب شد"
+    elif "سورس دریافت شد" in text or "سورس محلی" in text:
+        pct, step = 52, "سورس دریافت شد؛ در حال نصب وابستگی‌ها"
+    elif text.strip():
+        pct, step = 30, "در حال دریافت نسخه از گیت‌هاب"
+    else:
+        pct, step = 12, "به‌روزرسانی شروع شد"
+    return {"pct": pct, "step": step, "line": last}
 
 
 def _local_matches(digest):
@@ -403,6 +487,12 @@ def pull_template():
 
 
 def running():
+    request = db.DATA_DIR / "update-request"
+    try:
+        if request.is_file() and time.time() - request.stat().st_mtime < 120:
+            return True
+    except OSError:
+        pass
     if not shutil.which("systemctl"):
         return False
     try:
@@ -433,21 +523,42 @@ def _cli():
 
 
 def run_update():
-    """Same as ``viranet update`` (``viravpn update`` remains the old command). The shell command is quoted."""
+    """Ask the root path-unit to run ``viranet update``.
+
+    The panel service sets NoNewPrivileges, so sudo and setuid cannot raise
+    privileges. systemd-run is also denied: this systemd build does not pass
+    the unit name to polkit, and a blanket allow would let the panel start
+    every system unit. A root path unit watches a file the panel is already
+    allowed to write.
+    """
     cli = _cli()
     if not cli:
         raise RuntimeError("دستور viranet پیدا نشد (با install.sh نصب کنید)")
     if running():
         return "به‌روزرسانی در حال اجراست"
+    request = db.DATA_DIR / "update-request"
+    if os.path.isfile("/etc/systemd/system/viranet-update.path"):
+        try:
+            if request.exists():
+                request.unlink()
+            request.write_text(str(time.time()), encoding="ascii")
+        except OSError as e:
+            raise RuntimeError("شروع به‌روزرسانی ناموفق بود") from e
+        return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
     script = update_shell(cli, LOG)
     unit = "viranet-update" if os.path.basename(cli) != "viravpn" else "viravpn-update"
     try:
         if shutil.which("systemd-run"):
-            subprocess.run(
+            proc = subprocess.run(
                 ["systemd-run", "--unit", unit, "--collect", "/bin/bash", "-c", script],
-                check=True, capture_output=True, text=True, timeout=20)
+                check=False, capture_output=True, text=True, timeout=20)
         else:
             subprocess.Popen(["/bin/bash", "-c", script], start_new_session=True)
+            return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            detail = detail[-1] if detail else ("exit %s" % proc.returncode)
+            raise RuntimeError(detail)
     except Exception as e:
         raise RuntimeError(updateguard.redact(str(e))[:300] or "شروع به‌روزرسانی ناموفق بود") from None
     return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"

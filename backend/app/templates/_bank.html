@@ -1,0 +1,11 @@
+{% macro bank_select(current, extra='') -%}
+<select {{ extra|safe }}>
+<option value="">انتخاب بانک</option>
+{% for b in banks %}
+<option value="{{ b }}"{% if current == b %} selected{% endif %}>{{ b }}</option>
+{% endfor %}
+{% if current and current not in banks %}
+<option value="{{ current }}" selected>{{ current }}</option>
+{% endif %}
+</select>
+{%- endmacro %}
