@@ -120,10 +120,12 @@ def maybe_mail(o):
         lines.append("نام کاربری: " + str(view["username"]))
     if view.get("password"):
         lines.append("رمز: " + str(view["password"]))
-    if view.get("expire_at_jalali"):
-        lines.append("انقضا: " + str(view["expire_at_jalali"]))
-    if len(lines) < 2:
+    if not (view.get("username") or view.get("password")):
         return
+    # No calendar expiry: nvpanel starts the period on first connection for both
+    # new accounts and paid renewals. Plan/offer rows have no duration field, so
+    # the note uses the 30-day default.
+    lines.append(mail_template.validity_note())
     title = "تمدید اکانت ویرانت" if o.get("kind") == "renew" else "اکانت جدید ویرانت"
     extras = _mail_extras()
     html = mail_template.render(
@@ -131,7 +133,6 @@ def maybe_mail(o):
         plan=view.get("plan") or "",
         username=view.get("username") or "",
         password=view.get("password") or "",
-        expire=view.get("expire_at_jalali") or "",
         **extras,
     )
     if not mailer.send(to, title, "\n".join(lines), html=html):

@@ -52,7 +52,6 @@ class ShopMailTests(unittest.TestCase):
             plan='یک‌ماهه <script>alert(1)</script>',
             username='user"onclick=x',
             password="Ab<>&'\"",
-            expire="۱۴۰۵/۰۹/۳۰",
             download_url="https://app.viranet.test/download/latest.apk",
             support_links=[{"label": "تلگرام <b>x</b>", "url": "https://t.me/sample"}],
             support_text='توضیح <img src=x>',
@@ -71,6 +70,8 @@ class ShopMailTests(unittest.TestCase):
         self.assertNotIn("onerror=", html)
         self.assertIn("دانلود برنامه", html)
         self.assertIn("https://app.viranet.test/download/latest.apk", html)
+        self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", html)
+        self.assertNotIn("انقضا", html)
 
     def test_renew_heading_and_missing_fields(self):
         html = mail_template.render(kind="renew", plan="یک‌ماهه", username="user12345")
@@ -78,6 +79,7 @@ class ShopMailTests(unittest.TestCase):
         self.assertIn("user12345", html)
         self.assertNotIn(">رمز عبور<", html)
         self.assertNotIn("انقضا", html)
+        self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", html)
         self.assertNotIn("دانلود برنامه", html)
         self.assertNotIn("پشتیبانی", html)
         self.assertNotIn("javascript:", html)
@@ -205,13 +207,28 @@ class ShopMailTests(unittest.TestCase):
         self.assertIn("پلن: یک‌ماهه", captured["text"])
         self.assertIn("نام کاربری: user12345", captured["text"])
         self.assertIn("رمز: Ab12cd34", captured["text"])
+        self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", captured["text"])
+        self.assertNotIn("انقضا", captured["text"])
+        self.assertNotIn("۱۴۰۵/۰۹/۳۰", captured["text"])
         self.assertIn("<!DOCTYPE html>", captured["html"])
         self.assertIn("user12345", captured["html"])
         self.assertIn("Ab12cd34", captured["html"])
+        self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", captured["html"])
+        self.assertNotIn("انقضا", captured["html"])
+        self.assertNotIn("۱۴۰۵/۰۹/۳۰", captured["html"])
         self.assertIn("دانلود برنامه", captured["html"])
         self.assertIn("https://app.viranet.test/download/latest.apk", captured["html"])
         self.assertIn("https://t.me/sample", captured["html"])
         self.assertIn("https://nvlshop.site/static/apple-touch-icon.png", captured["html"])
+
+    def test_validity_note_uses_given_days(self):
+        html = mail_template.render(kind="new", plan="سه‌ماهه", username="user12345", days=90)
+        self.assertIn("اعتبار اکانت از اولین اتصال ۹۰ روز است.", html)
+        self.assertNotIn("۳۰ روز", html)
+        self.assertEqual(
+            mail_template.validity_note(),
+            "اعتبار اکانت از اولین اتصال ۳۰ روز است.",
+        )
 
     def test_maybe_mail_skips_when_already_mailed(self):
         now = time.time()
@@ -223,6 +240,37 @@ class ShopMailTests(unittest.TestCase):
         )
         with mock.patch("app.mailer.send", side_effect=AssertionError("should not send")):
             orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+
+
+
+    def test_maybe_mail_sends_without_expiry_if_username_present(self):
+        now = time.time()
+        oid = db.q(
+            "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
+            "status,created,updated,customer_email,result,mailed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("tok3", "renew", 1, "یک‌ماهه", 10000, "1", "user12345", "", "", "done", now, now,
+             "buyer@example.test", json.dumps({"username": "user12345", "password": "Ab12cd34"}, ensure_ascii=False), 0),
+        )
+        captured = {}
+        with mock.patch("app.mailer.send", lambda to, subject, text, html=None: captured.update(text=text, html=html, subject=subject) or True):
+            orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertEqual(captured["subject"], "تمدید اکانت ویرانت")
+        self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", captured["text"])
+        self.assertNotIn("انقضا", captured["text"])
+        self.assertNotIn("انقضا", captured["html"])
+        self.assertEqual(int(db.q("SELECT mailed FROM orders WHERE id=?", (oid,), one=True)["mailed"]), 1)
+
+    def test_maybe_mail_skips_without_username_or_password(self):
+        now = time.time()
+        oid = db.q(
+            "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
+            "status,created,updated,customer_email,result,mailed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("tok4", "new", 1, "یک‌ماهه", 10000, "1", "", "", "", "done", now, now,
+             "buyer@example.test", json.dumps({"expire_at_jalali": "۱۴۰۵/۰۹/۳۰"}, ensure_ascii=False), 0),
+        )
+        with mock.patch("app.mailer.send", side_effect=AssertionError("should not send")):
+            orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertEqual(int(db.q("SELECT mailed FROM orders WHERE id=?", (oid,), one=True)["mailed"]), 0)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,26 @@ def fa_digits(value):
     return str(value or "").translate(_FA_DIGITS)
 
 
-def render(kind, plan="", username="", password="", expire="",
+# Plans, shop offers and order rows have no duration field. nvpanel renew
+# also resets expiry; the period starts on first connection (same as a new account).
+DEFAULT_DURATION_DAYS = 30
+
+
+def duration_days(value=None):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = DEFAULT_DURATION_DAYS
+    if n <= 0:
+        n = DEFAULT_DURATION_DAYS
+    return n
+
+
+def validity_note(days=None):
+    return "اعتبار اکانت از اولین اتصال %s روز است." % fa_digits(duration_days(days))
+
+
+def render(kind, plan="", username="", password="", days=None,
            download_url="", app_version="", support_links=None,
            support_text="", logo_url="", app_name=""):
     """Return email-safe HTML. Every inserted value is escaped. Empty fields are omitted."""
@@ -47,9 +66,8 @@ def render(kind, plan="", username="", password="", expire="",
         rows.append(_field("نام کاربری", escape(str(username)), ltr=True, mono=True))
     if password:
         rows.append(_field("رمز عبور", escape(str(password)), ltr=True, mono=True))
-    if expire:
-        rows.append(_field("انقضا", escape(str(expire)), ltr=True, mono=True))
     fields = "".join(rows)
+    validity = escape(validity_note(days))
 
     brand = _brand(name, logo)
     button = _download_button(download, app_version) if download else ""
@@ -100,6 +118,7 @@ def render(kind, plan="", username="", password="", expire="",
                   <td style="padding:8px 18px 12px;font-family:{FONT};">{fields}</td>
                 </tr>
               </table>
+              <p style="margin:16px 0 0;font-size:14px;line-height:1.8;color:{MUTED};">{validity}</p>
               {button}
               <p style="margin:20px 0 0;font-size:14px;line-height:1.8;color:{MUTED};">{guide}</p>
             </td>
