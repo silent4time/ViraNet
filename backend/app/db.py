@@ -51,6 +51,13 @@ DEFAULT_SETTINGS = {
     "shop_hero_title": "خرید و تمدید اکانت ویرانت، ساده و بدون پیچیدگی",
     "shop_hero_text": "مبلغ فاکتور را کارت‌به‌کارت کنید؛ با تأیید واریز، اکانت خودکار ساخته یا تمدید می‌شود.",
     "shop_points": ["تأیید خودکار واریز", "مشخصات در ایمیل و همین صفحه", "یک اکانت در هر فاکتور"],
+    "client_profile_ttl_days": 30,                       # official-client download links after a paid order
+    "client_profiles_dir": "",                           # override with VIRANET_CLIENT_PROFILES_DIR (outside webroot)
+    "openvpn_connect_url": "https://openvpn.net/client/",
+    "openvpn_android_url": "https://play.google.com/store/apps/details?id=net.openvpn.openvpn",
+    "openvpn_ios_url": "https://apps.apple.com/us/app/openvpn-connect/id590379981",
+    "openvpn_linux_url": "https://openvpn.net/connect-docs/linux-clients/",
+    "openvpn_for_android_url": "https://play.google.com/store/apps/details?id=de.blinkt.openvpn",
 }
 
 SCHEMA = """
@@ -115,6 +122,8 @@ def migrate():
         q("ALTER TABLE orders ADD COLUMN customer_email TEXT")
     if "mailed" not in ocols:
         q("ALTER TABLE orders ADD COLUMN mailed INTEGER DEFAULT 0")
+    if "completed_at" not in ocols:
+        q("ALTER TABLE orders ADD COLUMN completed_at REAL")
 
 def init():
     with _lock:

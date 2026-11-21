@@ -1,0 +1,253 @@
+"""Tokenized official-client OpenVPN profiles, served only on the shop host.
+
+Generated decrypted copies live in a directory outside the web root
+(VIRANET_CLIENT_PROFILES_DIR). The Android app still uses baked encrypted
+profiles; /api/login still does not return VPN configs.
+"""
+import hmac
+import os
+import re
+import time
+from pathlib import Path
+
+from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+
+from . import db, login, mail_template, updateguard
+
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+SLUG_RE = re.compile(r"^s([1-7])$")
+GROUP_SLOTS = {"new": 2, "old": 7}
+MAX_PROFILE_BYTES = 256 * 1024
+DEFAULT_TTL_DAYS = 30
+DEFAULT_LINKS = {
+    "openvpn_connect_url": "https://openvpn.net/client/",
+    "openvpn_android_url": "https://play.google.com/store/apps/details?id=net.openvpn.openvpn",
+    "openvpn_ios_url": "https://apps.apple.com/us/app/openvpn-connect/id590379981",
+    "openvpn_linux_url": "https://openvpn.net/connect-docs/linux-clients/",
+    "openvpn_for_android_url": "https://play.google.com/store/apps/details?id=de.blinkt.openvpn",
+}
+
+# Distinct keys for IP and token windows.
+profile_ip_limiter = updateguard.RateLimiter(max_keys=4096, window_sec=600, max_hits=30)
+profile_token_limiter = updateguard.RateLimiter(max_keys=4096, window_sec=600, max_hits=30)
+
+
+def reset_limiters():
+    profile_ip_limiter.reset()
+    profile_token_limiter.reset()
+
+
+def _https_or_default(key):
+    raw = str(db.get(key) or "").strip()
+    if raw.startswith("https://") and " " not in raw and "javascript:" not in raw.lower():
+        return raw
+    return DEFAULT_LINKS[key]
+
+
+def client_app_urls():
+    connect = _https_or_default("openvpn_connect_url")
+    return {
+        "windows": connect,
+        "macos": connect,
+        "android": _https_or_default("openvpn_android_url"),
+        "ios": _https_or_default("openvpn_ios_url"),
+        "linux": _https_or_default("openvpn_linux_url"),
+        "alt_android": _https_or_default("openvpn_for_android_url"),
+    }
+
+
+def ttl_seconds():
+    raw = os.environ.get("VIRANET_CLIENT_PROFILE_TTL_DAYS")
+    if raw in (None, ""):
+        raw = db.get("client_profile_ttl_days")
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        days = DEFAULT_TTL_DAYS
+    if days <= 0:
+        days = DEFAULT_TTL_DAYS
+    return days * 86400
+
+
+def profiles_dir():
+    raw = (os.environ.get("VIRANET_CLIENT_PROFILES_DIR") or "").strip()
+    if not raw:
+        raw = str(db.get("client_profiles_dir") or "").strip()
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    try:
+        path = path.resolve()
+    except OSError:
+        return None
+    if not path.is_dir():
+        return None
+    return path
+
+
+def servers_group(product_id):
+    """Return the servers.group_code for official-client profiles, or ''."""
+    grp = login.group_of(product_id)
+    if grp not in ("mr", "s1s7"):
+        return ""
+    pid, _ = login.resolve_product(product_id)
+    pid = pid or str(product_id or "").strip()
+    row = db.q("SELECT group_code FROM product_map WHERE product_id=?", (pid,), one=True)
+    if row and row["group_code"]:
+        return row["group_code"]
+    return str(db.get("default_group") or "old")
+
+
+def slot_count(group):
+    return GROUP_SLOTS.get(group) or 0
+
+
+def slugs_for(group):
+    return [f"s{i}" for i in range(1, slot_count(group) + 1)]
+
+
+def slug_ok(group, slug):
+    allowed = slugs_for(group)
+    if not allowed:
+        return False
+    if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
+        return False
+    return any(hmac.compare_digest(slug, item) for item in allowed)
+
+
+def server_label(slug):
+    m = SLUG_RE.fullmatch(slug or "")
+    if not m:
+        return "سرور"
+    return "سرور " + mail_template.fa_digits(m.group(1))
+
+
+def profile_filename(group, slug):
+    m = SLUG_RE.fullmatch(slug or "")
+    if not m or group not in GROUP_SLOTS:
+        return ""
+    return f"{group}-{m.group(1)}.ovpn"
+
+
+def shop_base_url():
+    from . import main
+    host = main.shop_public_host()
+    if not host:
+        return ""
+    return "https://" + host
+
+
+def server_links(product_id, token):
+    """Landing URLs for the mail, or [] when this order has no official-client profiles."""
+    base = shop_base_url()
+    group = servers_group(product_id)
+    if not base or not group or not token:
+        return []
+    out = []
+    for slug in slugs_for(group):
+        out.append({
+            "slug": slug,
+            "label": server_label(slug),
+            "url": f"{base}/c/{token}/{slug}",
+        })
+    return out
+
+
+def _deny():
+    raise HTTPException(404, "پیدا نشد")
+
+
+def _load_order(token):
+    if not token or not TOKEN_RE.fullmatch(token):
+        return None
+    row = db.q("SELECT * FROM orders WHERE token=?", (token,), one=True)
+    stored = str((row or {}).get("token") or "")
+    if not row or len(stored) != len(token) or not hmac.compare_digest(stored, token):
+        return None
+    if row.get("status") != "done":
+        return None
+    done_at = row.get("completed_at") or row.get("updated") or 0
+    try:
+        done_at = float(done_at or 0)
+    except (TypeError, ValueError):
+        return None
+    if done_at <= 0 or (time.time() - done_at) > ttl_seconds():
+        return None
+    return row
+
+
+def resolve_profile(token, slug):
+    """Return (order, group, slug) or None. Never distinguishes why it failed."""
+    order = _load_order(token)
+    if not order:
+        return None
+    group = servers_group(order.get("product"))
+    if not group or not slug_ok(group, slug):
+        return None
+    return order, group, slug
+
+
+def read_profile(group, slug):
+    root = profiles_dir()
+    name = profile_filename(group, slug)
+    if not root or not name:
+        return None
+    path = (root / name).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return None
+    if not path.is_file():
+        return None
+    try:
+        if path.stat().st_size > MAX_PROFILE_BYTES:
+            return None
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    if "BEGIN ENCRYPTED PRIVATE KEY" in text:
+        return None
+    if len(text) > MAX_PROFILE_BYTES:
+        return None
+    return text
+
+
+def allow_request(req: Request, token: str):
+    ip = updateguard.client_ip(req)
+    if not profile_ip_limiter.allow(ip) or not profile_token_limiter.allow(token or "unknown"):
+        raise HTTPException(429, "درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید",
+                            headers={"Retry-After": "60"})
+
+
+def handle_request(req: Request, token: str, name: str):
+    raw = str(name or "").endswith(".ovpn")
+    slug = str(name or "")[:-5] if raw else str(name or "")
+    allow_request(req, token)
+    found = resolve_profile(token, slug)
+    if not found:
+        _deny()
+    _order, group, slug = found
+    body = read_profile(group, slug)
+    if not body:
+        _deny()
+    if raw:
+        filename = "viranet-%s.ovpn" % slug
+        return Response(
+            content=body.encode("utf-8"),
+            media_type="application/x-openvpn-profile",
+            headers={
+                "Content-Disposition": 'attachment; filename="%s"' % filename,
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    from . import main
+    host = main.shop_public_host()
+    ovpn_url = "https://%s/c/%s/%s.ovpn" % (host, token, slug)
+    import_url = "openvpn://import-profile/" + ovpn_url
+    return main.T.TemplateResponse(req, "client_profile.html", {
+        "server_label": server_label(slug),
+        "ovpn_url": ovpn_url,
+        "import_url": import_url,
+    })

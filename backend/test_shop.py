@@ -1,10 +1,11 @@
 """Customer shop (/shop): served only on the configured shop domain, assets public, no secrets on the page."""
-import json, os, tempfile, time, unittest
+import json, os, secrets, tempfile, time, unittest
+from pathlib import Path
 from unittest import mock
 os.environ["VIRA_DATA_DIR"] = tempfile.mkdtemp()
 os.environ.setdefault("VIRANET_COOKIE_INSECURE", "1")
 from fastapi.testclient import TestClient
-from app import main, bot, db, mailer, mail_template, orders
+from app import main, bot, db, mailer, mail_template, orders, profiles
 bot.start = lambda: None
 
 
@@ -68,7 +69,7 @@ class ShopMailTests(unittest.TestCase):
         self.assertIn("تلگرام &lt;b&gt;x&lt;/b&gt;", html)
         self.assertIn("توضیح &lt;img src=x&gt;", html)
         self.assertNotIn("onerror=", html)
-        self.assertIn("دانلود برنامه", html)
+        self.assertIn("اندروید", html)
         self.assertIn("https://app.viranet.test/download/latest.apk", html)
         self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", html)
         self.assertNotIn("انقضا", html)
@@ -80,7 +81,7 @@ class ShopMailTests(unittest.TestCase):
         self.assertNotIn(">رمز عبور<", html)
         self.assertNotIn("انقضا", html)
         self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", html)
-        self.assertNotIn("دانلود برنامه", html)
+        self.assertNotIn(">اندروید<", html)
         self.assertNotIn("پشتیبانی", html)
         self.assertNotIn("javascript:", html)
 
@@ -108,8 +109,8 @@ class ShopMailTests(unittest.TestCase):
             download_url="https://app.viranet.test/download/latest.apk",
             app_version="0.6.11",
         )
-        self.assertIn("دانلود برنامه ۰.۶.۱۱", html)
-        self.assertNotIn("دانلود برنامه 0.6.11", html)
+        self.assertIn("اندروید ۰.۶.۱۱", html)
+        self.assertNotIn("اندروید 0.6.11", html)
 
     def test_send_multipart_alternative(self):
         captured = {}
@@ -216,7 +217,7 @@ class ShopMailTests(unittest.TestCase):
         self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", captured["html"])
         self.assertNotIn("انقضا", captured["html"])
         self.assertNotIn("۱۴۰۵/۰۹/۳۰", captured["html"])
-        self.assertIn("دانلود برنامه", captured["html"])
+        self.assertIn("اندروید", captured["html"])
         self.assertIn("https://app.viranet.test/download/latest.apk", captured["html"])
         self.assertIn("https://t.me/sample", captured["html"])
         self.assertIn("https://nvlshop.site/static/apple-touch-icon.png", captured["html"])
@@ -271,6 +272,157 @@ class ShopMailTests(unittest.TestCase):
         with mock.patch("app.mailer.send", side_effect=AssertionError("should not send")):
             orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
         self.assertEqual(int(db.q("SELECT mailed FROM orders WHERE id=?", (oid,), one=True)["mailed"]), 0)
+
+
+
+def _fake_profile(name="example.test"):
+    return (
+        "client\n"
+        "remote %s 1194 udp\n"
+        "auth-user-pass\n"
+        "<ca>\n-----BEGIN CERTIFICATE-----\nMIIBTESTCA\n-----END CERTIFICATE-----\n</ca>\n"
+        "<cert>\n-----BEGIN CERTIFICATE-----\nMIIBTESTCERT\n-----END CERTIFICATE-----\n</cert>\n"
+        "<key>\n-----BEGIN PRIVATE KEY-----\nMIIBTESTKEY\n-----END PRIVATE KEY-----\n</key>\n"
+    ) % name
+
+
+def _write_fake_profiles(root: Path):
+    root.mkdir(parents=True, exist_ok=True)
+    for name in ("new-1", "new-2"):
+        (root / (name + ".ovpn")).write_text(_fake_profile("mr.example.test"), encoding="utf-8")
+    for i in range(1, 8):
+        (root / ("old-%d.ovpn" % i)).write_text(_fake_profile("s%d.example.test" % i), encoding="utf-8")
+
+
+def _insert_order(product="19", status="done", token=None, completed_at=None, mailed=0, username="user12345"):
+    now = time.time()
+    token = token or secrets.token_urlsafe(16)
+    if completed_at is None and status == "done":
+        completed_at = now
+    result = json.dumps({"username": username, "password": "Ab12cd34"}, ensure_ascii=False)
+    oid = db.q(
+        "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
+        "status,created,updated,customer_email,result,mailed,completed_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (token, "new", 1, "یک‌ماهه", 10000, product, username, "", "", status, now, now,
+         "buyer@example.test", result, mailed, completed_at),
+    )
+    return oid, token
+
+
+class ShopProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.c = TestClient(main.app)
+        db.put("shop_public_host", "shop.test")
+        db.put("backend_public_url", "https://app.viranet.test")
+        self.prof = Path(tempfile.mkdtemp())
+        _write_fake_profiles(self.prof)
+        os.environ["VIRANET_CLIENT_PROFILES_DIR"] = str(self.prof)
+        profiles.reset_limiters()
+        self.headers = {"host": "shop.test"}
+
+    def tearDown(self):
+        os.environ.pop("VIRANET_CLIENT_PROFILES_DIR", None)
+
+    def test_group_button_counts(self):
+        tok = secrets.token_urlsafe(16)
+        self.assertEqual(len(profiles.server_links("19", tok)), 2)
+        self.assertEqual(len(profiles.server_links("11", tok)), 7)
+        self.assertEqual(len(profiles.server_links("59", tok)), 0)
+        self.assertEqual(len(profiles.server_links("61", tok)), 0)
+        html19 = mail_template.render(kind="new", plan="یک‌ماهه", username="u",
+                                      server_links=profiles.server_links("19", tok))
+        html11 = mail_template.render(kind="new", plan="یک‌ماهه", username="u",
+                                      server_links=profiles.server_links("11", tok))
+        htmlwg = mail_template.render(kind="new", plan="یک‌ماهه", username="u",
+                                      server_links=profiles.server_links("59", tok))
+        self.assertEqual(html19.count("/c/" + tok + "/"), 2)
+        self.assertEqual(html11.count("/c/" + tok + "/"), 7)
+        self.assertNotIn("/c/" + tok + "/", htmlwg)
+
+    def test_landing_and_ovpn_headers(self):
+        _, token = _insert_order("19")
+        landing = self.c.get("/c/%s/s1" % token, headers=self.headers)
+        self.assertEqual(landing.status_code, 200, landing.text[:200])
+        self.assertIn("text/html", landing.headers.get("content-type", ""))
+        self.assertIn("افزودن به OpenVPN Connect", landing.text)
+        self.assertIn("دانلود فایل کانفیگ", landing.text)
+        self.assertIn("openvpn://import-profile/https://shop.test/c/%s/s1.ovpn" % token, landing.text)
+        self.assertIn("نام کاربری و رمز عبور", landing.text)
+        self.assertNotIn("Ab12cd34", landing.text)
+        self.assertNotIn("passphrase", landing.text.lower())
+        self.assertNotIn("VIRANET_OVPN", landing.text)
+        ovpn = self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers)
+        self.assertEqual(ovpn.status_code, 200)
+        self.assertEqual(ovpn.headers.get("content-type", "").split(";")[0], "application/x-openvpn-profile")
+        self.assertIn("attachment", ovpn.headers.get("content-disposition", ""))
+        self.assertIn("viranet-s1.ovpn", ovpn.headers.get("content-disposition", ""))
+        self.assertEqual(ovpn.headers.get("cache-control"), "no-store")
+        body = ovpn.text
+        self.assertIn("remote mr.example.test 1194 udp", body)
+        self.assertIn("BEGIN CERTIFICATE", body)
+        self.assertIn("auth-user-pass", body)
+        self.assertNotIn("BEGIN ENCRYPTED PRIVATE KEY", body)
+        self.assertNotIn("Ab12cd34", body)
+        self.assertNotIn("askpass", body)
+        self.assertNotIn("passphrase", body.lower())
+
+    def test_wrong_token_is_404(self):
+        _insert_order("19")
+        r = self.c.get("/c/%s/s1" % secrets.token_urlsafe(16), headers=self.headers)
+        self.assertEqual(r.status_code, 404)
+
+    def test_non_done_order_is_404(self):
+        _, token = _insert_order("19", status="pending")
+        self.assertEqual(self.c.get("/c/%s/s1" % token, headers=self.headers).status_code, 404)
+
+    def test_expired_token_is_404(self):
+        _, token = _insert_order("19", completed_at=time.time() - 31 * 86400)
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers).status_code, 404)
+
+    def test_server_allowlist(self):
+        _, token = _insert_order("19")
+        self.assertEqual(self.c.get("/c/%s/s3" % token, headers=self.headers).status_code, 404)
+        self.assertEqual(self.c.get("/c/%s/s7" % token, headers=self.headers).status_code, 404)
+        self.assertEqual(self.c.get("/c/%s/../old-1" % token, headers=self.headers).status_code, 404)
+        _, tok7 = _insert_order("11")
+        self.assertEqual(self.c.get("/c/%s/s7.ovpn" % tok7, headers=self.headers).status_code, 200)
+        self.assertEqual(self.c.get("/c/%s/s8" % tok7, headers=self.headers).status_code, 404)
+        _, tok_wg = _insert_order("59")
+        self.assertEqual(self.c.get("/c/%s/s1" % tok_wg, headers=self.headers).status_code, 404)
+
+    def test_other_host_is_404(self):
+        _, token = _insert_order("19")
+        self.assertEqual(self.c.get("/c/%s/s1" % token, headers={"host": "evil.test"}).status_code, 404)
+
+    def test_mail_includes_links_and_omits_secrets(self):
+        oid, token = _insert_order("19")
+        captured = {}
+
+        def fake_send(to, subject, text, html=None):
+            captured.update(text=text, html=html)
+            return True
+
+        with mock.patch("app.mailer.send", fake_send):
+            orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertIn("نرم‌افزار ویرانت", captured["text"])
+        self.assertIn("نسخهٔ سیستم‌عامل‌های دیگر به‌زودی.", captured["text"])
+        self.assertIn("OpenVPN رسمی", captured["text"])
+        self.assertIn("https://openvpn.net/client/", captured["text"])
+        self.assertIn("https://play.google.com/store/apps/details?id=net.openvpn.openvpn", captured["text"])
+        self.assertIn("id590379981", captured["text"])
+        self.assertIn("https://openvpn.net/connect-docs/linux-clients/", captured["text"])
+        self.assertIn("de.blinkt.openvpn", captured["text"])
+        self.assertIn("https://shop.test/c/%s/s1" % token, captured["text"])
+        self.assertIn("https://shop.test/c/%s/s2" % token, captured["text"])
+        self.assertNotIn("/c/%s/s3" % token, captured["text"])
+        self.assertIn("نرم‌افزار ویرانت", captured["html"])
+        self.assertIn("OpenVPN رسمی", captured["html"])
+        self.assertIn("لینوکس (خط فرمان)", captured["html"])
+        self.assertIn("https://shop.test/c/%s/s1" % token, captured["html"])
+        self.assertNotIn("VIRANET_OVPN", captured["html"])
+        self.assertNotIn("passphrase", captured["html"].lower())
+
 
 
 if __name__ == "__main__":

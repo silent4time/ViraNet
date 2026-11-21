@@ -42,7 +42,8 @@ def validity_note(days=None):
 
 def render(kind, plan="", username="", password="", days=None,
            download_url="", app_version="", support_links=None,
-           support_text="", logo_url="", app_name=""):
+           support_text="", logo_url="", app_name="",
+           client_links=None, server_links=None):
     """Return email-safe HTML. Every inserted value is escaped. Empty fields are omitted."""
     name = escape((app_name or "").strip() or "ویرانت")
     renew = (kind or "") == "renew"
@@ -70,13 +71,14 @@ def render(kind, plan="", username="", password="", days=None,
     validity = escape(validity_note(days))
 
     brand = _brand(name, logo)
-    button = _download_button(download, app_version) if download else ""
+    apps = _apps_block(download, app_version, client_links or {})
+    servers = _servers_block(server_links or [])
     if username and password:
-        guide = "همین نام کاربری و رمز عبور را در برنامهٔ %s وارد کنید." % name
+        guide = "همین نام کاربری و رمز عبور را در برنامهٔ %s یا در OpenVPN وارد کنید." % name
     elif username:
-        guide = "همین نام کاربری را در برنامهٔ %s وارد کنید." % name
+        guide = "همین نام کاربری را در برنامهٔ %s یا در OpenVPN وارد کنید." % name
     else:
-        guide = "با مشخصات همین نامه وارد برنامهٔ %s شوید." % name
+        guide = "با مشخصات همین نامه وارد برنامهٔ %s یا OpenVPN شوید." % name
     support = _support_block(links, note)
     footer = "این نامه به‌صورت خودکار پس از تأیید پرداخت فرستاده شده است."
 
@@ -119,7 +121,8 @@ def render(kind, plan="", username="", password="", days=None,
                 </tr>
               </table>
               <p style="margin:16px 0 0;font-size:14px;line-height:1.8;color:{MUTED};">{validity}</p>
-              {button}
+              {apps}
+              {servers}
               <p style="margin:20px 0 0;font-size:14px;line-height:1.8;color:{MUTED};">{guide}</p>
             </td>
           </tr>
@@ -239,4 +242,130 @@ def _support_block(links, note):
     return (
         f'<p style="margin:18px 0 8px;font-size:13px;line-height:1.6;font-weight:700;color:{INK};">پشتیبانی</p>'
         f'{inner}'
+    )
+
+def plain_links(download_url="", app_version="", client_links=None, server_links=None):
+    """Plain-text fallback for the app and server links in the HTML body."""
+    lines = []
+    android = _http_url(download_url)
+    lines.append("")
+    lines.append("نرم‌افزار ویرانت")
+    if android:
+        label = "اندروید"
+        if app_version:
+            label = "اندروید " + fa_digits(app_version)
+        lines.append(label + ": " + android)
+    lines.append("نسخهٔ سیستم‌عامل‌های دیگر به‌زودی.")
+    urls = client_links or {}
+    win = _http_url(urls.get("windows"))
+    mac = _http_url(urls.get("macos")) or win
+    andr = _http_url(urls.get("android"))
+    ios = _http_url(urls.get("ios"))
+    linux = _http_url(urls.get("linux"))
+    alt = _http_url(urls.get("alt_android"))
+    if win or mac or andr or ios or linux or alt:
+        lines.append("")
+        lines.append("OpenVPN رسمی")
+        if win:
+            lines.append("ویندوز: " + win)
+        if mac:
+            lines.append("مک: " + mac)
+        if andr:
+            lines.append("اندروید: " + andr)
+        if ios:
+            lines.append("آیفون: " + ios)
+        if linux:
+            lines.append("لینوکس (خط فرمان): " + linux)
+        if alt:
+            lines.append("جایگزین اندروید (OpenVPN for Android): " + alt)
+    servers = [row for row in (server_links or []) if _http_url((row or {}).get("url"))]
+    if servers:
+        lines.append("")
+        lines.append("افزودن سرور به OpenVPN")
+        for row in servers:
+            lines.append(str(row.get("label") or "سرور") + ": " + _http_url(row.get("url")))
+    return lines
+
+
+def _apps_block(download, version, client_links):
+    viranet = ""
+    if download:
+        label = "اندروید"
+        if version:
+            label = "اندروید " + fa_digits(version)
+        viranet = _pill(download, label, primary=True)
+    viranet += (
+        f'<p style="margin:10px 0 0;font-size:13px;line-height:1.8;color:{MUTED};">'
+        f"نسخهٔ سیستم‌عامل‌های دیگر به‌زودی.</p>"
+    )
+    urls = client_links or {}
+    official = []
+    for key, title in (
+        ("windows", "ویندوز"),
+        ("macos", "مک"),
+        ("android", "اندروید"),
+        ("ios", "آیفون"),
+        ("linux", "لینوکس (خط فرمان)"),
+    ):
+        href = _http_url(urls.get(key))
+        if href:
+            official.append(_pill(href, title, primary=False))
+    alt = _http_url(urls.get("alt_android"))
+    alt_html = ""
+    if alt:
+        alt_html = (
+            f'<p style="margin:10px 0 0;font-size:13px;line-height:1.8;">'
+            f'<a href="{escape(alt, quote=True)}" target="_blank" rel="noopener" '
+            f'style="color:{BLUE};text-decoration:none;font-weight:700;">'
+            f"جایگزین اندروید: OpenVPN for Android</a></p>"
+        )
+    official_html = "".join(official) + alt_html
+    parts = [_section("نرم‌افزار ویرانت", viranet)]
+    if official_html:
+        parts.append(_section("OpenVPN رسمی", official_html))
+    return "".join(parts)
+
+
+def _servers_block(rows):
+    pills = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        href = _http_url(row.get("url"))
+        if not href:
+            continue
+        label = escape(str(row.get("label") or "سرور").strip()[:40] or "سرور")
+        pills.append(_pill(href, label, primary=True))
+    if not pills:
+        return ""
+    note = (
+        f'<p style="margin:10px 0 0;font-size:13px;line-height:1.8;color:{MUTED};">'
+        f"پس از افزودن پروفایل، نام کاربری و رمز عبور اکانت را در OpenVPN وارد کنید.</p>"
+    )
+    return _section("افزودن سرور به OpenVPN", "".join(pills) + note)
+
+
+def _section(title, inner):
+    return (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" dir="rtl" style="margin-top:20px;">'
+        f'<tr><td style="font-family:{FONT};font-size:15px;line-height:1.6;font-weight:800;color:{INK};padding-bottom:8px;">{escape(title)}</td></tr>'
+        f'<tr><td>{inner}</td></tr></table>'
+    )
+
+
+def _pill(url, label, primary=False):
+    href = escape(url, quote=True)
+    text = escape(label)
+    if primary:
+        return (
+            f'<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px;" dir="rtl"><tr>'
+            f'<td align="center" bgcolor="{BLUE}" style="background:linear-gradient(135deg,{BLUE},{BLUE2});background-color:{BLUE};border-radius:12px;">'
+            f'<a href="{href}" target="_blank" rel="noopener" style="display:inline-block;padding:10px 20px;font-family:{FONT};font-size:15px;line-height:1.5;font-weight:700;color:#ffffff;text-decoration:none;">{text}</a>'
+            f"</td></tr></table>"
+        )
+    return (
+        f'<a href="{href}" target="_blank" rel="noopener" '
+        f'style="display:inline-block;margin:0 0 8px 8px;padding:8px 14px;'
+        f'font-family:{FONT};font-size:13px;line-height:1.5;font-weight:700;'
+        f'color:{BLUE};text-decoration:none;background:#e6eef3;border-radius:12px;">{text}</a>'
     )

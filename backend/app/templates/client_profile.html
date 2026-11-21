@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="افزودن پیکربندی ویرانت به OpenVPN">
+<title>{{ server_label }} | ویرانت</title>
+<link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/shop.css?v=9">
+<style>
+.card{background:#fff;border:1px solid rgba(19,95,133,.15);border-radius:20px;padding:22px 20px}
+a.pri,a.ghost{display:block;text-align:center;text-decoration:none;min-height:46px;padding:10px 16px;border-radius:12px;font-weight:700;line-height:26px;box-sizing:border-box}
+a.pri{color:#fff;background:linear-gradient(135deg,#135f85,#1a82ac);box-shadow:0 10px 20px -10px rgba(19,95,133,.9)}
+a.ghost{color:#14222e;background:#eaf1f6}
+header.hd .brand small{display:block}
+</style>
+<link rel="icon" href="/static/favicon.png?v=2" type="image/png" sizes="64x64">
+<meta name="theme-color" content="#0a1f38">
+<meta name="robots" content="noindex,nofollow">
+</head>
+<body>
+<header class="hd"><div class="wrap">
+<a class="brand" href="/shop" aria-label="ویرانت">
+<img class="logo" src="/static/logo.webp" width="46" height="46" alt="" decoding="async">
+<span><b>ویرانت</b><small>OpenVPN رسمی</small></span>
+</a>
+</div></header>
+<main class="wrap" id="content" style="padding:28px 20px 48px">
+<section class="card" style="max-width:36rem">
+<h1 style="margin:0 0 8px">{{ server_label }}</h1>
+<p class="muted">اگر برنامهٔ OpenVPN Connect نصب باشد، افزودن پروفایل را تأیید کنید. نام کاربری و رمز عبور اکانت را در OpenVPN وارد کنید؛ گذرواژهٔ جدا برای کلید کانفیگ لازم نیست.</p>
+<div class="actions" style="margin-top:18px;display:flex;flex-direction:column;gap:10px">
+<a class="pri" id="import-link" href="{{ import_url }}">افزودن به OpenVPN Connect</a>
+<a class="ghost" href="{{ ovpn_url }}">دانلود فایل کانفیگ</a>
+</div>
+</section>
+</main>
+<script>
+(function () {
+  var link = document.getElementById("import-link");
+  if (!link || !link.href) return;
+  setTimeout(function () {
+    window.location.href = link.href;
+  }, 400);
+})();
+</script>
+</body>
+</html>
