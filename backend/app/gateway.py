@@ -52,6 +52,19 @@ def balance():
     with _c() as c:
         return _j(c.get("/balance", params={"cached": "1"}))
 
+def services():
+    """Stored nvpanel user list. Uses the full or read-only gateway token, never the ViraNet orders token."""
+    t = httpx.Timeout(20.0, connect=5.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
+        return _j(c.get("/services"))
+
+def sync_services():
+    t = httpx.Timeout(180.0, connect=5.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
+        return _j(c.post("/services/sync"))
+
 def health():
     with _c() as c:
         return _j(c.get("/health"))

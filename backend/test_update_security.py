@@ -430,7 +430,7 @@ class EndpointTests(unittest.TestCase):
         self.assertNotIn(TOKEN, page.text)
         self.assertNotIn("nv-panel-secret-value", page.text)
         self.assertIn("Fine-grained", page.text)
-        self.assertIn("Contents", page.text)
+        self.assertIn("خواندنِ محتوا", page.text)   # read-only Contents permission, in Persian since the live panel
         from admintest import headers
         saved = self.client.post("/admin/settings", data={"github_token": "not a token", "app_name": "ویرا وی‌پی‌ان"},
                                  headers=headers(self.client), follow_redirects=False)

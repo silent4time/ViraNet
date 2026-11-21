@@ -1,21 +1,40 @@
 """Admin notification bot. Telegram and Bale share the same Bot API shape
-(Bale base URL: https://tapi.bale.ai/bot<token>/). Uses long polling so no public webhook is needed."""
+(Bale base URL: https://tapi.bale.ai/bot<token>/). Uses long polling so no public webhook is needed.
+A filled Telegram card and a filled Bale card both receive the payment message."""
 import threading, time, logging, httpx
 from . import db, orders
 
 log = logging.getLogger("bot")
 BASES = {"telegram": "https://api.telegram.org", "bale": "https://tapi.bale.ai"}
 
-def _url(method):
-    return f"{BASES.get(db.get('bot_platform'), BASES['telegram'])}/bot{db.get('bot_token')}/{method}"
+def endpoints():
+    found = []
+
+    def add(platform, token, chat):
+        token = (token or "").strip()
+        chat = str(chat or "").strip()
+        if token and chat and platform in BASES:
+            found.append({"platform": platform, "token": token, "chat": chat})
+
+    add("telegram", db.get("tg_bot_token"), db.get("tg_chat_id"))
+    add("bale", db.get("bale_bot_token"), db.get("bale_chat_id"))
+    if not found:
+        add(db.get("bot_platform") or "telegram", db.get("bot_token"), db.get("admin_chat_id"))
+    return found
+
+def call_ep(ep, method, **data):
+    url = f"{BASES[ep['platform']]}/bot{ep['token']}/{method}"
+    try:
+        return httpx.post(url, json=data, timeout=40).json()
+    except Exception as e:
+        log.warning("bot %s %s failed: %s", ep["platform"], method, e)
+        return None
 
 def call(method, **data):
-    if not db.get("bot_token"):
+    eps = endpoints()
+    if not eps:
         return None
-    try:
-        return httpx.post(_url(method), json=data, timeout=40).json()
-    except Exception as e:
-        log.warning("bot %s failed: %s", method, e); return None
+    return call_ep(eps[0], method, **data)
 
 def fmt(n):
     return f"{int(n or 0):,}"
@@ -27,44 +46,62 @@ def notify_order(o):
             f"چهار رقم آخر کارت: {o['card_last4'] or '-'}\nشماره سفارش: {o['id']}")
     kb = {"inline_keyboard": [[{"text": "✅ تایید پرداخت", "callback_data": f"ok:{o['id']}"},
                                {"text": "❌ رد", "callback_data": f"no:{o['id']}"}]]}
-    r = call("sendMessage", chat_id=db.get("admin_chat_id"), text=text, reply_markup=kb)
-    if r and r.get("ok"):
-        db.q("UPDATE orders SET tg_msg=? WHERE id=?", (str(r["result"]["message_id"]), o["id"]))
+    sent = None
+    for ep in endpoints():
+        r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text, reply_markup=kb)
+        if r and r.get("ok") and sent is None:
+            sent = r
+    if sent:
+        db.q("UPDATE orders SET tg_msg=? WHERE id=?", (str(sent["result"]["message_id"]), o["id"]))
 
 def send(text):
-    return call("sendMessage", chat_id=db.get("admin_chat_id"), text=text)
+    last = {"ok": False}
+    for ep in endpoints():
+        r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text)
+        if r and r.get("ok"):
+            last = r
+    return last
 
-def _handle(cb):
+def _handle(ep, cb):
     data = cb.get("data", "")
     chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
-    if chat != str(db.get("admin_chat_id")):
-        call("answerCallbackQuery", callback_query_id=cb["id"], text="دسترسی ندارید"); return
+    if chat != ep["chat"]:
+        call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text="دسترسی ندارید")
+        return
     act, _, oid = data.partition(":")
     if act == "ok":
-        call("answerCallbackQuery", callback_query_id=cb["id"], text="در حال انجام…")
+        call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text="در حال انجام…")
         res = orders.approve(int(oid))
     else:
         res = orders.reject(int(oid))
-        call("answerCallbackQuery", callback_query_id=cb["id"], text="رد شد")
+        call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text="رد شد")
     msg = cb.get("message", {})
-    call("editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"),
-         text=(msg.get("text", "") + "\n\nنتیجه: " + res))
+    call_ep(ep, "editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"),
+            text=(msg.get("text", "") + "\n\nنتیجه: " + res))
 
 def loop():
-    offset = 0
+    offsets = {"telegram": 0, "bale": 0}
     while True:
-        if not db.get("bot_token"):
-            time.sleep(10); continue
-        r = call("getUpdates", offset=offset, timeout=30, allowed_updates=["callback_query"])
-        if not r or not r.get("ok"):
-            time.sleep(5); continue
-        for u in r["result"]:
-            offset = u["update_id"] + 1
-            if "callback_query" in u:
-                try:
-                    _handle(u["callback_query"])
-                except Exception as e:
-                    log.exception("callback: %s", e)
+        eps = endpoints()
+        if not eps:
+            time.sleep(10)
+            continue
+        progressed = False
+        for ep in eps:
+            r = call_ep(ep, "getUpdates", offset=offsets[ep["platform"]], timeout=15,
+                        allowed_updates=["callback_query"])
+            if not r or not r.get("ok"):
+                continue
+            progressed = True
+            for u in r["result"]:
+                offsets[ep["platform"]] = u["update_id"] + 1
+                if "callback_query" in u:
+                    try:
+                        _handle(ep, u["callback_query"])
+                    except Exception as e:
+                        log.exception("callback: %s", e)
+        if not progressed:
+            time.sleep(5)
 
 def start():
     threading.Thread(target=loop, daemon=True).start()

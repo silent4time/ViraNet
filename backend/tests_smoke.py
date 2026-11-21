@@ -32,7 +32,9 @@ with mock.patch.object(gateway, "create") as cr0, mock.patch.object(gateway, "re
     assert "غیرفعال" in _orders.approve(1) and not cr0.called and not rn0.called
 os.environ["VIRANET_ORDERS_ENABLED"] = "1"   # mocked below; no real gateway call
 sent = []
-with mock.patch.object(bot, "call", side_effect=lambda m, **d: sent.append((m, d)) or {"ok": True, "result": {"message_id": 5}}):
+from app import db as _db
+_db.put("tg_bot_token", "123:test-token"); _db.put("tg_chat_id", "1")   # fake values; call_ep is mocked
+with mock.patch.object(bot, "call_ep", side_effect=lambda ep, m, **d: sent.append((m, d)) or {"ok": True, "result": {"message_id": 5}}):
     o = c.post("/api/orders", json={"kind": "new", "plan_id": 1, "tracking": "123456", "card_last4": "1234"}).json()
 print("bot msg:", sent[0][1]["text"].splitlines()[0], sent[0][1]["reply_markup"]["inline_keyboard"][0][0]["text"])
 created = {"ok": True, "_http": 200, "username": "user9", "password": "Pw9", "expire_at_jalali": "1405-10-01"}

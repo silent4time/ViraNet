@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="خرید و تمدید اکانت ویرانت">
+<title>خرید و تمدید | ویرانت</title>
+<link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/shop.css?v=9">
+<link rel="icon" href="/static/favicon.png?v=2" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">
+<link rel="manifest" href="/static/site.webmanifest?v=2">
+<meta name="theme-color" content="#0a1f38">
+</head>
+<body>
+<a class="skip" href="#content">رفتن به محتوا</a>
+<header class="hd"><div class="wrap">
+<a class="brand" href="/shop" aria-label="ویرانت">
+<img class="logo" src="/static/logo.webp" width="46" height="46" alt="" decoding="async" fetchpriority="high">
+<span><b id="brand">ویرانت</b><small>خرید و تمدید اکانت</small></span>
+</a>
+<p id="support" class="sup" hidden></p>
+</div></header>
+<section class="hero"><div class="wrap">
+<h1>{{ hero_title }}</h1>
+<p>{{ hero_text }}</p>
+<div class="trust">{% for point in hero_points %}<span>{{ point }}</span>{% endfor %}</div>
+</div></section>
+<main class="wrap" id="content">
+<p id="notice" class="notice" hidden></p>
+<section id="stage" class="panel"></section>
+</main>
+<script src="/static/shop.js?v=8" defer></script>
+</body>
+</html>

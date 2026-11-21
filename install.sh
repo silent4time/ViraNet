@@ -170,9 +170,12 @@ fetch(){
     git_with_token git -c credential.helper= -C "$SRC" fetch -q --depth 1 origin "$ref" || die "دریافت $ref ناموفق بود"
     git -C "$SRC" reset -q --hard FETCH_HEAD
   else
+    local stage
+    stage=$(mktemp -d)
+    git_with_token git -c credential.helper= clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$stage" || { rm -rf "$stage"; die "دریافت سورس ناموفق بود (توکن را بررسی کنید)"; }
+    git -C "$stage" sparse-checkout set --no-cone '/backend/' '!/backend/seed/' '/tools/' '/install.sh' '/README-fa.md' '/VERSION' '/CHANGELOG-fa.md'
     rm -rf "$SRC"
-    git_with_token git -c credential.helper= clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$SRC" || die "دریافت سورس ناموفق بود (توکن را بررسی کنید)"
-    git -C "$SRC" sparse-checkout set --no-cone '/backend/' '!/backend/seed/' '/tools/' '/install.sh' '/README-fa.md' '/VERSION' '/CHANGELOG-fa.md' 
+    mv "$stage" "$SRC"
   fi
   git -C "$SRC" remote set-url origin "$url"   # token not stored in .git/config
   install -m 755 "$SRC/install.sh" /usr/local/bin/viranet

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
 <header class="mast"><div class="hd"><div><p class="eyebrow">خروجی</p><h1>برنامه</h1></div>
-{{ h("ساخت اپ روی سرور انجام نمی‌شود. شماره نسخه را در سازنده همیشه بزرگ‌تر بدهید. APK ساخته‌شده را اینجا بگذارید تا مشتری از لینک عمومی دانلود کند و نصب‌های قبلی اعلان نسخه جدید بگیرند.") }}
+{{ h("برنامه روی این سرور ساخته نمی‌شود. سازنده را روی کامپیوتر خودتان باز کنید، نسخه را بزرگ‌تر بگذارید و فایل ساخته‌شده را اینجا منتشر کنید تا مشتری از لینک عمومی بگیرد.") }}
 </div></header>
 <section class="card">
 <ol class="steps">
@@ -25,7 +25,7 @@
 <p>لینک مشتری: <a href="/download/latest.apk" dir="ltr">{{s.backend_public_url}}/download/latest.apk</a></p>
 </section>
 <section class="card"><div class="hd"><h2>توضیح به‌روزرسانی</h2>
-{{ h("فقط همین متن، اگر ذخیره شود، زیر شماره نسخه در برنامه دیده می‌شود. خالی یعنی برنامه فقط می‌گوید نسخه آماده دریافت است.") }}
+{{ h("متنی که مشتری هنگام دیدن نسخهٔ تازه، زیر شمارهٔ نسخه می‌خواند. اگر خالی بماند، برنامه فقط می‌گوید نسخهٔ جدید آمادهٔ دریافت است.") }}
 </div>
 <form method="post" action="/admin/app/notes" class="fields">
 <label>متن تأییدشده<textarea name="notes" rows="3" maxlength="500">{{ info.notes }}</textarea></label>

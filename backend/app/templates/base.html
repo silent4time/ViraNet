@@ -2,46 +2,66 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="میز کار مدیریت فروش ویرانت">
 <meta name="csrf" content="{{ csrf }}">
-<title>{{ s.app_name }} | مدیریت</title>
+<title>{{ s.panel_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=5">
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/admin.css?v=16">
+<link rel="icon" href="/static/favicon.png?v=2" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">
 </head><body>
+{% macro theme_btn() -%}
+<button type="button" class="iconbtn" data-theme aria-label="حالت" title="حالت"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.2a9.8 9.8 0 1 0 9.8 9.8A8 8 0 0 1 12 2.2z"/></svg></button>
+{%- endmacro %}
+{% macro out_btn() -%}
+<form method="post" action="/admin/logout" class="logout"><button type="submit" class="iconbtn" aria-label="خروج" title="خروج"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3v8"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7.2 6.2a7.5 7.5 0 1 0 9.6 0"/></svg></button></form>
+{%- endmacro %}
 <a class="skip" href="#content">رفتن به محتوا</a>
 {% set path = request.url.path %}
-{% if request.session.get('admin') %}<div class="app">
+{% set signed = request.session.get('admin') and not path.startswith('/admin/login') %}
+{% if signed %}<div class="app">
 <aside class="side">
-<a class="word" href="/admin">ویرانت</a>
+<div class="sidehead"><a class="word" href="/admin">{{ s.panel_name }}</a><div class="sideacts">{{ theme_btn() }}{{ out_btn() }}</div></div>
+<nav aria-label="ناوبری کناری">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
+<a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
+<a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">صفحه خرید</a>
+<a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
 <a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرورها</a>
 <a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
 <a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
 <a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
-<div class="grow"></div>
-<button type="button" class="ghost" data-theme>حالت تیره و روشن</button>
-<form method="post" action="/admin/logout" class="logout"><button type="submit">خروج</button></form>
+</nav>
 </aside>
-<header class="bar"><a class="word" href="/admin">ویرانت</a>
+<header class="bar">
+<a class="word" href="/admin">{{ s.panel_name }}</a>
 <nav aria-label="ناوبری بالا">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
-<a href="/admin/servers">سرورها</a>
-<a href="/admin/settings">اتصال</a>
-<a href="/admin/app">برنامه</a>
-<a href="/admin/about">درباره</a>
-<form method="post" action="/admin/logout" class="logout"><button type="submit">خروج</button></form>
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
+<a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
+<a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">صفحه خرید</a>
+<a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
+<a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرورها</a>
+<a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
+<a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
+<a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
 </nav>
-<button type="button" data-theme>حالت</button></header>
+<div class="sideacts">{{ theme_btn() }}{{ out_btn() }}</div>
+</header>
 {% endif %}
-<main id="content">{% if msg %}<div class="msg {{ 'err' if 'نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main>
-{% if request.session.get('admin') %}
+<main id="content" tabindex="-1">{% if msg %}<div class="msg {{ 'err' if 'نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}</main>
+{% if signed %}
 <nav class="dock" aria-label="ناوبری">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز</a>
-<a href="/admin/servers">سرور</a>
-<a href="/admin/settings">اتصال</a>
-<a href="/admin/app">برنامه</a>
-<form method="post" action="/admin/logout" class="logout"><button type="submit">خروج</button></form>
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت</a>
+<a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
+<a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">خرید</a>
+<a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربر</a>
+<a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرور</a>
+<a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
+<a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
+<a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
 </nav></div>{% endif %}
 <div class="toast" id="toast" role="status"></div>
-<script src="/static/admin.js?v=5" defer></script>
+<script src="/static/admin.js?v=11" defer></script>
 </body></html>

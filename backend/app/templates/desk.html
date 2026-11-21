@@ -1,9 +1,11 @@
-{% extends "base.html" %}{% block c %}
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
 <header class="mast">
+<div class="hd">
 <div>
 <p class="eyebrow">مدیریت فروش</p>
 <h1>میز کار</h1>
-<p class="lede">قیمت و کارت اینجا عوض می‌شود و همان لحظه برای درگاه پنل ذخیره می‌شود. صفحه از نو بار نمی‌شود.</p>
+</div>
+{{ h("روشن یا خاموش بودن فروش، پلن‌ها و آخرین سفارش‌ها اینجاست. کارت بانکی در بخش کارت‌هاست و اتصال به پنل اصلی در بخش پنل.") }}
 </div>
 </header>
 <section class="stats">
@@ -18,9 +20,9 @@
 <p>از {{ shop.offers|length if shop else 0 }} پلن</p>
 </article>
 <article class="stat">
-<span>کارت به کارت</span>
-<strong id="card-text">{{ 'روشن' if shop and shop.methods.card else 'خاموش' }}</strong>
-{% if shop %}<button type="button" class="switch {{ 'on' if shop.methods.card }}" id="card-method" aria-pressed="{{ 'true' if shop.methods.card else 'false' }}" aria-label="روشن یا خاموش کردن کارت"><i></i></button>{% endif %}
+<span>سفارش‌های این صفحه</span>
+<strong>{{ orders|length }}</strong>
+<p>آخرین سفارش‌ها</p>
 </article>
 </section>
 {% if shop_error %}<div class="card err">{{ shop_error }}</div>{% endif %}
@@ -29,14 +31,12 @@
 <div class="plans" id="plans">
 {% for o in shop.offers %}
 <article class="plan {{ 'on' if o.enabled }}" data-id="{{ o.product_id }}">
-<div class="plan-top">
-<div>
-<label>نام<input class="title" value="{{ o.title }}"></label>
+<div class="plan-head">
 <span class="pid" dir="ltr">{{ o.product_id }}</span>
-</div>
 <button type="button" class="switch enabled {{ 'on' if o.enabled }}" aria-pressed="{{ 'true' if o.enabled else 'false' }}" aria-label="نمایش این پلن در برنامه"><i></i></button>
 </div>
-<div class="money">
+<label class="plan-name">نام پلن<input class="title" value="{{ o.title }}"></label>
+<div class="money two">
 <label>فروش، تومان<input class="sell" value="{{ o.sell_toman }}" inputmode="numeric" dir="ltr"></label>
 <label>تمدید، تومان<input class="renew" value="{{ o.renew_toman }}" inputmode="numeric" dir="ltr"></label>
 </div>
@@ -45,14 +45,16 @@
 <button type="button" data-kind="new" class="{{ 'on' if o.kind=='new' }}">فقط خرید</button>
 <button type="button" data-kind="renew" class="{{ 'on' if o.kind=='renew' }}">فقط تمدید</button>
 </div>
+<div class="actions"><button type="button" class="r del-plan">حذف پلن</button></div>
 </article>
 {% endfor %}
 </div>
-<article class="plan">
-<h3>پلن تازه</h3>
-<div class="money">
+<article class="plan plan-new">
+<div class="hd"><h3>پلن تازه</h3></div>
+<div class="fields">
+<label class="plan-name">نام<input id="new-title" placeholder="یک ماهه"></label>
+<div class="money three">
 <label>شناسه محصول<input id="new-id" dir="ltr" inputmode="numeric" placeholder="19"></label>
-<label>نام<input id="new-title" placeholder="یک ماهه"></label>
 <label>فروش<input id="new-sell" inputmode="numeric" dir="ltr"></label>
 <label>تمدید<input id="new-renew" inputmode="numeric" dir="ltr"></label>
 </div>
@@ -61,40 +63,26 @@
 <button type="button" data-kind="new">فقط خرید</button>
 <button type="button" data-kind="renew">فقط تمدید</button>
 </div>
-<button type="button" id="add-plan">افزودن پلن</button>
+<div class="actions"><button type="button" id="add-plan">افزودن پلن</button></div>
+</div>
 </article>
-<section class="card">
-<div class="plan-top"><div><h2>کارت‌ها</h2><p>شماره را که عوض کنید، خودش ذخیره می‌شود.</p></div></div>
-<div id="cards">
-{% for c in shop.cards %}
-<div class="money card-row" data-previous="{{ c.number }}">
-<label>شماره<input class="card-number" value="{{ c.number }}" dir="ltr" inputmode="numeric"></label>
-<label>صاحب کارت<input class="card-holder" value="{{ c.holder }}"></label>
-<label>بانک<input class="card-bank" value="{{ c.bank }}"></label>
-</div>
-{% endfor %}
-</div>
-<div class="money">
-<label>کارت تازه<input id="add-number" dir="ltr" inputmode="numeric" placeholder="شماره کارت"></label>
-<label>صاحب<input id="add-holder"></label>
-<label>بانک<input id="add-bank"></label>
-</div>
-<button type="button" id="add-card">افزودن کارت</button>
-</section>
 {% endif %}
 <section class="card">
-<h2>آخرین سفارش‌ها</h2>
+<div class="hd"><h2>آخرین سفارش‌ها</h2>{{ h("تاریخ انقضا فقط برای سفارشی پر است که ساخت یا تمدیدش انجام شده باشد. سفارشِ در انتظار هنوز تاریخ ندارد.") }}</div>
 <div class="table-wrap"><table>
-<thead><tr><th>شماره</th><th>نوع</th><th>پلن</th><th>مبلغ</th><th>وضعیت</th><th>اقدام</th></tr></thead>
+<thead><tr><th>شماره</th><th>نوع</th><th>پلن</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ انقضا</th><th>اقدام</th></tr></thead>
 <tbody>
 {% for o in orders %}<tr>
 <td>{{ o.id }}</td><td>{{ 'جدید' if o.kind=='new' else 'تمدید' }}</td><td>{{ o.plan_title }}</td>
 <td dir="ltr">{{ '{:,}'.format(o.amount or 0) }}</td>
 <td><span class="pill {{ 'done' if o.status=='done' else ('bad' if o.status in ['rejected','expired','failed'] else '') }}">{{ fa.get(o.status, o.status) }}</span></td>
+<td dir="ltr">{{ o.expire }}</td>
 <td>{% if o.status not in ['done','rejected','expired'] %}
-<form class="i" method="post" action="/admin/orders/{{ o.id }}/approve"><button>تأیید</button></form>
-<form class="i" method="post" action="/admin/orders/{{ o.id }}/reject"><button class="r">رد</button></form>
-{% else %}—{% endif %}</td></tr>{% else %}<tr><td colspan="6">هنوز سفارشی نیست.</td></tr>{% endfor %}
+<div class="acts">
+<form method="post" action="/admin/orders/{{ o.id }}/approve"><button>تأیید</button></form>
+<form method="post" action="/admin/orders/{{ o.id }}/reject"><button class="r">رد</button></form>
+</div>
+{% else %}—{% endif %}</td></tr>{% else %}<tr><td colspan="7">هنوز سفارشی نیست.</td></tr>{% endfor %}
 </tbody></table></div>
 </section>
 {% endblock %}

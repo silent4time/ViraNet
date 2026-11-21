@@ -1,17 +1,24 @@
 (function () {
   var meta = document.querySelector('meta[name="csrf"]');
   var csrf = meta ? meta.content : "";
+  var pageGen = 0;
+  var navGen = 0;
+  var pollT = 0;
+  var holdT = 0;
+  var hoverT = 0;
+  var holdBtn = null;
+  var skipClick = false;
+  var openAsk = null;
+
   function tokenCookie(name, value) {
     var secure = location.protocol === "https:" ? "; Secure" : "";
     document.cookie = name + "=" + value + "; Path=/; Max-Age=31536000; SameSite=Lax" + secure;
   }
-  function setTheme(dark) {
-    document.documentElement.classList.toggle("dark", dark);
-    tokenCookie("vira-theme", dark ? "dark" : "light");
-  }
   document.querySelectorAll("[data-theme]").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      setTheme(!document.documentElement.classList.contains("dark"));
+      var dark = !document.documentElement.classList.contains("dark");
+      document.documentElement.classList.toggle("dark", dark);
+      tokenCookie("vira-theme", dark ? "dark" : "light");
     });
   });
   window.viraToast = function (text) {
@@ -22,20 +29,46 @@
     clearTimeout(el._t);
     el._t = setTimeout(function () { el.classList.remove("show"); }, 1600);
   };
-  document.addEventListener("submit", function (ev) {
-    var form = ev.target;
-    if (!(form instanceof HTMLFormElement)) return;
-    var ask = form.getAttribute("data-confirm");
-    if (ask && !window.confirm(ask)) { ev.preventDefault(); return; }
-    ev.preventDefault();
-    fetch(form.action, {
-      method: "POST",
-      body: new FormData(form),
-      credentials: "same-origin",
-      headers: { "X-CSRF-Token": csrf },
-      redirect: "follow"
-    }).then(function (r) { location.href = r.url; }).catch(function () { viraToast("ارسال نشد"); });
-  }, true);
+
+  function closeTip() {
+    if (!openAsk) return;
+    var tip = openAsk.querySelector(".tip");
+    var btn = openAsk.querySelector(".hlp");
+    if (tip) tip.hidden = true;
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    openAsk.classList.remove("open");
+    openAsk = null;
+  }
+  function placeTip(ask) {
+    var btn = ask.querySelector(".hlp");
+    var tip = ask.querySelector(".tip");
+    if (!btn || !tip) return;
+    tip.hidden = false;
+    var box = btn.getBoundingClientRect();
+    var width = Math.min(320, window.innerWidth - 16);
+    tip.style.width = width + "px";
+    var left = box.left + box.width / 2 - width / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+    var top = box.bottom + 8;
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+    var height = tip.offsetHeight;
+    if (top + height > window.innerHeight - 8) {
+      tip.style.top = Math.max(8, box.top - height - 8) + "px";
+    }
+  }
+  function openTip(ask) {
+    if (openAsk && openAsk !== ask) closeTip();
+    openAsk = ask;
+    var btn = ask.querySelector(".hlp");
+    if (btn) btn.setAttribute("aria-expanded", "true");
+    ask.classList.add("open");
+    placeTip(ask);
+  }
+  function moveTip() { if (openAsk) placeTip(openAsk); }
+  window.addEventListener("resize", moveTip);
+  window.addEventListener("scroll", moveTip, true);
+
   function post(url, body) {
     return fetch(url, {
       method: "POST",
@@ -44,7 +77,7 @@
       body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().then(function (d) {
-        if (!r.ok || d.ok === false) throw new Error(d.error || "ذخیره نشد");
+        if (!r.ok || d.ok === false) throw new Error((d && d.error) || "ذخیره نشد");
         return d;
       });
     });
@@ -55,118 +88,397 @@
     var card = btn.closest(".plan");
     if (card && btn.classList.contains("enabled")) card.classList.toggle("on", on);
   }
-  var sales = document.getElementById("sales");
-  if (!sales) return;
-  sales.addEventListener("click", function () {
-    var next = sales.getAttribute("aria-pressed") !== "true";
-    flip(sales, next);
-    var label = document.getElementById("sale-text");
-    if (label) label.textContent = next ? "روشن" : "خاموش";
-    post("/admin/api/sales", { on: next }).then(function () {
-      viraToast(next ? "خرید روشن شد" : "خرید خاموش شد");
-    }).catch(function (e) {
-      flip(sales, !next);
-      if (label) label.textContent = !next ? "روشن" : "خاموش";
-      viraToast(e.message);
-    });
-  });
   function payload(article) {
+    var kindBtn = article.querySelector(".seg button.on");
     return {
       product_id: article.dataset.id,
       title: article.querySelector(".title").value,
       sell_toman: article.querySelector(".sell").value,
       renew_toman: article.querySelector(".renew").value,
       enabled: article.querySelector(".enabled").classList.contains("on"),
-      kind: (article.querySelector(".seg button.on") || {}).dataset ? article.querySelector(".seg button.on").dataset.kind : "both"
+      kind: kindBtn ? kindBtn.dataset.kind : "both"
     };
   }
-  var timers = {};
-  document.querySelectorAll(".plan[data-id]").forEach(function (article) {
-    article.querySelector(".enabled").addEventListener("click", function () {
-      var btn = this;
-      var next = !btn.classList.contains("on");
-      flip(btn, next);
-      post("/admin/api/offer", payload(article)).then(function () {
-        viraToast(next ? "در برنامه دیده می‌شود" : "از برنامه پنهان شد");
-      }).catch(function (e) { flip(btn, !next); viraToast(e.message); });
+  function markNav(url) {
+    var path = new URL(url, location.href).pathname;
+    document.querySelectorAll(".side nav a, .bar nav a, .dock a").forEach(function (a) {
+      var p = new URL(a.getAttribute("href"), location.href).pathname;
+      a.classList.toggle("on", p === path);
     });
-    article.querySelectorAll(".seg button").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var prev = article.querySelector(".seg button.on");
-        article.querySelectorAll(".seg button").forEach(function (x) { x.classList.remove("on"); });
-        b.classList.add("on");
-        post("/admin/api/offer", payload(article)).then(function () {
-          viraToast("نوع پلن عوض شد");
-        }).catch(function (e) {
-          article.querySelectorAll(".seg button").forEach(function (x) { x.classList.remove("on"); });
-          if (prev) prev.classList.add("on");
-          viraToast(e.message);
+  }
+  function armPoll() {
+    clearTimeout(pollT);
+    var node = document.querySelector("[data-poll]");
+    if (!node) return;
+    var wait = Math.max(2, parseInt(node.getAttribute("data-poll"), 10) || 4) * 1000;
+    pollT = setTimeout(function () { softLoad(location.pathname + location.search, false); }, wait);
+  }
+  function swap(html, url, keep) {
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    var path = new URL(url, location.href).pathname;
+    if (path === "/admin/login" || (!doc.querySelector(".app") && document.querySelector(".app"))) {
+      location.href = url;
+      return false;
+    }
+    var next = doc.querySelector("#content");
+    var cur = document.getElementById("content");
+    if (!next || !cur) { location.href = url; return false; }
+    pageGen += 1;
+    closeTip();
+    cur.innerHTML = next.innerHTML;
+    if (doc.title) document.title = doc.title;
+    markNav(url);
+    armPoll();
+    if (!keep) window.scrollTo(0, 0);
+    initUsers();
+    return true;
+  }
+  function softLoad(url, push) {
+    var seq = ++navGen;
+    document.documentElement.classList.add("busy");
+    return fetch(url, { credentials: "same-origin", headers: { "Accept": "text/html" } })
+      .then(function (r) {
+        if (seq !== navGen) return;
+        if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
+        return r.text().then(function (html) {
+          if (seq !== navGen) return;
+          if (swap(html, r.url, !push) && push) history.pushState({}, "", r.url);
         });
+      })
+      .catch(function () { viraToast("صفحه باز نشد"); })
+      .then(function () { if (seq === navGen) document.documentElement.classList.remove("busy"); });
+  }
+  function hardPath(path) {
+    return path === "/admin/login" || path === "/admin/logout";
+  }
+  function appFile(path) {
+    return path.indexOf("/admin/app/") === 0;
+  }
+
+  document.addEventListener("click", function (e) {
+    var hlp = e.target.closest(".hlp");
+    if (hlp) {
+      if (skipClick) { skipClick = false; e.preventDefault(); return; }
+      var ask = hlp.closest(".ask");
+      if (!ask) return;
+      if (openAsk === ask) closeTip(); else openTip(ask);
+      e.preventDefault();
+      return;
+    }
+    if (e.target.closest(".tip")) return;
+    if (openAsk) closeTip();
+
+    var sales = e.target.closest("#sales");
+    if (sales) {
+      var next = sales.getAttribute("aria-pressed") !== "true";
+      flip(sales, next);
+      var label = document.getElementById("sale-text");
+      if (label) label.textContent = next ? "روشن" : "خاموش";
+      post("/admin/api/sales", { on: next }).then(function () {
+        viraToast(next ? "خرید روشن شد" : "خرید خاموش شد");
+      }).catch(function (err) {
+        flip(sales, !next);
+        if (label) label.textContent = !next ? "روشن" : "خاموش";
+        viraToast(err.message);
+      });
+      return;
+    }
+    var method = e.target.closest("#card-method");
+    if (method) {
+      var cardOn = method.getAttribute("aria-pressed") !== "true";
+      flip(method, cardOn);
+      var cardLabel = document.getElementById("card-text");
+      if (cardLabel) cardLabel.textContent = cardOn ? "روشن" : "خاموش";
+      post("/admin/api/method", { card: cardOn }).then(function () {
+        viraToast(cardOn ? "کارت روشن شد" : "کارت خاموش شد");
+      }).catch(function (err) {
+        flip(method, !cardOn);
+        if (cardLabel) cardLabel.textContent = !cardOn ? "روشن" : "خاموش";
+        viraToast(err.message);
+      });
+      return;
+    }
+    var enabled = e.target.closest(".plan[data-id] .enabled");
+    if (enabled) {
+      var article = enabled.closest(".plan");
+      var shown = !enabled.classList.contains("on");
+      flip(enabled, shown);
+      post("/admin/api/offer", payload(article)).then(function () {
+        viraToast(shown ? "در برنامه دیده می‌شود" : "از برنامه پنهان شد");
+      }).catch(function (err) { flip(enabled, !shown); viraToast(err.message); });
+      return;
+    }
+    var seg = e.target.closest(".seg button");
+    if (seg) {
+      var group = seg.parentNode;
+      var prev = group.querySelector("button.on");
+      group.querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); });
+      seg.classList.add("on");
+      var plan = seg.closest(".plan[data-id]");
+      if (!plan) return;
+      post("/admin/api/offer", payload(plan)).then(function () {
+        viraToast("نوع پلن عوض شد");
+      }).catch(function (err) {
+        group.querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); });
+        if (prev) prev.classList.add("on");
+        viraToast(err.message);
+      });
+      return;
+    }
+    if (e.target.closest("#add-plan")) {
+      var kindBtn = document.querySelector("#new-kind button.on");
+      post("/admin/api/offer/new", {
+        product_id: document.getElementById("new-id").value,
+        title: document.getElementById("new-title").value,
+        sell_toman: document.getElementById("new-sell").value,
+        renew_toman: document.getElementById("new-renew").value,
+        kind: kindBtn ? kindBtn.dataset.kind : "both"
+      }).then(function () {
+        viraToast("پلن اضافه شد");
+        return softLoad(location.pathname + location.search, false);
+      }).catch(function (err) { viraToast(err.message); });
+      return;
+    }
+    if (e.target.closest(".del-plan")) {
+      var plan = e.target.closest(".plan[data-id]");
+      if (!plan || !window.confirm("این پلن حذف شود؟")) return;
+      post("/admin/api/offer/delete", { product_id: plan.dataset.id }).then(function () {
+        viraToast("پلن حذف شد");
+        return softLoad(location.pathname + location.search, false);
+      }).catch(function (err) { viraToast(err.message); });
+      return;
+    }
+    if (e.target.closest(".edit-card")) {
+      var box = e.target.closest(".cardbox");
+      if (!box) return;
+      box.querySelectorAll("input, select").forEach(function (el) { el.disabled = false; });
+      var save = box.querySelector(".save-row");
+      if (save) save.hidden = false;
+      return;
+    }
+    if (e.target.closest(".cancel-card")) {
+      softLoad(location.pathname + location.search, false);
+      return;
+    }
+    if (e.target.closest(".save-card")) {
+      var cardBox = e.target.closest(".cardbox");
+      if (!cardBox) return;
+      post("/admin/api/card", {
+        previous: cardBox.dataset.previous,
+        number: cardBox.querySelector(".card-number").value,
+        holder: cardBox.querySelector(".card-holder").value,
+        bank: cardBox.querySelector(".card-bank").value
+      }).then(function () {
+        viraToast("کارت ذخیره شد");
+        return softLoad(location.pathname + location.search, false);
+      }).catch(function (err) { viraToast(err.message); });
+      return;
+    }
+    if (e.target.closest(".del-card")) {
+      var delBox = e.target.closest(".cardbox");
+      if (!delBox || !window.confirm("این کارت حذف شود؟")) return;
+      post("/admin/api/card/delete", { number: delBox.dataset.previous }).then(function () {
+        viraToast("کارت حذف شد");
+        return softLoad(location.pathname + location.search, false);
+      }).catch(function (err) { viraToast(err.message); });
+      return;
+    }
+    if (e.target.closest("#add-card")) {
+      post("/admin/api/card", {
+        number: document.getElementById("add-number").value,
+        holder: document.getElementById("add-holder").value,
+        bank: document.getElementById("add-bank").value
+      }).then(function () {
+        viraToast("کارت اضافه شد");
+        return softLoad(location.pathname + location.search, false);
+      }).catch(function (err) { viraToast(err.message); });
+      return;
+    }
+
+    var a = e.target.closest("a");
+    if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+    if (a.target && a.target !== "_self") return;
+    if (a.hasAttribute("download")) return;
+    var url;
+    try { url = new URL(a.href, location.href); } catch (err) { return; }
+    if (url.origin !== location.origin || !url.pathname.startsWith("/admin")) return;
+    if (hardPath(url.pathname) || appFile(url.pathname)) return;
+    if (!document.querySelector(".app")) return;
+    e.preventDefault();
+    softLoad(url.pathname + url.search, true);
+  });
+
+  document.addEventListener("pointerdown", function (e) {
+    var btn = e.target.closest(".hlp");
+    if (!btn) return;
+    clearTimeout(holdT);
+    holdBtn = btn;
+    btn.classList.add("holding");
+    holdT = setTimeout(function () {
+      btn.classList.remove("holding");
+      skipClick = true;
+      var ask = btn.closest(".ask");
+      if (ask) openTip(ask);
+    }, 2000);
+  });
+  function endHold() {
+    clearTimeout(holdT);
+    if (holdBtn) holdBtn.classList.remove("holding");
+    holdBtn = null;
+  }
+  document.addEventListener("pointerup", endHold);
+  document.addEventListener("pointercancel", endHold);
+  document.addEventListener("pointerover", function (e) {
+    var btn = e.target.closest(".hlp");
+    if (!btn || btn !== e.target && !btn.contains(e.target)) return;
+    clearTimeout(hoverT);
+    hoverT = setTimeout(function () {
+      var ask = btn.closest(".ask");
+      if (ask) openTip(ask);
+    }, 2000);
+  });
+  document.addEventListener("pointerout", function (e) {
+    if (e.target.closest && e.target.closest(".hlp")) clearTimeout(hoverT);
+  });
+  document.addEventListener("contextmenu", function (e) {
+    if (e.target.closest(".hlp")) e.preventDefault();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeTip();
+  });
+
+  var timers = {};
+  function initUsers() {
+    var table = document.getElementById("users");
+    var q = document.getElementById("user-q");
+    if (!table || !q || !table.tBodies[0] || table.dataset.bound) return;
+    table.dataset.bound = "1";
+    var body = table.tBodies[0];
+    var rows = Array.prototype.filter.call(body.rows, function (row) { return row.cells.length > 1; });
+    var badge = document.getElementById("user-count");
+    var sizeEl = document.getElementById("user-size");
+    var prev = document.getElementById("user-prev");
+    var next = document.getElementById("user-next");
+    var pageEl = document.getElementById("user-page");
+    var page = 1;
+    var size = 10;
+    try {
+      var saved = parseInt(localStorage.getItem("vira_user_size"), 10);
+      if ([10, 20, 50, 100].indexOf(saved) >= 0) { size = saved; if (sizeEl) sizeEl.value = String(saved); }
+    } catch (e) {}
+    function cell(row, i) { return (row.cells[i].textContent || "").replace(/\s+/g, " ").trim(); }
+    function matched() { return rows.filter(function (row) { return row.dataset.hit !== "0"; }); }
+    function apply() {
+      var term = (q.value || "").trim().toLowerCase();
+      rows.forEach(function (row) {
+        row.dataset.hit = (!term || row.textContent.toLowerCase().indexOf(term) !== -1) ? "1" : "0";
+      });
+      var list = matched();
+      var pages = Math.max(1, Math.ceil(list.length / size) || 1);
+      if (page > pages) page = pages;
+      if (page < 1) page = 1;
+      var from = (page - 1) * size;
+      rows.forEach(function (row) { row.hidden = true; });
+      list.forEach(function (row, i) { row.hidden = i < from || i >= from + size; });
+      if (badge) badge.textContent = String(list.length);
+      if (pageEl) pageEl.textContent = page + " / " + pages;
+      if (prev) prev.disabled = page <= 1;
+      if (next) next.disabled = page >= pages;
+    }
+    q.addEventListener("input", function () { page = 1; apply(); });
+    if (sizeEl) sizeEl.addEventListener("change", function () {
+      size = parseInt(sizeEl.value, 10) || 10;
+      page = 1;
+      try { localStorage.setItem("vira_user_size", String(size)); } catch (e) {}
+      apply();
+    });
+    if (prev) prev.addEventListener("click", function () { if (page > 1) { page -= 1; apply(); } });
+    if (next) next.addEventListener("click", function () { page += 1; apply(); });
+    Array.prototype.forEach.call(table.tHead.rows[0].cells, function (th, i) {
+      if (!th.getAttribute("data-sort")) return;
+      var dir = "desc";
+      function sort() {
+        dir = dir === "asc" ? "desc" : "asc";
+        var num = th.getAttribute("data-sort") === "num";
+        rows.sort(function (a, b) {
+          var av = cell(a, i);
+          var bv = cell(b, i);
+          var c = num ? ((parseFloat(av) || 0) - (parseFloat(bv) || 0)) : av.localeCompare(bv, "fa");
+          return dir === "asc" ? c : -c;
+        });
+        rows.forEach(function (row) { body.appendChild(row); });
+        Array.prototype.forEach.call(table.tHead.rows[0].cells, function (h) { h.removeAttribute("data-dir"); });
+        th.setAttribute("data-dir", dir);
+        apply();
+      }
+      th.addEventListener("click", sort);
+      th.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); }
       });
     });
-    article.querySelectorAll("input").forEach(function (input) {
-      input.addEventListener("input", function () {
-        clearTimeout(timers[article.dataset.id]);
-        timers[article.dataset.id] = setTimeout(function () {
-          post("/admin/api/offer", payload(article)).then(function () { viraToast("ذخیره شد"); }).catch(function (e) { viraToast(e.message); });
-        }, 350);
+    apply();
+  }
+  initUsers();
+
+  document.addEventListener("input", function (e) {
+    var input = e.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    var article = input.closest(".plan[data-id]");
+    if (article && article.contains(input) && (input.classList.contains("title") || input.classList.contains("sell") || input.classList.contains("renew"))) {
+      var gen = pageGen;
+      var id = article.dataset.id;
+      clearTimeout(timers[id]);
+      timers[id] = setTimeout(function () {
+        if (gen !== pageGen) return;
+        post("/admin/api/offer", payload(article)).then(function () { viraToast("ذخیره شد"); }).catch(function (err) { viraToast(err.message); });
+      }, 350);
+      return;
+    }
+  });
+
+  document.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-copy]");
+    if (!b) return;
+    var text = b.getAttribute("data-copy") || "";
+    if (!text || !navigator.clipboard) return;
+    navigator.clipboard.writeText(text).then(function () { viraToast("لینک کپی شد"); });
+  });
+
+  document.addEventListener("submit", function (ev) {
+    var form = ev.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    var ask = form.getAttribute("data-confirm");
+    if (ask && !window.confirm(ask)) { ev.preventDefault(); return; }
+    ev.preventDefault();
+    var action = new URL(form.action, location.href);
+    var buttons = form.querySelectorAll("button");
+    buttons.forEach(function (b) { b.disabled = true; });
+    document.documentElement.classList.add("busy");
+    fetch(form.action, {
+      method: "POST",
+      body: new FormData(form),
+      credentials: "same-origin",
+      headers: { "X-CSRF-Token": csrf },
+      redirect: "follow"
+    }).then(function (r) {
+      var path = new URL(r.url, location.href).pathname;
+      if (hardPath(action.pathname) || path === "/admin/login" || !document.querySelector(".app")) {
+        location.href = r.url;
+        return;
+      }
+      return r.text().then(function (html) {
+        if (swap(html, r.url)) history.pushState({}, "", r.url);
       });
-    });
-  });
-  var kind = "both";
-  var nk = document.getElementById("new-kind");
-  if (nk) nk.querySelectorAll("button").forEach(function (b) {
-    b.addEventListener("click", function () {
-      kind = b.dataset.kind;
-      nk.querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); });
-      b.classList.add("on");
-    });
-  });
-  var add = document.getElementById("add-plan");
-  if (add) add.addEventListener("click", function () {
-    post("/admin/api/offer/new", {
-      product_id: document.getElementById("new-id").value,
-      title: document.getElementById("new-title").value,
-      sell_toman: document.getElementById("new-sell").value,
-      renew_toman: document.getElementById("new-renew").value,
-      kind: kind
-    }).then(function () { location.reload(); }).catch(function (e) { viraToast(e.message); });
-  });
-  var method = document.getElementById("card-method");
-  if (method) method.addEventListener("click", function () {
-    var next = method.getAttribute("aria-pressed") !== "true";
-    flip(method, next);
-    var label = document.getElementById("card-text");
-    if (label) label.textContent = next ? "روشن" : "خاموش";
-    post("/admin/api/method", { card: next }).then(function () {
-      viraToast(next ? "کارت روشن شد" : "کارت خاموش شد");
-    }).catch(function (e) { flip(method, !next); if (label) label.textContent = !next ? "روشن" : "خاموش"; viraToast(e.message); });
-  });
-  document.querySelectorAll(".card-row").forEach(function (row) {
-    var t;
-    row.querySelectorAll("input").forEach(function (input) {
-      input.addEventListener("input", function () {
-        clearTimeout(t);
-        t = setTimeout(function () {
-          post("/admin/api/card", {
-            previous: row.dataset.previous,
-            number: row.querySelector(".card-number").value,
-            holder: row.querySelector(".card-holder").value,
-            bank: row.querySelector(".card-bank").value
-          }).then(function () {
-            row.dataset.previous = row.querySelector(".card-number").value;
-            viraToast("کارت ذخیره شد");
-          }).catch(function (e) { viraToast(e.message); });
-        }, 350);
+    }).catch(function () { viraToast("ارسال نشد"); })
+      .then(function () {
+        document.documentElement.classList.remove("busy");
+        buttons.forEach(function (b) { b.disabled = false; });
       });
-    });
+  }, true);
+
+  window.addEventListener("popstate", function () {
+    if (!document.querySelector(".app")) return;
+    softLoad(location.pathname + location.search, false);
   });
-  var addCard = document.getElementById("add-card");
-  if (addCard) addCard.addEventListener("click", function () {
-    post("/admin/api/card", {
-      number: document.getElementById("add-number").value,
-      holder: document.getElementById("add-holder").value,
-      bank: document.getElementById("add-bank").value
-    }).then(function () { location.reload(); }).catch(function (e) { viraToast(e.message); });
-  });
+  armPoll();
 })();

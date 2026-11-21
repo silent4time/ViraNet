@@ -20,3 +20,14 @@ local.properties
 *.iml
 .cxx/
 .externalNativeBuild/
+# Signing material, server tokens and mail keys never go into git
+*.p12
+*.pem
+*.key
+*.pk8
+*.sqlite
+*.sqlite3
+.env.*
+viranet.env
+token
+secrets/

@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast">
+<div class="hd">
+<div>
+<p class="eyebrow">پنل اصلی</p>
+<h1>پنل</h1>
+</div>
+{{ h("آدرس و توکن درگاه برای خواندن کاربران و موجودی است. توکن سفارش جداست و فقط قیمت، ثبت سفارش و تأیید پرداخت را انجام می‌دهد. مقدار توکن بعد از ذخیره اینجا نشان داده نمی‌شود.") }}
+</div>
+</header>
+<form id="panel" method="post" action="/admin/panel"><div class="g">
+<section class="card"><div class="hd"><h2>درگاه NV Panel</h2></div>
+<div class="fields">
+<label>آدرس درگاه<input name="gateway_url" dir="ltr" value="{{ s.gateway_url }}"></label>
+<label>توکن API درگاه{% if s.gateway_token_set %} — تنظیم شده، خالی یعنی بدون تغییر{% endif %}<input name="gateway_token" dir="ltr" type="password" autocomplete="new-password"></label>
+<label>توکن سفارش ویرانت{% if s.gateway_orders_token_set %} — تنظیم شده، خالی یعنی بدون تغییر{% endif %}<input name="gateway_orders_token" dir="ltr" type="password" autocomplete="new-password"></label>
+<label>گروه پیش‌فرض<select name="default_group">{% for g in groups %}<option value="{{ g.code }}" {{ 'selected' if s.default_group==g.code }}>{{ g.title }}</option>{% endfor %}</select></label>
+</div>
+</section>
+</div></form>
+<div class="actions">
+<button type="submit" form="panel">ذخیره تنظیمات پنل</button>
+<form method="post" action="/admin/test/gateway"><input type="hidden" name="back" value="/admin/panel"><button class="ghost">تست اتصال درگاه</button></form>
+</div>
+{% endblock %}

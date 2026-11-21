@@ -390,10 +390,36 @@ def status(force=False):
     info = latest(force)
     cur = current()
     version = info.get("version") or ""
+    prog = progress()
     return {"current": cur, "latest": version,
             "available": bool(version) and newer(version, cur),
             "notes": info.get("notes") or "", "url": info.get("url") or "",
-            "error": info.get("error") or "", "checked": info.get("at"), "running": running()}
+            "error": info.get("error") or "", "checked": info.get("at"), "running": running(),
+            "pct": prog["pct"], "step": prog["step"], "line": prog["line"]}
+
+
+def progress():
+    """Coarse stages. The shell script does not report a real percentage."""
+    try:
+        text = LOG.read_text(encoding="utf-8", errors="replace")[-4000:]
+    except OSError:
+        text = ""
+    text = updateguard.redact(text)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    last = lines[-1][:180] if lines else ""
+    if not running():
+        return {"pct": 0, "step": "", "line": last}
+    if "به‌روزرسانی انجام شد" in text or "آخرین نسخه است" in text:
+        pct, step = 96, "نسخه جایگزین شد؛ سرویس در حال بالا آمدن است"
+    elif "پکیج" in text:
+        pct, step = 74, "وابستگی‌ها نصب شد"
+    elif "سورس دریافت شد" in text or "سورس محلی" in text:
+        pct, step = 52, "سورس دریافت شد؛ در حال نصب وابستگی‌ها"
+    elif text.strip():
+        pct, step = 30, "در حال دریافت نسخه از گیت‌هاب"
+    else:
+        pct, step = 12, "به‌روزرسانی شروع شد"
+    return {"pct": pct, "step": step, "line": last}
 
 
 def _local_matches(digest):
@@ -461,6 +487,12 @@ def pull_template():
 
 
 def running():
+    request = db.DATA_DIR / "update-request"
+    try:
+        if request.is_file() and time.time() - request.stat().st_mtime < 120:
+            return True
+    except OSError:
+        pass
     if not shutil.which("systemctl"):
         return False
     try:
@@ -491,21 +523,42 @@ def _cli():
 
 
 def run_update():
-    """Same as ``viranet update`` (``viravpn update`` remains the old command). The shell command is quoted."""
+    """Ask the root path-unit to run ``viranet update``.
+
+    The panel service sets NoNewPrivileges, so sudo and setuid cannot raise
+    privileges. systemd-run is also denied: this systemd build does not pass
+    the unit name to polkit, and a blanket allow would let the panel start
+    every system unit. A root path unit watches a file the panel is already
+    allowed to write.
+    """
     cli = _cli()
     if not cli:
         raise RuntimeError("دستور viranet پیدا نشد (با install.sh نصب کنید)")
     if running():
         return "به‌روزرسانی در حال اجراست"
+    request = db.DATA_DIR / "update-request"
+    if os.path.isfile("/etc/systemd/system/viranet-update.path"):
+        try:
+            if request.exists():
+                request.unlink()
+            request.write_text(str(time.time()), encoding="ascii")
+        except OSError as e:
+            raise RuntimeError("شروع به‌روزرسانی ناموفق بود") from e
+        return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
     script = update_shell(cli, LOG)
     unit = "viranet-update" if os.path.basename(cli) != "viravpn" else "viravpn-update"
     try:
         if shutil.which("systemd-run"):
-            subprocess.run(
+            proc = subprocess.run(
                 ["systemd-run", "--unit", unit, "--collect", "/bin/bash", "-c", script],
-                check=True, capture_output=True, text=True, timeout=20)
+                check=False, capture_output=True, text=True, timeout=20)
         else:
             subprocess.Popen(["/bin/bash", "-c", script], start_new_session=True)
+            return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            detail = detail[-1] if detail else ("exit %s" % proc.returncode)
+            raise RuntimeError(detail)
     except Exception as e:
         raise RuntimeError(updateguard.redact(str(e))[:300] or "شروع به‌روزرسانی ناموفق بود") from None
     return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
