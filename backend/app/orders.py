@@ -132,20 +132,24 @@ def maybe_mail(o):
     lines.append(mail_template.validity_note())
     title = "تمدید اکانت ویرانت" if o.get("kind") == "renew" else "اکانت جدید ویرانت"
     extras = _mail_extras(o)
+    files = profiles.order_attachments(o)
     html = mail_template.render(
         kind=o.get("kind"),
         plan=view.get("plan") or "",
         username=view.get("username") or "",
         password=view.get("password") or "",
+        server_files=files,
         **extras,
     )
     lines.extend(mail_template.plain_links(
         download_url=extras.get("download_url") or "",
         app_version=extras.get("app_version") or "",
         client_links=extras.get("client_links") or {},
-        server_links=extras.get("server_links") or [],
+        server_files=files,
     ))
-    if not mailer.send(to, title, "\n".join(lines), html=html):
+    attachments = [{"filename": f["filename"], "content": f["content"],
+                    "content_type": f["content_type"]} for f in files]
+    if not mailer.send(to, title, "\n".join(lines), html=html, attachments=attachments):
         return
     _set(o["id"], mailed=1)
 
@@ -165,7 +169,6 @@ def _mail_extras(o=None):
         "logo_url": logo,
         "app_name": str(db.get("app_name") or "").strip() or "ویرانت",
         "client_links": profiles.client_app_urls(),
-        "server_links": profiles.server_links(o.get("product"), o.get("token")),
     }
 
 

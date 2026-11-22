@@ -43,7 +43,7 @@ def validity_note(days=None):
 def render(kind, plan="", username="", password="", days=None,
            download_url="", app_version="", support_links=None,
            support_text="", logo_url="", app_name="",
-           client_links=None, server_links=None):
+           client_links=None, server_files=None):
     """Return email-safe HTML. Every inserted value is escaped. Empty fields are omitted."""
     name = escape((app_name or "").strip() or "ویرانت")
     renew = (kind or "") == "renew"
@@ -72,15 +72,15 @@ def render(kind, plan="", username="", password="", days=None,
 
     brand = _brand(name, logo)
     apps = _apps_block(download, app_version, client_links or {})
-    servers = _servers_block(server_links or [])
+    servers = _files_block(server_files or [])
     if username and password:
         guide = ("همین نام کاربری و رمز عبور را در برنامهٔ %s وارد کنید. "
-                 "دکمه‌های سرور برای OpenVPN رسمی آن‌ها را خود در فایل می‌گذارند؛ "
-                 "آن فایل شخصی است و نباید به‌اشتراک گذاشته شود.") % name
+                 "فایل‌های OpenVPN پیوست‌شده آن‌ها را از قبل در خود دارند؛ "
+                 "این فایل‌ها شخصی هستند و نباید به‌اشتراک گذاشته شوند.") % name
     elif username:
         guide = ("همین نام کاربری را در برنامهٔ %s وارد کنید. "
-                 "دکمه‌های سرور برای OpenVPN رسمی اطلاعات ورود را خود در فایل می‌گذارند؛ "
-                 "آن فایل شخصی است و نباید به‌اشتراک گذاشته شود.") % name
+                 "فایل‌های OpenVPN پیوست‌شده اطلاعات ورود را از قبل در خود دارند؛ "
+                 "این فایل‌ها شخصی هستند و نباید به‌اشتراک گذاشته شوند.") % name
     else:
         guide = ("با مشخصات همین نامه وارد برنامهٔ %s شوید. "
                  "فایل‌های OpenVPN رسمی شخصی هستند و نباید به‌اشتراک گذاشته شوند.") % name
@@ -249,8 +249,8 @@ def _support_block(links, note):
         f'{inner}'
     )
 
-def plain_links(download_url="", app_version="", client_links=None, server_links=None):
-    """Plain-text fallback for the app and server links in the HTML body."""
+def plain_links(download_url="", app_version="", client_links=None, server_files=None):
+    """Plain-text fallback for the app links and attached server files in the HTML body."""
     lines = []
     android = _http_url(download_url)
     lines.append("")
@@ -283,14 +283,14 @@ def plain_links(download_url="", app_version="", client_links=None, server_links
             lines.append("لینوکس (خط فرمان): " + linux)
         if alt:
             lines.append("جایگزین اندروید (OpenVPN for Android): " + alt)
-    servers = [row for row in (server_links or []) if _http_url((row or {}).get("url"))]
-    if servers:
+    files = _clean_files(server_files)
+    if files:
         lines.append("")
-        lines.append("افزودن سرور به OpenVPN")
-        for row in servers:
-            lines.append(str(row.get("label") or "سرور") + ": " + _http_url(row.get("url")))
-        lines.append("پس از افزودن پروفایل، وارد کردن دوبارهٔ نام کاربری و رمز لازم نیست.")
-        lines.append("این فایل شخصی است؛ آن را برای کسی نفرستید و لینکش را به‌اشتراک نگذارید.")
+        lines.append("فایل‌های OpenVPN (پیوست همین نامه)")
+        for row in files:
+            lines.append(row["label"] + ": " + row["filename"])
+        lines.append(FILES_HOWTO)
+        lines.append(FILES_PRIVATE)
     return lines
 
 
@@ -333,23 +333,48 @@ def _apps_block(download, version, client_links):
     return "".join(parts)
 
 
-def _servers_block(rows):
-    pills = []
+FILES_HOWTO = ("فایل‌های پیوست این نامه را روی گوشی لمس کنید و با OpenVPN Connect باز کنید "
+               "(یا در برنامه از بخش Import Profile فایل را انتخاب کنید). "
+               "نام کاربری و رمز داخل فایل است و لازم نیست دوباره وارد شود.")
+FILES_PRIVATE = "این فایل‌ها شخصی هستند؛ آن‌ها را برای کسی نفرستید."
+
+
+def _clean_files(rows):
+    out = []
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        href = _http_url(row.get("url"))
-        if not href:
+        name = str(row.get("filename") or "").strip()
+        if not name.endswith(".ovpn") or "/" in name or "\\" in name:
             continue
-        label = escape(str(row.get("label") or "سرور").strip()[:40] or "سرور")
-        pills.append(_pill(href, label, primary=True))
-    if not pills:
+        label = str(row.get("label") or "سرور").strip()[:40] or "سرور"
+        out.append({"label": label, "filename": name[:80]})
+    return out
+
+
+def _files_block(rows):
+    """Attached .ovpn files: names only, no links (the files ride in the mail itself)."""
+    files = _clean_files(rows)
+    if not files:
         return ""
+    items = []
+    for row in files:
+        items.append(
+            f'<tr><td style="font-family:{FONT};font-size:14px;line-height:1.7;color:{INK};padding:6px 0;">'
+            f'{escape(row["label"])}</td>'
+            f'<td dir="ltr" style="font-family:{MONO};font-size:13px;line-height:1.7;color:{MUTED};'
+            f'padding:6px 0;text-align:left;">&#128206; {escape(row["filename"])}</td></tr>'
+        )
+    table = (
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" dir="rtl" '
+        f'style="background:{SOFT};border:1px solid {LINE};border-radius:16px;padding:4px 16px;">'
+        + "".join(items) + "</table>"
+    )
     note = (
         f'<p style="margin:10px 0 0;font-size:13px;line-height:1.8;color:{MUTED};">'
-        f"پس از افزودن پروفایل، وارد کردن دوبارهٔ نام کاربری و رمز لازم نیست. این فایل شخصی است؛ آن را برای کسی نفرستید و لینکش را به‌اشتراک نگذارید.</p>"
+        f"{escape(FILES_HOWTO)} {escape(FILES_PRIVATE)}</p>"
     )
-    return _section("افزودن سرور به OpenVPN", "".join(pills) + note)
+    return _section("فایل‌های OpenVPN (پیوست همین نامه)", table + note)
 
 
 def _section(title, inner):

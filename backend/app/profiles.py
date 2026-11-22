@@ -124,23 +124,6 @@ def shop_base_url():
     return "https://" + host
 
 
-def server_links(product_id, token):
-    """Landing URLs for the mail, or [] when this order has no official-client profiles."""
-    base = shop_base_url()
-    group = servers_group(product_id)
-    if not base or not group or not token:
-        return []
-    out = []
-    for slug in slugs_for(group):
-        out.append({
-            "slug": slug,
-            "label": server_label(slug),
-            "url": f"{base}/c/{token}/{slug}",
-        })
-    return out
-
-
-
 def profile_credentials(order):
     """Return (username, password) from the done order, or None.
 
@@ -182,6 +165,46 @@ def embed_auth_user_pass(text, username, password):
     out = text[:m.start()] + block + text[m.end():]
     if len(out) > MAX_PROFILE_BYTES:
         return None
+    return out
+
+
+ATTACHMENT_TYPE = "application/x-openvpn-profile"
+
+
+def attachment_filename(slug):
+    return "viranet-%s.ovpn" % slug if SLUG_RE.fullmatch(slug or "") else ""
+
+
+def order_attachments(order):
+    """Per-server .ovpn files for the payment email, credentials embedded at send time.
+
+    Same content as GET /c/{token}/{slug}.ovpn. Disk templates stay credential-free.
+    Returns [] for non-OpenVPN products (e.g. WireGuard), non-done orders, missing
+    profiles dir or unusable credentials. A slot whose template is unusable is skipped.
+    """
+    if not order or order.get("status") != "done":
+        return []
+    group = servers_group(order.get("product"))
+    if not group:
+        return []
+    creds = profile_credentials(order)
+    if not creds:
+        return []
+    out = []
+    for slug in slugs_for(group):
+        body = read_profile(group, slug)
+        if not body:
+            continue
+        body = embed_auth_user_pass(body, creds[0], creds[1])
+        if not body:
+            continue
+        out.append({
+            "slug": slug,
+            "label": server_label(slug),
+            "filename": attachment_filename(slug),
+            "content": body.encode("utf-8"),
+            "content_type": ATTACHMENT_TYPE,
+        })
     return out
 
 
@@ -262,10 +285,10 @@ def handle_request(req: Request, token: str, name: str):
         body = embed_auth_user_pass(body, creds[0], creds[1])
         if not body:
             _deny()
-        filename = "viranet-%s.ovpn" % slug
+        filename = attachment_filename(slug)
         return Response(
             content=body.encode("utf-8"),
-            media_type="application/x-openvpn-profile",
+            media_type=ATTACHMENT_TYPE,
             headers={
                 "Content-Disposition": 'attachment; filename="%s"' % filename,
                 "Cache-Control": "no-store",

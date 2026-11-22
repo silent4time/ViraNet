@@ -192,7 +192,7 @@ class ShopMailTests(unittest.TestCase):
         )
         captured = {}
 
-        def fake_send(to, subject, text, html=None):
+        def fake_send(to, subject, text, html=None, attachments=None):
             captured["to"] = to
             captured["subject"] = subject
             captured["text"] = text
@@ -253,7 +253,7 @@ class ShopMailTests(unittest.TestCase):
              "buyer@example.test", json.dumps({"username": "user12345", "password": "Ab12cd34"}, ensure_ascii=False), 0),
         )
         captured = {}
-        with mock.patch("app.mailer.send", lambda to, subject, text, html=None: captured.update(text=text, html=html, subject=subject) or True):
+        with mock.patch("app.mailer.send", lambda to, subject, text, html=None, attachments=None: captured.update(text=text, html=html, subject=subject) or True):
             orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
         self.assertEqual(captured["subject"], "تمدید اکانت ویرانت")
         self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", captured["text"])
@@ -331,21 +331,59 @@ class ShopProfileTests(unittest.TestCase):
     def tearDown(self):
         os.environ.pop("VIRANET_CLIENT_PROFILES_DIR", None)
 
-    def test_group_button_counts(self):
-        tok = secrets.token_urlsafe(16)
-        self.assertEqual(len(profiles.server_links("19", tok)), 2)
-        self.assertEqual(len(profiles.server_links("11", tok)), 7)
-        self.assertEqual(len(profiles.server_links("59", tok)), 0)
-        self.assertEqual(len(profiles.server_links("61", tok)), 0)
-        html19 = mail_template.render(kind="new", plan="یک‌ماهه", username="u",
-                                      server_links=profiles.server_links("19", tok))
-        html11 = mail_template.render(kind="new", plan="یک‌ماهه", username="u",
-                                      server_links=profiles.server_links("11", tok))
-        htmlwg = mail_template.render(kind="new", plan="یک‌ماهه", username="u",
-                                      server_links=profiles.server_links("59", tok))
-        self.assertEqual(html19.count("/c/" + tok + "/"), 2)
-        self.assertEqual(html11.count("/c/" + tok + "/"), 7)
-        self.assertNotIn("/c/" + tok + "/", htmlwg)
+    def test_group_attachment_counts(self):
+        def files(product):
+            oid, _ = _insert_order(product)
+            return profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        f19, f11, fwg, f61 = files("19"), files("11"), files("59"), files("61")
+        self.assertEqual([f["filename"] for f in f19], ["viranet-s1.ovpn", "viranet-s2.ovpn"])
+        self.assertEqual([f["filename"] for f in f11], ["viranet-s%d.ovpn" % i for i in range(1, 8)])
+        self.assertEqual(fwg, [])
+        self.assertEqual(f61, [])
+        html19 = mail_template.render(kind="new", plan="یک‌ماهه", username="u", server_files=f19)
+        html11 = mail_template.render(kind="new", plan="یک‌ماهه", username="u", server_files=f11)
+        htmlwg = mail_template.render(kind="new", plan="یک‌ماهه", username="u", server_files=fwg)
+        self.assertEqual(html19.count("viranet-s"), 2)
+        self.assertEqual(html11.count("viranet-s"), 7)
+        self.assertNotIn("viranet-s", htmlwg)
+        self.assertNotIn("/c/", html19 + html11)
+
+    def test_attachments_match_route_and_disk_stays_clean(self):
+        oid, token = _insert_order("11")
+        order = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+        files = profiles.order_attachments(order)
+        self.assertEqual(len(files), 7)
+        for f in files:
+            self.assertEqual(f["content_type"], "application/x-openvpn-profile")
+            body = f["content"].decode("utf-8")
+            self.assertIn("<auth-user-pass>\nuser12345\nAb12cd34\n</auth-user-pass>", body)
+            self.assertNotRegex(body, r"(?m)^[ \t]*auth-user-pass[ \t]*$")
+            self.assertNotIn("auth-nocache", body)
+            self.assertNotIn("BEGIN ENCRYPTED PRIVATE KEY", body)
+            served = self.c.get("/c/%s/%s.ovpn" % (token, f["slug"]), headers=self.headers)
+            self.assertEqual(served.status_code, 200)
+            self.assertEqual(served.content, f["content"])
+        self.assertIn("remote s7.example.test", files[6]["content"].decode())
+        for p in self.prof.iterdir():
+            disk = p.read_text(encoding="utf-8")
+            self.assertNotIn("user12345", disk)
+            self.assertNotIn("<auth-user-pass>", disk)
+
+    def test_no_attachments_for_bad_orders(self):
+        for kw in ({"status": "pending"}, {"password": ""}, {"password": "Ab12\ncd34"},
+                   {"username": "user\r123"}):
+            oid, _ = _insert_order("19", **kw)
+            order = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+            self.assertEqual(profiles.order_attachments(order), [], kw)
+        os.environ.pop("VIRANET_CLIENT_PROFILES_DIR", None)
+        oid, _ = _insert_order("19")
+        self.assertEqual(profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)), [])
+
+    def test_bad_template_slot_is_skipped(self):
+        (self.prof / "new-2.ovpn").write_text("client\nremote x 1194\n", encoding="utf-8")
+        oid, _ = _insert_order("19")
+        files = profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertEqual([f["slug"] for f in files], ["s1"])
 
     def test_landing_and_ovpn_headers(self):
         _, token = _insert_order("19")
@@ -416,41 +454,107 @@ class ShopProfileTests(unittest.TestCase):
         _, token = _insert_order("19")
         self.assertEqual(self.c.get("/c/%s/s1" % token, headers={"host": "evil.test"}).status_code, 404)
 
-    def test_mail_includes_links_and_omits_secrets(self):
+    def test_mail_attaches_profiles_and_has_no_profile_links(self):
         oid, token = _insert_order("19")
         captured = {}
 
-        def fake_send(to, subject, text, html=None):
-            captured.update(text=text, html=html)
+        def fake_send(to, subject, text, html=None, attachments=None):
+            captured.update(text=text, html=html, attachments=attachments)
             return True
 
         with mock.patch("app.mailer.send", fake_send):
             orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertEqual(int(db.q("SELECT mailed FROM orders WHERE id=?", (oid,), one=True)["mailed"]), 1)
+        att = captured["attachments"]
+        self.assertEqual([a["filename"] for a in att], ["viranet-s1.ovpn", "viranet-s2.ovpn"])
+        for a in att:
+            self.assertEqual(a["content_type"], "application/x-openvpn-profile")
+            self.assertIn(b"<auth-user-pass>\nuser12345\nAb12cd34\n</auth-user-pass>", a["content"])
         self.assertIn("نرم‌افزار ویرانت", captured["text"])
         self.assertIn("نسخهٔ سیستم‌عامل‌های دیگر به‌زودی.", captured["text"])
         self.assertIn("OpenVPN رسمی", captured["text"])
         self.assertIn("https://openvpn.net/client/", captured["text"])
         self.assertIn("https://play.google.com/store/apps/details?id=net.openvpn.openvpn", captured["text"])
         self.assertIn("id590379981", captured["text"])
-        self.assertIn("https://openvpn.net/connect-docs/linux-clients/", captured["text"])
         self.assertIn("de.blinkt.openvpn", captured["text"])
-        self.assertIn("https://shop.test/c/%s/s1" % token, captured["text"])
-        self.assertIn("https://shop.test/c/%s/s2" % token, captured["text"])
-        self.assertNotIn("/c/%s/s3" % token, captured["text"])
-        self.assertIn("نرم‌افزار ویرانت", captured["html"])
-        self.assertIn("OpenVPN رسمی", captured["html"])
+        for body in (captured["text"], captured["html"]):
+            self.assertNotIn("/c/", body)
+            self.assertNotIn(token, body)
+            self.assertIn("viranet-s1.ovpn", body)
+            self.assertIn("viranet-s2.ovpn", body)
+            self.assertNotIn("viranet-s3.ovpn", body)
+            self.assertIn("پیوست همین نامه", body)
+            self.assertIn("OpenVPN Connect", body)
+            self.assertIn("شخصی هستند", body)
+            self.assertIn("اعتبار اکانت از اولین اتصال ۳۰ روز است.", body)
+            self.assertIn("user12345", body)
+            self.assertIn("Ab12cd34", body)
+            self.assertNotIn("VIRANET_OVPN", body)
+            self.assertNotIn("passphrase", body.lower())
         self.assertIn("لینوکس (خط فرمان)", captured["html"])
-        self.assertIn("https://shop.test/c/%s/s1" % token, captured["html"])
-        self.assertIn("user12345", captured["html"])
-        self.assertIn("Ab12cd34", captured["html"])
-        self.assertIn("این فایل شخصی است", captured["html"])
-        self.assertIn("این فایل شخصی است", captured["text"])
-        self.assertNotIn("را در OpenVPN وارد کنید", captured["html"])
-        self.assertNotIn("را در OpenVPN وارد کنید", captured["text"])
-        self.assertNotIn("VIRANET_OVPN", captured["html"])
-        self.assertNotIn("passphrase", captured["html"].lower())
 
+    def test_wireguard_mail_has_no_attachments(self):
+        oid, _ = _insert_order("59")
+        captured = {}
+        with mock.patch("app.mailer.send", lambda to, subject, text, html=None, attachments=None:
+                        captured.update(text=text, html=html, attachments=attachments) or True):
+            orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertEqual(captured["attachments"], [])
+        self.assertNotIn(".ovpn", captured["html"])
+        self.assertNotIn(".ovpn", captured["text"])
 
+    def test_mailer_builds_mixed_message_with_ovpn_parts(self):
+        captured = {}
+
+        class FakeSMTP:
+            def __init__(self, *a, **k):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def starttls(self):
+                pass
+            def login(self, user, password):
+                pass
+            def send_message(self, msg):
+                captured["msg"] = msg
+
+        oid, _ = _insert_order("11")
+        files = profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        os.environ["RESEND_API_KEY"] = "re_test_secret_value"
+        try:
+            with mock.patch("app.mailer.smtplib.SMTP", FakeSMTP):
+                ok = mailer.send("buyer@example.test", "اکانت جدید ویرانت", "متن", html="<p>x</p>",
+                                 attachments=[{k: f[k] for k in ("filename", "content", "content_type")}
+                                              for f in files])
+        finally:
+            os.environ.pop("RESEND_API_KEY", None)
+        self.assertTrue(ok)
+        msg = captured["msg"]
+        self.assertEqual(msg.get_content_type(), "multipart/mixed")
+        self.assertTrue(msg["Date"])
+        self.assertTrue(msg["Message-ID"])
+        parts = list(msg.iter_parts())
+        self.assertEqual(parts[0].get_content_type(), "multipart/alternative")
+        atts = list(msg.iter_attachments())
+        self.assertEqual(len(atts), 7)
+        for a, f in zip(atts, files):
+            self.assertEqual(a.get_content_type(), "application/x-openvpn-profile")
+            self.assertEqual(a.get_filename(), f["filename"])
+            self.assertEqual(a.get_content(), f["content"])
+        self.assertLess(len(msg.as_bytes()), 200 * 1024)
+
+    def test_mailer_rejects_bad_attachment(self):
+        os.environ["RESEND_API_KEY"] = "re_test_secret_value"
+        try:
+            with mock.patch("app.mailer.smtplib.SMTP", side_effect=AssertionError("no send")):
+                self.assertFalse(mailer.send("a@b.test", "s", "t", attachments=[
+                    {"filename": "../x.ovpn", "content": b"x", "content_type": "application/x-openvpn-profile"}]))
+                self.assertFalse(mailer.send("a@b.test", "s", "t", attachments=[
+                    {"filename": "x.ovpn", "content": "str", "content_type": "application/x-openvpn-profile"}]))
+        finally:
+            os.environ.pop("RESEND_API_KEY", None)
 
     def test_newline_in_credentials_is_404(self):
         _, token = _insert_order("19", password="Ab12\ncd34")
