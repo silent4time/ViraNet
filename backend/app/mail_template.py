@@ -36,6 +36,10 @@ def duration_days(value=None):
     return n
 
 
+# Owner's wording (22 Nov 2026) for using the same credentials in the ViraNet app.
+APP_LOGIN_NOTE = "همچنین می‌توانید از نام کاربری و پسورد، جهت اتصال از طریق نرم‌افزار اختصاصی ویرانت استفاده کنید"
+
+
 def validity_note(days=None):
     return "اعتبار اکانت از اولین اتصال %s روز است." % fa_digits(duration_days(days))
 
@@ -73,17 +77,10 @@ def render(kind, plan="", username="", password="", days=None,
     brand = _brand(name, logo)
     apps = _apps_block(download, app_version, client_links or {})
     servers = _files_block(server_files or [])
-    if username and password:
-        guide = ("همین نام کاربری و رمز عبور را در برنامهٔ %s وارد کنید. "
-                 "فایل‌های OpenVPN پیوست‌شده آن‌ها را از قبل در خود دارند؛ "
-                 "این فایل‌ها شخصی هستند و نباید به‌اشتراک گذاشته شوند.") % name
-    elif username:
-        guide = ("همین نام کاربری را در برنامهٔ %s وارد کنید. "
-                 "فایل‌های OpenVPN پیوست‌شده اطلاعات ورود را از قبل در خود دارند؛ "
-                 "این فایل‌ها شخصی هستند و نباید به‌اشتراک گذاشته شوند.") % name
-    else:
-        guide = ("با مشخصات همین نامه وارد برنامهٔ %s شوید. "
-                 "فایل‌های OpenVPN رسمی شخصی هستند و نباید به‌اشتراک گذاشته شوند.") % name
+    guide_html = ""
+    if username or password:
+        guide_html = (f'<p style="margin:20px 0 0;font-size:14px;line-height:1.8;color:{MUTED};">'
+                      f"{escape(APP_LOGIN_NOTE)}</p>")
     support = _support_block(links, note)
     footer = "این نامه به‌صورت خودکار پس از تأیید پرداخت فرستاده شده است."
 
@@ -128,7 +125,7 @@ def render(kind, plan="", username="", password="", days=None,
               <p style="margin:16px 0 0;font-size:14px;line-height:1.8;color:{MUTED};">{validity}</p>
               {apps}
               {servers}
-              <p style="margin:20px 0 0;font-size:14px;line-height:1.8;color:{MUTED};">{guide}</p>
+              {guide_html}
             </td>
           </tr>
           <tr>

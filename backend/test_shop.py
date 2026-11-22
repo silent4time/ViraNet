@@ -514,6 +514,12 @@ class ShopProfileTests(unittest.TestCase):
             self.assertNotIn("VIRANET_OVPN", body)
             self.assertNotIn("passphrase", body.lower())
         self.assertIn("لینوکس (خط فرمان)", captured["html"])
+        note = "همچنین می‌توانید از نام کاربری و پسورد، جهت اتصال از طریق نرم‌افزار اختصاصی ویرانت استفاده کنید"
+        for body in (captured["text"], captured["html"]):
+            self.assertEqual(body.count(note), 1)
+            self.assertNotIn("وارد کنید", body)
+            self.assertNotIn("دکمه‌های سرور", body)
+            self.assertNotIn("آن‌ها را از قبل در خود دارند", body)
 
     def test_wireguard_mail_has_no_attachments(self):
         oid, _ = _insert_order("59")

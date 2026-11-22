@@ -147,6 +147,8 @@ def maybe_mail(o):
         client_links=extras.get("client_links") or {},
         server_files=files,
     ))
+    lines.append("")
+    lines.append(mail_template.APP_LOGIN_NOTE)
     attachments = [{"filename": f["filename"], "content": f["content"],
                     "content_type": f["content_type"]} for f in files]
     if not mailer.send(to, title, "\n".join(lines), html=html, attachments=attachments):
