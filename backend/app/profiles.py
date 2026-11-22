@@ -7,7 +7,6 @@ profiles; /api/login still does not return VPN configs.
 import hmac
 import os
 import re
-import time
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -21,7 +20,6 @@ AUTH_LINE_RE = re.compile(r"(?m)^[ \t]*auth-user-pass(?:[ \t]+\S+)?[ \t]*\r?$")
 AUTH_BLOCK_RE = re.compile(r"(?is)<auth-user-pass>.*?</auth-user-pass>")
 GROUP_SLOTS = {"new": 2, "old": 7}
 MAX_PROFILE_BYTES = 256 * 1024
-DEFAULT_TTL_DAYS = 30
 DEFAULT_LINKS = {
     "openvpn_connect_url": "https://openvpn.net/client/",
     "openvpn_android_url": "https://play.google.com/store/apps/details?id=net.openvpn.openvpn",
@@ -57,20 +55,6 @@ def client_app_urls():
         "linux": _https_or_default("openvpn_linux_url"),
         "alt_android": _https_or_default("openvpn_for_android_url"),
     }
-
-
-def ttl_seconds():
-    raw = os.environ.get("VIRANET_CLIENT_PROFILE_TTL_DAYS")
-    if raw in (None, ""):
-        raw = db.get("client_profile_ttl_days")
-    try:
-        days = int(raw)
-    except (TypeError, ValueError):
-        days = DEFAULT_TTL_DAYS
-    if days <= 0:
-        days = DEFAULT_TTL_DAYS
-    return days * 86400
-
 
 def profiles_dir():
     raw = (os.environ.get("VIRANET_CLIENT_PROFILES_DIR") or "").strip()
@@ -213,13 +197,6 @@ def _load_order(token):
     if not row or len(stored) != len(token) or not hmac.compare_digest(stored, token):
         return None
     if row.get("status") != "done":
-        return None
-    done_at = row.get("completed_at") or row.get("updated") or 0
-    try:
-        done_at = float(done_at or 0)
-    except (TypeError, ValueError):
-        return None
-    if done_at <= 0 or (time.time() - done_at) > ttl_seconds():
         return None
     return row
 

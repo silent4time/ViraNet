@@ -51,7 +51,6 @@ DEFAULT_SETTINGS = {
     "shop_hero_title": "خرید و تمدید اکانت ویرانت، ساده و بدون پیچیدگی",
     "shop_hero_text": "مبلغ فاکتور را کارت‌به‌کارت کنید؛ با تأیید واریز، اکانت خودکار ساخته یا تمدید می‌شود.",
     "shop_points": ["تأیید خودکار واریز", "مشخصات در ایمیل و همین صفحه", "یک اکانت در هر فاکتور"],
-    "client_profile_ttl_days": 30,                       # official-client download links after a paid order
     "client_profiles_dir": "",                           # override with VIRANET_CLIENT_PROFILES_DIR (outside webroot)
     "openvpn_connect_url": "https://openvpn.net/client/",
     "openvpn_android_url": "https://play.google.com/store/apps/details?id=net.openvpn.openvpn",

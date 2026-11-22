@@ -392,9 +392,14 @@ class ShopProfileTests(unittest.TestCase):
         _, token = _insert_order("19", status="pending")
         self.assertEqual(self.c.get("/c/%s/s1" % token, headers=self.headers).status_code, 404)
 
-    def test_expired_token_is_404(self):
-        _, token = _insert_order("19", completed_at=time.time() - 31 * 86400)
-        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers).status_code, 404)
+    def test_old_order_still_works(self):
+        # Links have no TTL: a long-completed order, and one with no completed_at, must still serve.
+        _, token = _insert_order("19", completed_at=time.time() - 400 * 86400)
+        r = self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("<auth-user-pass>", r.text)
+        _, token2 = _insert_order("19", completed_at=None)
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token2, headers=self.headers).status_code, 200)
 
     def test_server_allowlist(self):
         _, token = _insert_order("19")
