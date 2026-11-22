@@ -294,12 +294,19 @@ def _write_fake_profiles(root: Path):
         (root / ("old-%d.ovpn" % i)).write_text(_fake_profile("s%d.example.test" % i), encoding="utf-8")
 
 
-def _insert_order(product="19", status="done", token=None, completed_at=None, mailed=0, username="user12345"):
+def _insert_order(product="19", status="done", token=None, completed_at=None, mailed=0,
+                  username="user12345", password="Ab12cd34", result=None):
     now = time.time()
     token = token or secrets.token_urlsafe(16)
     if completed_at is None and status == "done":
         completed_at = now
-    result = json.dumps({"username": username, "password": "Ab12cd34"}, ensure_ascii=False)
+    if result is None:
+        payload = {}
+        if username is not None:
+            payload["username"] = username
+        if password is not None:
+            payload["password"] = password
+        result = json.dumps(payload, ensure_ascii=False)
     oid = db.q(
         "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
         "status,created,updated,customer_email,result,mailed,completed_at) "
@@ -348,7 +355,10 @@ class ShopProfileTests(unittest.TestCase):
         self.assertIn("افزودن به OpenVPN Connect", landing.text)
         self.assertIn("دانلود فایل کانفیگ", landing.text)
         self.assertIn("openvpn://import-profile/https://shop.test/c/%s/s1.ovpn" % token, landing.text)
-        self.assertIn("نام کاربری و رمز عبور", landing.text)
+        self.assertIn("این فایل شخصی است", landing.text)
+        self.assertIn("به‌اشتراک نگذارید", landing.text)
+        self.assertNotIn("را در OpenVPN وارد کنید", landing.text)
+        self.assertNotIn("user12345", landing.text)
         self.assertNotIn("Ab12cd34", landing.text)
         self.assertNotIn("passphrase", landing.text.lower())
         self.assertNotIn("VIRANET_OVPN", landing.text)
@@ -361,11 +371,17 @@ class ShopProfileTests(unittest.TestCase):
         body = ovpn.text
         self.assertIn("remote mr.example.test 1194 udp", body)
         self.assertIn("BEGIN CERTIFICATE", body)
-        self.assertIn("auth-user-pass", body)
+        self.assertIn("<auth-user-pass>\nuser12345\nAb12cd34\n</auth-user-pass>", body)
+        self.assertNotRegex(body, r"(?m)^[ \t]*auth-user-pass[ \t]*$")
+        self.assertNotIn("auth-nocache", body)
         self.assertNotIn("BEGIN ENCRYPTED PRIVATE KEY", body)
-        self.assertNotIn("Ab12cd34", body)
         self.assertNotIn("askpass", body)
         self.assertNotIn("passphrase", body.lower())
+        disk = (self.prof / "new-1.ovpn").read_text(encoding="utf-8")
+        self.assertIn("auth-user-pass\n", disk)
+        self.assertNotIn("<auth-user-pass>", disk)
+        self.assertNotIn("user12345", disk)
+        self.assertNotIn("Ab12cd34", disk)
 
     def test_wrong_token_is_404(self):
         _insert_order("19")
@@ -420,9 +436,40 @@ class ShopProfileTests(unittest.TestCase):
         self.assertIn("OpenVPN رسمی", captured["html"])
         self.assertIn("لینوکس (خط فرمان)", captured["html"])
         self.assertIn("https://shop.test/c/%s/s1" % token, captured["html"])
+        self.assertIn("user12345", captured["html"])
+        self.assertIn("Ab12cd34", captured["html"])
+        self.assertIn("این فایل شخصی است", captured["html"])
+        self.assertIn("این فایل شخصی است", captured["text"])
+        self.assertNotIn("را در OpenVPN وارد کنید", captured["html"])
+        self.assertNotIn("را در OpenVPN وارد کنید", captured["text"])
         self.assertNotIn("VIRANET_OVPN", captured["html"])
         self.assertNotIn("passphrase", captured["html"].lower())
 
+
+
+    def test_newline_in_credentials_is_404(self):
+        _, token = _insert_order("19", password="Ab12\ncd34")
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers).status_code, 404)
+        self.assertEqual(self.c.get("/c/%s/s1" % token, headers=self.headers).status_code, 404)
+        _, token2 = _insert_order("19", username="user\r123")
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token2, headers=self.headers).status_code, 404)
+
+    def test_empty_credentials_are_404(self):
+        _, token = _insert_order("19", password="")
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers).status_code, 404)
+        _, token2 = _insert_order("19", result=json.dumps({"username": "user12345"}, ensure_ascii=False))
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token2, headers=self.headers).status_code, 404)
+        # Username column alone is not enough when result has no password.
+        _, token3 = _insert_order("19", result=json.dumps({}, ensure_ascii=False))
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token3, headers=self.headers).status_code, 404)
+
+    def test_embed_requires_single_bare_auth_line(self):
+        (self.prof / "new-1.ovpn").write_text(
+            _fake_profile("mr.example.test").replace("auth-user-pass\n", ""),
+            encoding="utf-8",
+        )
+        _, token = _insert_order("19")
+        self.assertEqual(self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers).status_code, 404)
 
 
 if __name__ == "__main__":

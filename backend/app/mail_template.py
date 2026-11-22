@@ -74,11 +74,16 @@ def render(kind, plan="", username="", password="", days=None,
     apps = _apps_block(download, app_version, client_links or {})
     servers = _servers_block(server_links or [])
     if username and password:
-        guide = "همین نام کاربری و رمز عبور را در برنامهٔ %s یا در OpenVPN وارد کنید." % name
+        guide = ("همین نام کاربری و رمز عبور را در برنامهٔ %s وارد کنید. "
+                 "دکمه‌های سرور برای OpenVPN رسمی آن‌ها را خود در فایل می‌گذارند؛ "
+                 "آن فایل شخصی است و نباید به‌اشتراک گذاشته شود.") % name
     elif username:
-        guide = "همین نام کاربری را در برنامهٔ %s یا در OpenVPN وارد کنید." % name
+        guide = ("همین نام کاربری را در برنامهٔ %s وارد کنید. "
+                 "دکمه‌های سرور برای OpenVPN رسمی اطلاعات ورود را خود در فایل می‌گذارند؛ "
+                 "آن فایل شخصی است و نباید به‌اشتراک گذاشته شود.") % name
     else:
-        guide = "با مشخصات همین نامه وارد برنامهٔ %s یا OpenVPN شوید." % name
+        guide = ("با مشخصات همین نامه وارد برنامهٔ %s شوید. "
+                 "فایل‌های OpenVPN رسمی شخصی هستند و نباید به‌اشتراک گذاشته شوند.") % name
     support = _support_block(links, note)
     footer = "این نامه به‌صورت خودکار پس از تأیید پرداخت فرستاده شده است."
 
@@ -284,6 +289,8 @@ def plain_links(download_url="", app_version="", client_links=None, server_links
         lines.append("افزودن سرور به OpenVPN")
         for row in servers:
             lines.append(str(row.get("label") or "سرور") + ": " + _http_url(row.get("url")))
+        lines.append("پس از افزودن پروفایل، وارد کردن دوبارهٔ نام کاربری و رمز لازم نیست.")
+        lines.append("این فایل شخصی است؛ آن را برای کسی نفرستید و لینکش را به‌اشتراک نگذارید.")
     return lines
 
 
@@ -340,7 +347,7 @@ def _servers_block(rows):
         return ""
     note = (
         f'<p style="margin:10px 0 0;font-size:13px;line-height:1.8;color:{MUTED};">'
-        f"پس از افزودن پروفایل، نام کاربری و رمز عبور اکانت را در OpenVPN وارد کنید.</p>"
+        f"پس از افزودن پروفایل، وارد کردن دوبارهٔ نام کاربری و رمز لازم نیست. این فایل شخصی است؛ آن را برای کسی نفرستید و لینکش را به‌اشتراک نگذارید.</p>"
     )
     return _section("افزودن سرور به OpenVPN", "".join(pills) + note)
 

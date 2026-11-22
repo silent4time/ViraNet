@@ -17,6 +17,8 @@ from . import db, login, mail_template, updateguard
 
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 SLUG_RE = re.compile(r"^s([1-7])$")
+AUTH_LINE_RE = re.compile(r"(?m)^[ \t]*auth-user-pass(?:[ \t]+\S+)?[ \t]*\r?$")
+AUTH_BLOCK_RE = re.compile(r"(?is)<auth-user-pass>.*?</auth-user-pass>")
 GROUP_SLOTS = {"new": 2, "old": 7}
 MAX_PROFILE_BYTES = 256 * 1024
 DEFAULT_TTL_DAYS = 30
@@ -154,6 +156,51 @@ def server_links(product_id, token):
     return out
 
 
+
+def profile_credentials(order):
+    """Return (username, password) from the done order, or None.
+
+    Same source as the payment email: orders.public() reads the result JSON
+    (password only lives there; username may fall back to the orders column).
+    Empty values or any CR/LF are rejected so they cannot break the inline block.
+    """
+    from . import orders
+    view = orders.public(order or {})
+    user = view.get("username")
+    password = view.get("password")
+    if user is None or password is None:
+        return None
+    user = str(user)
+    password = str(password)
+    if not user.strip() or not password.strip():
+        return None
+    if "\n" in user or "\r" in user or "\n" in password or "\r" in password:
+        return None
+    return user, password
+
+
+def embed_auth_user_pass(text, username, password):
+    """Replace the single bare auth-user-pass line with an inline credentials block.
+
+    Disk templates stay credential-free; this runs only on the response copy.
+    Does not add auth-nocache. Returns None when the template is not a safe host
+    for the block (missing or multiple lines, or a block already present).
+    """
+    if not isinstance(text, str) or not text:
+        return None
+    if AUTH_BLOCK_RE.search(text):
+        return None
+    matches = list(AUTH_LINE_RE.finditer(text))
+    if len(matches) != 1:
+        return None
+    block = "<auth-user-pass>\n%s\n%s\n</auth-user-pass>" % (username, password)
+    m = matches[0]
+    out = text[:m.start()] + block + text[m.end():]
+    if len(out) > MAX_PROFILE_BYTES:
+        return None
+    return out
+
+
 def _deny():
     raise HTTPException(404, "پیدا نشد")
 
@@ -231,7 +278,13 @@ def handle_request(req: Request, token: str, name: str):
     body = read_profile(group, slug)
     if not body:
         _deny()
+    creds = profile_credentials(_order)
+    if not creds:
+        _deny()
     if raw:
+        body = embed_auth_user_pass(body, creds[0], creds[1])
+        if not body:
+            _deny()
         filename = "viranet-%s.ovpn" % slug
         return Response(
             content=body.encode("utf-8"),
