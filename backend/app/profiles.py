@@ -171,8 +171,31 @@ def embed_auth_user_pass(text, username, password):
 ATTACHMENT_TYPE = "application/x-openvpn-profile"
 
 
-def attachment_filename(slug):
-    return "viranet-%s.ovpn" % slug if SLUG_RE.fullmatch(slug or "") else ""
+FILENAME_USER_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+FILENAME_USER_MAX = 40
+
+
+def filename_username(username):
+    """Username part for a profile filename: ASCII letters, digits, '_', '.', '-' only.
+
+    Anything else is dropped; leading/trailing dots and hyphens are trimmed. "" when nothing is left.
+    """
+    text = FILENAME_USER_RE.sub("", str(username or ""))
+    text = text.strip(".-")[:FILENAME_USER_MAX].strip(".-")
+    return text
+
+
+def attachment_filename(slug, username=None):
+    """viranet-<server>-<username>.ovpn (OpenVPN Connect names the profile after the file).
+
+    Falls back to viranet-<server>.ovpn when the username is empty after sanitizing.
+    """
+    if not SLUG_RE.fullmatch(slug or ""):
+        return ""
+    user = filename_username(username)
+    if user:
+        return "viranet-%s-%s.ovpn" % (slug, user)
+    return "viranet-%s.ovpn" % slug
 
 
 def order_attachments(order):
@@ -201,7 +224,7 @@ def order_attachments(order):
         out.append({
             "slug": slug,
             "label": server_label(slug),
-            "filename": attachment_filename(slug),
+            "filename": attachment_filename(slug, creds[0]),
             "content": body.encode("utf-8"),
             "content_type": ATTACHMENT_TYPE,
         })
@@ -285,7 +308,7 @@ def handle_request(req: Request, token: str, name: str):
         body = embed_auth_user_pass(body, creds[0], creds[1])
         if not body:
             _deny()
-        filename = attachment_filename(slug)
+        filename = attachment_filename(slug, creds[0])
         return Response(
             content=body.encode("utf-8"),
             media_type=ATTACHMENT_TYPE,

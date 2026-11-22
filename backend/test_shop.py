@@ -336,8 +336,8 @@ class ShopProfileTests(unittest.TestCase):
             oid, _ = _insert_order(product)
             return profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
         f19, f11, fwg, f61 = files("19"), files("11"), files("59"), files("61")
-        self.assertEqual([f["filename"] for f in f19], ["viranet-s1.ovpn", "viranet-s2.ovpn"])
-        self.assertEqual([f["filename"] for f in f11], ["viranet-s%d.ovpn" % i for i in range(1, 8)])
+        self.assertEqual([f["filename"] for f in f19], ["viranet-s1-user12345.ovpn", "viranet-s2-user12345.ovpn"])
+        self.assertEqual([f["filename"] for f in f11], ["viranet-s%d-user12345.ovpn" % i for i in range(1, 8)])
         self.assertEqual(fwg, [])
         self.assertEqual(f61, [])
         html19 = mail_template.render(kind="new", plan="یک‌ماهه", username="u", server_files=f19)
@@ -379,6 +379,28 @@ class ShopProfileTests(unittest.TestCase):
         oid, _ = _insert_order("19")
         self.assertEqual(profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)), [])
 
+    def test_filename_username_is_sanitized(self):
+        f = profiles.attachment_filename
+        self.assertEqual(f("s1", "user12345"), "viranet-s1-user12345.ovpn")
+        self.assertEqual(f("s3", "Ali.Reza_9-x"), "viranet-s3-Ali.Reza_9-x.ovpn")
+        self.assertEqual(f("s2", 'a/b\\c"d e;f'), "viranet-s2-abcdef.ovpn")
+        self.assertEqual(f("s1", "../..//x"), "viranet-s1-x.ovpn")
+        self.assertEqual(f("s1", "علی"), "viranet-s1.ovpn")
+        self.assertEqual(f("s1", "..--.."), "viranet-s1.ovpn")
+        self.assertEqual(f("s1", ""), "viranet-s1.ovpn")
+        self.assertEqual(f("s1", None), "viranet-s1.ovpn")
+        self.assertEqual(f("s1", "u" * 100), "viranet-s1-%s.ovpn" % ("u" * 40))
+        self.assertEqual(f("s9", "user12345"), "")
+        self.assertEqual(f("../s1", "user12345"), "")
+
+    def test_non_ascii_username_falls_back_everywhere(self):
+        oid, token = _insert_order("19", username="کاربر")
+        files = profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertEqual([x["filename"] for x in files], ["viranet-s1.ovpn", "viranet-s2.ovpn"])
+        r = self.c.get("/c/%s/s1.ovpn" % token, headers=self.headers)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('filename="viranet-s1.ovpn"', r.headers.get("content-disposition", ""))
+
     def test_bad_template_slot_is_skipped(self):
         (self.prof / "new-2.ovpn").write_text("client\nremote x 1194\n", encoding="utf-8")
         oid, _ = _insert_order("19")
@@ -404,7 +426,7 @@ class ShopProfileTests(unittest.TestCase):
         self.assertEqual(ovpn.status_code, 200)
         self.assertEqual(ovpn.headers.get("content-type", "").split(";")[0], "application/x-openvpn-profile")
         self.assertIn("attachment", ovpn.headers.get("content-disposition", ""))
-        self.assertIn("viranet-s1.ovpn", ovpn.headers.get("content-disposition", ""))
+        self.assertIn('filename="viranet-s1-user12345.ovpn"', ovpn.headers.get("content-disposition", ""))
         self.assertEqual(ovpn.headers.get("cache-control"), "no-store")
         body = ovpn.text
         self.assertIn("remote mr.example.test 1194 udp", body)
@@ -466,7 +488,7 @@ class ShopProfileTests(unittest.TestCase):
             orders.maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
         self.assertEqual(int(db.q("SELECT mailed FROM orders WHERE id=?", (oid,), one=True)["mailed"]), 1)
         att = captured["attachments"]
-        self.assertEqual([a["filename"] for a in att], ["viranet-s1.ovpn", "viranet-s2.ovpn"])
+        self.assertEqual([a["filename"] for a in att], ["viranet-s1-user12345.ovpn", "viranet-s2-user12345.ovpn"])
         for a in att:
             self.assertEqual(a["content_type"], "application/x-openvpn-profile")
             self.assertIn(b"<auth-user-pass>\nuser12345\nAb12cd34\n</auth-user-pass>", a["content"])
@@ -480,9 +502,9 @@ class ShopProfileTests(unittest.TestCase):
         for body in (captured["text"], captured["html"]):
             self.assertNotIn("/c/", body)
             self.assertNotIn(token, body)
-            self.assertIn("viranet-s1.ovpn", body)
-            self.assertIn("viranet-s2.ovpn", body)
-            self.assertNotIn("viranet-s3.ovpn", body)
+            self.assertIn("viranet-s1-user12345.ovpn", body)
+            self.assertIn("viranet-s2-user12345.ovpn", body)
+            self.assertNotIn("viranet-s3", body)
             self.assertIn("پیوست همین نامه", body)
             self.assertIn("OpenVPN Connect", body)
             self.assertIn("شخصی هستند", body)
