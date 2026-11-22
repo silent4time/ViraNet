@@ -1,5 +1,5 @@
 import json, os, time, secrets
-from . import db, gateway, mailer
+from . import db, gateway, mailer, mail_template, profiles
 
 MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
 
@@ -73,6 +73,10 @@ def refresh(o):
     return fresh
 
 def _set(oid, **kw):
+    if kw.get("status") == "done":
+        row = db.q("SELECT completed_at FROM orders WHERE id=?", (oid,), one=True)
+        if row is not None and not row["completed_at"]:
+            kw.setdefault("completed_at", time.time())
     kw["updated"] = time.time()
     db.q(f"UPDATE orders SET {','.join(k+'=?' for k in kw)} WHERE id=?", (*kw.values(), oid))
 
@@ -120,14 +124,50 @@ def maybe_mail(o):
         lines.append("نام کاربری: " + str(view["username"]))
     if view.get("password"):
         lines.append("رمز: " + str(view["password"]))
-    if view.get("expire_at_jalali"):
-        lines.append("انقضا: " + str(view["expire_at_jalali"]))
-    if len(lines) < 2:
+    if not (view.get("username") or view.get("password")):
         return
+    # No calendar expiry: nvpanel starts the period on first connection for both
+    # new accounts and paid renewals. Plan/offer rows have no duration field, so
+    # the note uses the 30-day default.
+    lines.append(mail_template.validity_note())
     title = "تمدید اکانت ویرانت" if o.get("kind") == "renew" else "اکانت جدید ویرانت"
-    if not mailer.send(to, title, "\n".join(lines)):
+    extras = _mail_extras(o)
+    html = mail_template.render(
+        kind=o.get("kind"),
+        plan=view.get("plan") or "",
+        username=view.get("username") or "",
+        password=view.get("password") or "",
+        **extras,
+    )
+    lines.extend(mail_template.plain_links(
+        download_url=extras.get("download_url") or "",
+        app_version=extras.get("app_version") or "",
+        client_links=extras.get("client_links") or {},
+        server_links=extras.get("server_links") or [],
+    ))
+    if not mailer.send(to, title, "\n".join(lines), html=html):
         return
     _set(o["id"], mailed=1)
+
+
+def _mail_extras(o=None):
+    """Read shop settings at send time so this module does not import main at load."""
+    from . import main
+    host = main.shop_public_host()
+    logo = ("https://" + host + "/static/apple-touch-icon.png") if host else ""
+    note = str(db.get("support_text") or "").strip()
+    o = o or {}
+    return {
+        "download_url": main.app_download_url(),
+        "app_version": str(db.get("app_version_name") or "").strip(),
+        "support_links": main.shop_support_links(),
+        "support_text": note,
+        "logo_url": logo,
+        "app_name": str(db.get("app_name") or "").strip() or "ویرانت",
+        "client_links": profiles.client_app_urls(),
+        "server_links": profiles.server_links(o.get("product"), o.get("token")),
+    }
+
 
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
