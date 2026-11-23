@@ -53,7 +53,7 @@
     draw();
   }
   function homeScreen() {
-    return account() ? "renew" : "home";
+    return account() ? "panel" : "home";
   }
 
   function cartKey(kind, id, username) {
@@ -73,7 +73,7 @@
   function drawHome() {
     var box = document.getElementById("stage");
     clear(box);
-    var form = el("<form class='card form gate'><h2>ورود اکانت</h2><p class='muted'>برای تمدید، نام کاربری و رمز همان اکانت را وارد کنید.</p><label>نام کاربری<input name='username' autocomplete='username' dir='ltr' required></label><label>رمز عبور<input name='password' type='password' autocomplete='current-password' dir='ltr' required></label><button class='pri' type='submit'>ورود</button><button class='ghost' type='button'>خرید جدید</button><p class='err' hidden></p></form>");
+    var form = el("<form class='card form gate'><h2>ورود به پنل کاربری</h2><p class='muted'>برای مشاهده مشخصات اکانت، لینک‌های نرم‌افزار و کانفیگ‌های آماده وارد شوید.</p><label>نام کاربری<input name='username' autocomplete='username' dir='ltr' required></label><label>رمز عبور<input name='password' type='password' autocomplete='current-password' dir='ltr' required></label><button class='pri' type='submit'>ورود</button><button class='ghost' type='button'>خرید جدید</button><p class='err' hidden></p></form>");
     form.querySelector(".ghost").addEventListener("click", openBuy);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
@@ -84,7 +84,7 @@
       api("/shop/login", { username: form.username.value, password: form.password.value }).then(function (j) {
         button.disabled = false;
         if (!j.ok) { err.hidden = false; err.textContent = j.error || "ورود انجام نشد"; return; }
-        return load("renew");
+        return load("panel");
       }).catch(function () { button.disabled = false; err.hidden = false; err.textContent = "ارتباط برقرار نشد"; });
     });
     box.appendChild(form);
@@ -98,12 +98,13 @@
     return row;
   }
 
-  function drawRenew() {
+  function drawPanel() {
     var box = document.getElementById("stage");
     clear(box);
     var user = account();
     if (!user) { drawHome(); return; }
-    var card = el("<article class='card account gate'><div class='row'><h2>تمدید اکانت</h2><button type='button' class='tiny'>خروج</button></div><div class='facts'></div><p class='muted'></p><button type='button' class='pri'>تمدید</button><button type='button' class='ghost'>خرید جدید</button></article>");
+
+    var card = el("<article class='card account gate'><div class='row'><h2>پنل کاربری</h2><button type='button' class='tiny'>خروج</button></div><div class='facts'></div></article>");
     var facts = card.querySelector(".facts");
     facts.appendChild(fact("نام کاربری", user.username));
     if (user.product) facts.appendChild(fact("سرویس", user.product));
@@ -112,26 +113,57 @@
       facts.appendChild(fact("روز مانده", fa(user.remaining_days)));
     }
     facts.appendChild(fact("وضعیت", user.expired ? "منقضی" : (user.status || "فعال")));
-    var note = card.querySelector(".muted");
-    note.textContent = user.renew_plan_id ? (user.renew_title + " — " + money(user.renew_price)) : "پلن قابل تمدید برای این اکانت پیدا نشد.";
-    var mail = el("<label>ایمیل<input name='shop_email' type='email' dir='ltr' autocomplete='email' placeholder='name@example.com'></label>");
-    mail.querySelector("input").value = emailDraft;
-    mail.querySelector("input").addEventListener("input", function (e) { emailDraft = e.target.value; });
-    var renew = card.querySelector(".pri");
-    card.insertBefore(mail, renew);
-    renew.disabled = !user.renew_plan_id || busy || !data.orders_open;
-    renew.addEventListener("click", function () { renewNow(user); });
-    card.querySelector(".ghost").addEventListener("click", openBuy);
-    if (data.app_download) {
-      var dl = el("<a class='ghost dl' target='_blank' rel='noopener'></a>");
-      dl.href = data.app_download;
-      dl.textContent = data.app_version ? ("دانلود نرم‌افزار " + fa(data.app_version)) : "دانلود نرم‌افزار";
-      card.appendChild(dl);
-    }
     card.querySelector(".tiny").addEventListener("click", function () {
       api("/shop/logout", { username: user.username }).then(function () { cart = []; load("home"); });
     });
     box.appendChild(card);
+
+    var soft = el("<section class='card'><h2>نرم‌افزارها</h2><div class='soft-links'></div></section>");
+    var links = soft.querySelector(".soft-links");
+    if (data.app_download) {
+      var dl = el("<a class='ghost dl' target='_blank' rel='noopener'></a>");
+      dl.href = data.app_download;
+      dl.textContent = data.app_version ? ("دانلود ویرانت " + fa(data.app_version)) : "دانلود نرم‌افزار ویرانت";
+      links.appendChild(dl);
+    }
+    var ovpnLinks = data.openvpn_links || [
+      {label: "OpenVPN ویندوز/مک", url: "https://openvpn.net/client/"},
+      {label: "OpenVPN اندروید", url: "https://play.google.com/store/apps/details?id=net.openvpn.openvpn"},
+      {label: "OpenVPN آیفون", url: "https://apps.apple.com/us/app/openvpn-connect/id590379981"},
+      {label: "OpenVPN لینوکس", url: "https://openvpn.net/connect-docs/linux-clients/"}
+    ];
+    ovpnLinks.forEach(function (item) {
+      var a = el("<a class='ghost dl' target='_blank' rel='noopener'></a>");
+      a.href = item.url;
+      a.textContent = item.label;
+      links.appendChild(a);
+    });
+    box.appendChild(soft);
+
+    var configs = el("<section class='card'><h2>کانفیگ‌های آماده</h2><p class='muted'>این لینک‌ها فقط تا زمان باز بودن این صفحه یا خروج معتبر هستند و با بستن صفحه پاک می‌شوند. یوزر و پسورد داخل خود کانفیگ قرار دارد.</p><div class='config-links'></div></section>");
+    var cbox = configs.querySelector(".config-links");
+    var servers = data.user_servers || ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+    servers.forEach(function (slug) {
+      var a = el("<a class='ghost dl' target='_blank' rel='noopener'></a>");
+      a.href = "/shop/config/" + slug + ".ovpn";
+      a.textContent = "دانلود کانفیگ " + slug.toUpperCase();
+      cbox.appendChild(a);
+    });
+    box.appendChild(configs);
+
+    var renewCard = el("<section class='card'><h2>تمدید اکانت</h2><p class='muted'></p><button type='button' class='pri'>تمدید</button><button type='button' class='ghost'>خرید جدید</button></section>");
+    var note = renewCard.querySelector(".muted");
+    note.textContent = user.renew_plan_id ? (user.renew_title + " — " + money(user.renew_price)) : "پلن قابل تمدید برای این اکانت پیدا نشد.";
+    var mail = el("<label>ایمیل<input name='shop_email' type='email' dir='ltr' autocomplete='email' placeholder='name@example.com'></label>");
+    mail.querySelector("input").value = emailDraft;
+    mail.querySelector("input").addEventListener("input", function (e) { emailDraft = e.target.value; });
+    var renew = renewCard.querySelector(".pri");
+    renewCard.insertBefore(mail, renew);
+    renew.disabled = !user.renew_plan_id || busy || !data.orders_open;
+    renew.addEventListener("click", function () { renewNow(user); });
+    renewCard.querySelector(".ghost").addEventListener("click", openBuy);
+    box.appendChild(renewCard);
+
     if (!data.orders_open) box.appendChild(el("<p class='err gate'>پرداخت الان بسته است.</p>"));
     drawPendingLink(box);
   }
@@ -351,12 +383,12 @@
   function draw() {
     if (!data) return;
     document.getElementById("brand").textContent = data.app_name || "ویرانت";
-    document.title = "خرید و تمدید | " + (data.app_name || "ویرانت");
+    document.title = "پنل کاربری | " + (data.app_name || "ویرانت");
     document.body.dataset.screen = screen;
     drawSupport();
     if (screen === "buy") drawBuy();
     else if (screen === "bill") drawBill();
-    else if (screen === "renew") drawRenew();
+    else if (screen === "panel" || screen === "renew") drawPanel();
     else drawHome();
   }
 
@@ -364,13 +396,20 @@
     return fetch("/shop/data", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       data = j;
       if (next) screen = next;
-      else if (!booted) screen = account() ? "renew" : "home";
+      else if (!booted) screen = account() ? "panel" : "home";
       booted = true;
-      if (screen === "renew" && !account()) screen = "home";
-      if (screen === "home" && account()) screen = "renew";
+      if ((screen === "panel" || screen === "renew") && !account()) screen = "home";
+      if (screen === "home" && account()) screen = "panel";
       draw();
     });
   }
+
+  window.addEventListener("pagehide", function () {
+    var user = account();
+    if (user && navigator.sendBeacon) {
+      navigator.sendBeacon("/shop/logout", JSON.stringify({ username: user.username }));
+    }
+  });
 
   load();
   setInterval(function () {
