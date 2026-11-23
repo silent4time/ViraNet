@@ -5,10 +5,10 @@
 <title>{{ s.panel_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=16">
+<link rel="stylesheet" href="/static/admin.css?v=17">
 <link rel="icon" href="/static/favicon.png?v=2" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">
-</head><body>
+</head><body{% if request.url.path.startswith('/admin/login') %} class="gate"{% endif %}>
 {% macro theme_btn() -%}
 <button type="button" class="iconbtn" data-theme aria-label="حالت" title="حالت"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.2a9.8 9.8 0 1 0 9.8 9.8A8 8 0 0 1 12 2.2z"/></svg></button>
 {%- endmacro %}
