@@ -313,3 +313,6 @@ body.gate .card.login-card{
 
 .sidehead .word{max-width:none;overflow:visible;text-overflow:clip;display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:18px}
 .markv{width:32px;height:32px;flex:none;background:url(/static/admin-logo.webp?v=1) center/contain no-repeat;border-radius:8px}
+main:has(#users){width:auto;max-width:none;margin-inline:0}
+#users{width:100%;min-width:1180px}
+#users th,#users td{white-space:nowrap}
