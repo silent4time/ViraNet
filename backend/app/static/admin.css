@@ -129,12 +129,16 @@ pre{direction:ltr;text-align:left;background:var(--side);color:var(--sideink);pa
 .steps{margin:0;padding:0 20px 0 0;display:flex;flex-direction:column;gap:16px}
 .steps li{padding:0}
 .steps .actions{margin-top:8px}
-.login-card{width:min(420px,100%);margin:8vh auto 32px;padding:28px 22px 22px}
+.login-card{width:min(420px,100%);margin:8vh auto 32px;padding:28px 22px 22px;text-align:right;direction:rtl}
 .login-card::before{right:18px;left:18px}
 .login-card h1{font-size:30px}
 .login-card p{margin:8px 0 0}
 .login-card .actions{margin-top:4px}
 .login-card .actions button{width:100%}
+.login-card label{text-align:right}
+.login-card input{text-align:right;direction:rtl}
+.login-card input[name="username"],
+.login-card input[name="password"]{direction:ltr;text-align:left}
 .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .16s;z-index:35;max-width:min(92vw,420px);text-align:center}
 .toast.show{opacity:1}
 .card.err{background:#fde8ea;color:#8d1d2c}
@@ -287,4 +291,3 @@ table{min-width:760px}
 @media(min-width:1100px){
   main{width:min(1040px,100%);max-width:1040px;margin-inline:auto}
 }
-
