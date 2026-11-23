@@ -168,7 +168,7 @@ html.dark .card.err{background:#3a1820;color:#ffd5da}
   .side{display:flex;flex-direction:column;gap:4px;background:var(--side);color:var(--sideink);min-height:100vh;padding:18px 12px;position:sticky;top:0}
   .side .word{margin:4px 10px 16px}
   .side nav{display:flex;flex-direction:column;gap:4px}
-  .side nav a{border-radius:12px;padding:11px 12px}
+  .side nav a{border-radius:12px;padding:11px 12px;width:100%;white-space:normal;line-height:1.45;justify-content:flex-start}
   .side .grow{flex:1}
   .side .ghost{margin-top:8px}
   main{max-width:1080px;padding:32px 28px 64px}
