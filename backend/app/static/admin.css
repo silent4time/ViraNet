@@ -332,7 +332,7 @@ label.tick span{flex:1;min-width:0;text-align:right}
 .salegrid>.card{display:flex;flex-direction:column;margin:0}
 .salegrid>.card>form{display:flex;flex-direction:column;flex:1;min-width:0}
 .salegrid .fields{flex:1}
-.salegrid .actions{margin-top:auto}
+.salegrid .actions{margin-top:16px}
 .salegrid .actions button{width:100%;min-width:0}
 .credbox{margin-top:8px;display:flex;flex-direction:column;gap:8px}
 .credline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
