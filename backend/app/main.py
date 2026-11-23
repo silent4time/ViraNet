@@ -1432,6 +1432,94 @@ async def users_mail_send(req: Request):
     return redir("/admin/users", "اطلاعات به ایمیل کاربر فرستاده شد." if ok else "فرستادن ایمیل ممکن نشد.")
 
 
+_MANUAL_FA = {
+    "token_readonly": "توکن درگاه فقط خواندنی است. فروش دستی به توکن با دسترسی کامل نیاز دارد.",
+    "insufficient_balance": "موجودی کیف‌پول پنل کافی نیست.",
+    "unknown_product": "این پلن برای پنل شناخته نشد.",
+    "not_found": "این نام کاربری در پنل پیدا نشد.",
+    "in_progress": "عملیات هنوز روی پنل در حال انجام است. صفحه خودش نتیجه را می‌گیرد.",
+    "needs_review": "نتیجه نامشخص ماند و باید در پنل بررسی شود. دوباره نفرستید.",
+    "captcha_required": "پنل کپچا می‌خواهد. اول از خود nvpanel وارد شوید.",
+    "login_wrong_credentials": "ورود درگاه به پنل ناموفق بود.",
+    "panel_unreachable": "پنل اصلی در دسترس نیست.",
+    "unauthorized": "توکن درگاه پذیرفته نشد.",
+}
+
+def _manual_offers():
+    shop, err = _load_shop()
+    offers = []
+    if shop:
+        for o in shop.get("offers") or []:
+            if o.get("enabled") and str(o.get("kind") or "both") in ("new", "both"):
+                offers.append(o)
+    return offers, err
+
+def _manual_users():
+    if not gateway.url() or not gateway.token():
+        return []
+    try:
+        body = gateway.services()
+    except Exception:
+        return []
+    if not isinstance(body, dict):
+        return []
+    return [u for u in (body.get("users") or []) if isinstance(u, dict)]
+
+def _manual_text(body):
+    if not isinstance(body, dict):
+        return "پاسخ درگاه نامفهوم بود."
+    code = str(body.get("code") or "")
+    return _MANUAL_FA.get(code) or str(body.get("error_fa") or body.get("error") or "")
+
+@app.get("/admin/manual", response_class=HTMLResponse)
+def manual_page(req: Request):
+    need(req)
+    offers, err = _manual_offers()
+    result = None
+    op = str(req.query_params.get("op") or "")
+    if op.isdigit():
+        try:
+            result = gateway.op(int(op))
+        except Exception:
+            result = {"ok": False, "code": "panel_unreachable", "error": "درگاه پاسخ نداد."}
+        if not isinstance(result, dict):
+            result = {"ok": False, "code": "panel_unreachable"}
+    return render(req, "manual.html", offers=offers, users=_manual_users(), shop_error=err,
+                  result=result, result_text=_manual_text(result) if result else "",
+                  idem=secrets.token_hex(8))
+
+@app.post("/admin/manual")
+async def manual_post(req: Request):
+    need(req)
+    form = await req.form()
+    action = str(form.get("action") or "")
+    if form.get("confirm") != "yes":
+        return redir("/admin/manual", "اول تأیید خرج شدن موجودی کیف‌پول را بزنید.")
+    key = str(form.get("idem") or "").strip()
+    if not re.fullmatch(r"[a-f0-9]{16}", key):
+        return redir("/admin/manual", "فرم منقضی شده. یک بار دیگر تلاش کنید.")
+    idem = "vira-manual-" + action + "-" + key
+    try:
+        if action == "create":
+            pid = str(form.get("product_id") or "").strip()
+            if not pid.isdigit():
+                return redir("/admin/manual", "یک پلن انتخاب کنید.")
+            body = gateway.create(idem, pid, wait=150)
+        elif action == "renew":
+            user = str(form.get("username") or "").strip()
+            if not re.fullmatch(login.USER_RE, user):
+                return redir("/admin/manual", "نام کاربری نامعتبر است.")
+            pid = str(form.get("product_id") or "").strip()
+            body = gateway.renew(user, idem, pid if pid.isdigit() else None, wait=150)
+        else:
+            return redir("/admin/manual", "درخواست نامعتبر است.")
+    except Exception:
+        return redir("/admin/manual", "درگاه پاسخ نداد.")
+    if isinstance(body, dict) and str(body.get("op_id") or "").isdigit():
+        return RedirectResponse("/admin/manual?op=" + str(int(body["op_id"])), 303)
+    return redir("/admin/manual", _manual_text(body) or "انجام نشد.")
+
+
 def _jalali(ts):
     if not ts:
         return ""

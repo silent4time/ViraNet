@@ -132,6 +132,7 @@
     if (!keep) window.scrollTo(0, 0);
     initUsers();
     initStore();
+    initManual();
     return true;
   }
   function softLoad(url, push) {
@@ -451,6 +452,39 @@
   }
   initUsers();
   initStore();
+  function initManual() {
+    var table = document.getElementById("pick-users");
+    var input = document.getElementById("renew-user");
+    var q = document.getElementById("pick-q");
+    if (!table || table.dataset.bound) return;
+    table.dataset.bound = "1";
+    var rows = Array.prototype.filter.call(table.tBodies[0] ? table.tBodies[0].rows : [], function (row) {
+      return row.cells.length > 1;
+    });
+    function apply() {
+      var term = (q && q.value || "").trim().toLowerCase();
+      var n = 0;
+      rows.forEach(function (row) {
+        var show = !term || (row.getAttribute("data-user") || "").toLowerCase().indexOf(term) !== -1;
+        row.hidden = !show;
+        if (show) n += 1;
+      });
+      var badge = document.getElementById("pick-count");
+      if (badge) badge.textContent = String(n);
+    }
+    if (q) q.addEventListener("input", apply);
+    table.addEventListener("click", function (e) {
+      var b = e.target.closest(".pick");
+      if (!b || !table.contains(b)) return;
+      var tr = b.closest("tr");
+      var name = tr ? tr.getAttribute("data-user") : "";
+      if (input && name) {
+        input.value = name;
+        input.focus();
+      }
+    });
+  }
+  initManual();
 
   document.addEventListener("input", function (e) {
     var input = e.target;

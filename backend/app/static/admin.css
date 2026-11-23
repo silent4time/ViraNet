@@ -316,3 +316,10 @@ body.gate .card.login-card{
 main:has(#users){width:auto;max-width:none;margin-inline:0}
 #users{width:100%;min-width:1180px}
 #users th,#users td{white-space:nowrap}
+main:has(#manual-sale){width:auto;max-width:none;margin-inline:0}
+.salegrid{display:grid;gap:16px}
+@media(min-width:900px){.salegrid{grid-template-columns:1fr 1fr}}
+.credbox{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.credline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.credline b{font-size:16px}
+#pick-users th,#pick-users td{white-space:nowrap}

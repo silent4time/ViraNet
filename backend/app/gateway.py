@@ -33,16 +33,23 @@ def user(username, with_password=True):
     with _c() as c:
         return _j(c.get("/user/" + quote(username, safe=""), params={"with_password": "1"} if with_password else None))
 
-def create(key, product=None):
+def create(key, product=None, wait=60):
     data = {"idempotency_key": key}
     if product:
         data["product"] = str(product)
-    with _c() as c:
+    t = httpx.Timeout(wait, connect=5.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
         return _j(c.post("/create", json=data))
 
-def renew(username, key):
-    with _c() as c:
-        return _j(c.post("/renew", json={"username": username, "ref_id": key}))
+def renew(username, key, product=None, wait=60):
+    data = {"username": username, "ref_id": key}
+    if product:
+        data["product"] = str(product)
+    t = httpx.Timeout(wait, connect=5.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
+        return _j(c.post("/renew", json=data))
 
 def op(op_id):
     with _c() as c:

@@ -1,0 +1,82 @@
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast" id="manual-sale">
+<div class="hd">
+<div>
+<p class="eyebrow">پنل اصلی</p>
+<h1>فروش و تمدید دستی</h1>
+</div>
+{{ h("ساخت و تمدید از موجودی کیف‌پول خود پنل انجام می‌شود، نه از پرداخت مشتری. بدون زدن تأیید، هیچ خریدی ثبت نمی‌شود. تازه کردن صفحه خرید را تکرار نمی‌کند.") }}
+</div>
+</header>
+{% if shop_error %}<div class="card err">{{ shop_error }}</div>{% endif %}
+{% if result %}
+<section class="card {{ 'err' if not result.ok }}">
+<div class="hd"><h2>{% if result.ok %}انجام شد{% elif result.status == 'pending' %}در حال انجام{% else %}انجام نشد{% endif %}</h2></div>
+{% if result_text %}<p>{{ result_text }}</p>{% endif %}
+{% if result.ok %}
+<div class="credbox">
+{% if result.username %}<div class="credline"><span>نام کاربری</span><b dir="ltr">{{ result.username }}</b><button type="button" class="ghost" data-copy="{{ result.username }}">کپی</button></div>{% endif %}
+{% if result.password %}<div class="credline"><span>رمز</span><b dir="ltr">{{ result.password }}</b><button type="button" class="ghost" data-copy="{{ result.password }}">کپی</button></div>{% endif %}
+{% if result.expire_at_jalali or result.expire_at %}<div class="credline"><span>انقضا</span><b dir="ltr">{{ result.expire_at_jalali or result.expire_at }}</b></div>{% endif %}
+{% if result.service_id %}<div class="credline"><span>شناسه سرویس</span><b dir="ltr">{{ result.service_id }}</b></div>{% endif %}
+</div>
+{% elif result.status == 'pending' %}
+<p class="hint" data-poll="5">صفحه خودش نتیجه را می‌گیرد. دوباره دکمه را نزنید.</p>
+{% endif %}
+</section>
+{% endif %}
+<div class="salegrid">
+<section class="card">
+<div class="hd"><h2>ساخت کاربر</h2></div>
+<form method="post" action="/admin/manual">
+<input type="hidden" name="action" value="create">
+<input type="hidden" name="idem" value="{{ idem }}">
+<div class="fields">
+<label>پلن
+<select name="product_id" required>
+{% for o in offers %}<option value="{{ o.product_id }}">{{ o.title }} — {{ o.sell_toman }} تومان</option>{% else %}
+<option value="" disabled>پلنی برای فروش روشن نیست</option>{% endfor %}
+</select></label>
+<label class="tick"><input type="checkbox" name="confirm" value="yes">تأیید می‌کنم این خرید از موجودی کیف‌پول پنل انجام شود</label>
+</div>
+<div class="actions"><button type="submit" {% if not offers %}disabled{% endif %}>ساخت کاربر</button></div>
+</form>
+</section>
+<section class="card">
+<div class="hd"><h2>تمدید</h2></div>
+<form method="post" action="/admin/manual">
+<input type="hidden" name="action" value="renew">
+<input type="hidden" name="idem" value="{{ idem }}">
+<div class="fields">
+<label>نام کاربری<input id="renew-user" name="username" dir="ltr" required autocomplete="off"></label>
+<label>پلن، اگر خالی بماند همان پلن فعلی است
+<select name="product_id">
+<option value="">همان پلن فعلی</option>
+{% for o in offers %}<option value="{{ o.product_id }}">{{ o.title }}</option>{% endfor %}
+</select></label>
+<label class="tick"><input type="checkbox" name="confirm" value="yes">تأیید می‌کنم این تمدید از موجودی کیف‌پول پنل انجام شود</label>
+</div>
+<div class="actions"><button type="submit">تمدید</button></div>
+</form>
+</section>
+</div>
+<section class="card">
+<div class="hd"><h2>انتخاب کاربر</h2><span class="pid" id="pick-count">{{ users|length }}</span></div>
+<label class="userfind">جستجو<input id="pick-q" type="search" placeholder="نام کاربری" autocomplete="off"></label>
+<div class="table-wrap"><table id="pick-users">
+<thead><tr>
+<th>شناسه</th><th>نام کاربری</th><th>محصول</th><th>وضعیت</th><th>منقضی</th><th>تاریخ انقضا</th><th></th>
+</tr></thead>
+<tbody>
+{% for u in users %}<tr data-user="{{ u.username or '' }}">
+<td dir="ltr">{{ u.service_id or '—' }}</td>
+<td dir="ltr">{{ u.username or '—' }}</td>
+<td>{{ u.product or '—' }}</td>
+<td>{{ u.status or '—' }}</td>
+<td>{% if u.expired is none %}—{% elif u.expired %}بله{% else %}خیر{% endif %}</td>
+<td dir="ltr">{{ u.expire_at or '—' }}</td>
+<td><button type="button" class="ghost pick" {% if not u.username %}disabled{% endif %}>انتخاب</button></td>
+</tr>{% else %}<tr><td colspan="7">کاربری در فهرست نیست.</td></tr>{% endfor %}
+</tbody></table></div>
+</section>
+{% endblock %}
