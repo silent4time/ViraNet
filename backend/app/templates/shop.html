@@ -7,10 +7,10 @@
 <title>پنل کاربری | ویرانت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/shop.css?v=10">
-<link rel="icon" href="/static/favicon.png?v=2" type="image/png" sizes="64x64">
-<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">
-<link rel="manifest" href="/static/site.webmanifest?v=2">
+<link rel="stylesheet" href="/static/shop.css?v=17">
+<link rel="icon" href="/static/icon-192.png?v=6" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=6">
+<link rel="manifest" href="/static/site.webmanifest?v=4">
 <meta name="theme-color" content="#0a1f38">
 </head>
 <body>
@@ -23,14 +23,14 @@
 <p id="support" class="sup" hidden></p>
 </div></header>
 <section class="hero"><div class="wrap">
-<h1>{{ hero_title }}</h1>
-<p>{{ hero_text }}</p>
+<h1 style="font-size:{{ hero_title_size }}px">{{ hero_title }}</h1>
+<p style="font-size:{{ hero_text_size }}px">{{ hero_text }}</p>
 <div class="trust">{% for point in hero_points %}<span>{{ point }}</span>{% endfor %}</div>
 </div></section>
 <main class="wrap" id="content">
-<p id="notice" class="notice" hidden></p>
+<p id="notice" class="notice" hidden aria-live="polite"></p>
 <section id="stage" class="panel"></section>
 </main>
-<script src="/static/shop.js?v=10" defer></script>
+<script src="/static/shop.js?v=17" defer></script>
 </body>
 </html>

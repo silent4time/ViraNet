@@ -163,7 +163,7 @@ html.dark .card.err{background:#3a1820;color:#ffd5da}
   h1{font-size:36px}
 }
 @media(min-width:1100px){
-  .app{display:grid;grid-template-columns:232px minmax(0,1fr)}
+  .app{display:grid;grid-template-columns:300px minmax(0,1fr)}
   .bar{display:none}
   .side{display:flex;flex-direction:column;gap:4px;background:var(--side);color:var(--sideink);min-height:100vh;padding:18px 12px;position:sticky;top:0}
   .side .word{margin:4px 10px 16px}
@@ -300,3 +300,6 @@ body.gate .card.login-card{
   margin:0;
   flex:0 0 auto;
 }
+
+.sidehead .word{max-width:none;overflow:visible;text-overflow:clip;display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:18px}
+.markv{width:32px;height:32px;flex:none;background:url(/static/admin-logo.webp?v=1) center/contain no-repeat;border-radius:8px}

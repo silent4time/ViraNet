@@ -131,6 +131,7 @@
     armPoll();
     if (!keep) window.scrollTo(0, 0);
     initUsers();
+    initStore();
     return true;
   }
   function softLoad(url, push) {
@@ -418,7 +419,33 @@
     });
     apply();
   }
+  function initStore() {
+    var box = document.getElementById("support-rows");
+    var add = document.getElementById("add-support");
+    if (!box || !add || box.dataset.bound) return;
+    box.dataset.bound = "1";
+    add.addEventListener("click", function () {
+      if (!box.children.length || box.children.length >= 8) return;
+      var row = box.children[0].cloneNode(true);
+      row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
+      var sel = row.querySelector("select");
+      if (sel) sel.selectedIndex = 0;
+      box.appendChild(row);
+    });
+    box.addEventListener("click", function (e) {
+      var rm = e.target.closest("[data-remove]");
+      if (!rm || !box.contains(rm)) return;
+      var row = rm.closest(".srow");
+      if (!row) return;
+      if (box.children.length === 1) {
+        row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
+        return;
+      }
+      row.remove();
+    });
+  }
   initUsers();
+  initStore();
 
   document.addEventListener("input", function (e) {
     var input = e.target;

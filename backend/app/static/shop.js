@@ -21,12 +21,15 @@
   function clear(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
   }
-  function say(text, bad) {
+  var sayTimer = 0;
+  function say(text, bad, fade) {
     var box = document.getElementById("notice");
-    if (!text) { box.hidden = true; box.textContent = ""; return; }
+    clearTimeout(sayTimer);
+    if (!text) { box.hidden = true; box.textContent = ""; box.className = "notice"; return; }
     box.hidden = false;
     box.textContent = text;
     box.className = bad ? "notice err" : "notice";
+    if (fade) sayTimer = setTimeout(function () { say(""); }, 4000);
   }
   function api(path, body) {
     var opt = { credentials: "same-origin", headers: { "x-shop-csrf": data && data.csrf || "" } };
@@ -87,8 +90,8 @@
         return load("panel");
       }).catch(function () { button.disabled = false; err.hidden = false; err.textContent = "ارتباط برقرار نشد"; });
     });
-    box.appendChild(form);
     drawPendingLink(box);
+    box.appendChild(form);
   }
 
   function fact(label, value) {
@@ -98,74 +101,246 @@
     return row;
   }
 
+  function cfgFile(slug, username) {
+    var user = String(username || "").replace(/[^A-Za-z0-9_.-]+/g, "").replace(/^[.-]+|[.-]+$/g, "").slice(0, 40);
+    return "viranet-" + slug + (user ? "-" + user : "");
+  }
+  function osMark(kind) {
+    var paths = {
+      windows: "<path fill='currentColor' d='M3 5.2 10.6 4.2v6.7H3zm8.2-1.1L21 2.6v8.3h-9.8zM3 12.9h7.6v6.8L3 18.7zm8.2.1H21v8.4l-9.8-1.4z'/>",
+      android: "<path fill='currentColor' d='M8 8.2h8a1 1 0 0 1 1 1v6.2a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9.2a1 1 0 0 1 1-1z'/><path fill='currentColor' d='M9.2 8 7.6 5.6M14.8 8l1.6-2.4'/><circle cx='10' cy='11.2' r='.7' fill='currentColor'/><circle cx='14' cy='11.2' r='.7' fill='currentColor'/>",
+      macos: "<rect x='3' y='4' width='18' height='12' rx='1.6' fill='none' stroke='currentColor' stroke-width='1.7'/><path d='M2 19h20' fill='none' stroke='currentColor' stroke-width='1.7' stroke-linecap='round'/>",
+      ios: "<rect x='7' y='2.5' width='10' height='19' rx='2.2' fill='none' stroke='currentColor' stroke-width='1.7'/><path d='M10 5.2h4' fill='none' stroke='currentColor' stroke-width='1.4' stroke-linecap='round'/><circle cx='12' cy='18.2' r='.8' fill='currentColor'/>",
+      linux: "<path fill='currentColor' d='M12 3.2c-1.6 0-2.6 1.3-2.6 2.8 0 .5.1 1 .3 1.4-.8.3-1.5.9-1.9 1.7-.6 1.1-.5 2.4.1 3.4-.2.5-.3 1-.3 1.6 0 1.6 1.1 2.6 2.4 2.6.3 0 .6 0 .8-.1.4.7 1.1 1.2 2 1.2h.4c.9 0 1.6-.5 2-1.2.2.1.5.1.8.1 1.3 0 2.4-1 2.4-2.6 0-.6-.1-1.1-.3-1.6.6-1 .7-2.3.1-3.4-.4-.8-1.1-1.4-1.9-1.7.2-.4.3-.9.3-1.4 0-1.5-1-2.8-2.6-2.8z'/><circle cx='10.2' cy='6.3' r='.55' fill='#fff'/><circle cx='13.8' cy='6.3' r='.55' fill='#fff'/>",
+      vpn: "<path fill='currentColor' d='M12 3 5 6v5.2c0 4.2 2.9 7.2 7 8.8 4.1-1.6 7-4.6 7-8.8V6z'/><path fill='#fff' d='M12 8.2a2 2 0 0 0-2 2v.6h-.4v3.2h4.8v-3.2H14v-.6a2 2 0 0 0-2-2zm0 1.2a.8.8 0 0 1 .8.8v.6h-1.6v-.6a.8.8 0 0 1 .8-.8z'/>"
+    };
+    return "<span class='mark'>" + "<svg viewBox='0 0 24 24' aria-hidden='true'>" + (paths[kind] || paths.vpn) + "</svg></span>";
+  }
+  function appButton(href, kind, title, sub) {
+    var a = el("<a class='appbtn' target='_blank' rel='noopener'></a>");
+    a.href = href;
+    if (kind === "vira") {
+      a.insertAdjacentHTML("beforeend", "<span class='mark'><img src='/static/logo.webp' alt=''></span>");
+    } else {
+      a.insertAdjacentHTML("beforeend", osMark(kind));
+    }
+    var txt = el("<span class='btxt'><b></b><small></small></span>");
+    txt.querySelector("b").textContent = title;
+    txt.querySelector("small").textContent = sub;
+    a.appendChild(txt);
+    return a;
+  }
+  function openConfig(slug, username) {
+    var file = cfgFile(slug, username) + ".ovpn";
+    var token = (data && data.cfg_token) || "";
+    var httpsUrl = location.origin + "/shop/ovpn/" + encodeURIComponent(token) + "/" + encodeURIComponent(file);
+    var ua = navigator.userAgent || "";
+    if (/Android/i.test(ua)) {
+      location.href = "intent://import-profile/" + httpsUrl + "#Intent;scheme=openvpn;package=net.openvpn.openvpn;S.browser_fallback_url=" + encodeURIComponent(httpsUrl) + ";end";
+      return;
+    }
+    var deep = "openvpn://import-profile/" + httpsUrl;
+    var timer = setTimeout(function () {
+      if (document.visibilityState === "visible") location.href = httpsUrl;
+    }, 1400);
+    function onHide() {
+      if (document.visibilityState === "hidden") {
+        clearTimeout(timer);
+        document.removeEventListener("visibilitychange", onHide);
+      }
+    }
+    document.addEventListener("visibilitychange", onHide);
+    location.href = deep;
+  }
+
+
+  function daysLeft(user) {
+    var n = Number(user && user.remaining_days);
+    return isFinite(n) ? Math.round(n) : null;
+  }
+  function dayPhrase(user) {
+    var n = daysLeft(user);
+    if (user.expired || (n !== null && n < 0)) {
+      if (n === null) return "منقضی شده";
+      return fa(Math.abs(n)) + " روز پیش منقضی شد";
+    }
+    if (n === null) return "";
+    if (n === 0) return "امروز آخرین روز است";
+    return fa(n) + " روز مانده";
+  }
+  function statusKind(user) {
+    var n = daysLeft(user);
+    if (user.expired || (n !== null && n < 0)) return "bad";
+    if (n !== null && n <= 3) return "warn";
+    return "ok";
+  }
+  function logoutSvg() {
+    return "<svg viewBox='0 0 24 24' aria-hidden='true'><path d='M10 6V4.5A1.5 1.5 0 0 1 11.5 3H19v18h-7.5A1.5 1.5 0 0 1 10 19.5V18' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round'/><path d='M4 12h11M12 8l4 4-4 4' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+  }
+  function syncLogout() {
+    var wrap = document.querySelector(".hd .wrap");
+    var old = document.getElementById("shop-logout");
+    if (old) old.remove();
+    var user = account();
+    if (!wrap || !user) return;
+    var btn = el("<button type='button' id='shop-logout' class='outbtn'>خروج از سیستم</button>");
+    btn.addEventListener("click", function () {
+      api("/shop/logout", { username: user.username }).then(function () { cart = []; say(""); load("home"); });
+    });
+    wrap.appendChild(btn);
+  }
+  function syncRenewBar(user) {
+    var old = document.getElementById("renewbar");
+    if (old) old.remove();
+    if (!user || !user.expired) return;
+    var bar = el("<div id='renewbar' class='renewbar'><button type='button' class='pri'></button></div>");
+    var button = bar.querySelector("button");
+    button.textContent = user.renew_plan_id ? ("تمدید " + money(user.renew_price)) : "تمدید";
+    button.disabled = !user.renew_plan_id || busy || !data.orders_open;
+    button.addEventListener("click", function () { renewNow(user); });
+    document.body.appendChild(bar);
+  }
+  function serverTitle(slug) {
+    var n = String(slug || "").replace(/^s/i, "");
+    return "سرور " + fa(n);
+  }
+  function thisOs() {
+    var ua = navigator.userAgent || "";
+    if (/Android/i.test(ua)) return "android";
+    if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
+    if (/Mac OS X|Macintosh/i.test(ua)) return "macos";
+    if (/Windows/i.test(ua)) return "windows";
+    if (/Linux/i.test(ua)) return "linux";
+    return "";
+  }
+
   function drawPanel() {
     var box = document.getElementById("stage");
     clear(box);
     var user = account();
     if (!user) { drawHome(); return; }
+    var kind = statusKind(user);
+    var left = daysLeft(user);
 
-    var card = el("<article class='card account gate'><div class='row'><h2>پنل کاربری</h2><button type='button' class='tiny'>خروج</button></div><div class='facts'></div></article>");
+    if (user.expired || (left !== null && left < 0)) {
+      var gone = left === null ? "" : fa(Math.abs(left));
+      var bad = el("<p class='banner bad' role='status'></p>");
+      bad.textContent = gone ? ("اکانت شما " + gone + " روز پیش منقضی شد") : "اکانت شما منقضی شده است";
+      box.appendChild(bad);
+    } else if (left !== null && left <= 3) {
+      var warn = el("<p class='banner warn' role='status'></p>");
+      warn.textContent = left === 0 ? "اکانت شما امروز منقضی می‌شود" : ("اکانت شما تا " + fa(left) + " روز دیگر منقضی می‌شود");
+      box.appendChild(warn);
+    }
+    drawPendingLink(box);
+
+    var card = el("<article class='card account'><h2>مشخصات کاربری</h2><div class='facts'></div></article>");
     var facts = card.querySelector(".facts");
     facts.appendChild(fact("نام کاربری", user.username));
     if (user.product) facts.appendChild(fact("سرویس", user.product));
-    if (user.expire_at_jalali) facts.appendChild(fact("انقضا", user.expire_at_jalali));
-    if (user.remaining_days !== null && user.remaining_days !== undefined && user.remaining_days !== "") {
-      facts.appendChild(fact("روز مانده", fa(user.remaining_days)));
+    var phrase = dayPhrase(user);
+    var state = el("<div class='fact'><span>وضعیت</span><span class='statline'><b class='pill'></b></span></div>");
+    var pill = state.querySelector(".pill");
+    pill.textContent = kind === "bad" ? "منقضی" : (kind === "warn" ? "نزدیک انقضا" : "فعال");
+    pill.classList.add(kind === "bad" ? "bad" : (kind === "warn" ? "warn" : "ok"));
+    if (phrase) {
+      var beside = document.createElement("em");
+      beside.className = "daybeside";
+      beside.textContent = phrase;
+      state.querySelector(".statline").appendChild(beside);
     }
-    facts.appendChild(fact("وضعیت", user.expired ? "منقضی" : (user.status || "فعال")));
-    card.querySelector(".tiny").addEventListener("click", function () {
-      api("/shop/logout", { username: user.username }).then(function () { cart = []; load("home"); });
-    });
-    box.appendChild(card);
-
-    var soft = el("<section class='card'><h2>نرم‌افزارها</h2><div class='soft-links'></div></section>");
-    var links = soft.querySelector(".soft-links");
-    if (data.app_download) {
-      var dl = el("<a class='ghost dl' target='_blank' rel='noopener'></a>");
-      dl.href = data.app_download;
-      dl.textContent = data.app_version ? ("دانلود ویرانت " + fa(data.app_version)) : "دانلود نرم‌افزار ویرانت";
-      links.appendChild(dl);
+    facts.appendChild(state);
+    if (user.expire_at_jalali) facts.appendChild(fact("تاریخ انقضا", user.expire_at_jalali));
+    if (kind !== "bad" && left !== null && left >= 0) {
+      var pct = Math.max(0, Math.min(100, Math.round((left / 30) * 100)));
+      var meter = el("<div class='meter' role='progressbar' aria-valuemin='0' aria-valuemax='30'></div>");
+      meter.setAttribute("aria-valuenow", String(Math.max(0, Math.min(30, left))));
+      meter.setAttribute("aria-label", phrase);
+      var fill = document.createElement("span");
+      fill.style.width = pct + "%";
+      meter.appendChild(fill);
+      card.appendChild(meter);
     }
-    var ovpnLinks = data.openvpn_links || [
-      {label: "OpenVPN ویندوز/مک", url: "https://openvpn.net/client/"},
-      {label: "OpenVPN اندروید", url: "https://play.google.com/store/apps/details?id=net.openvpn.openvpn"},
-      {label: "OpenVPN آیفون", url: "https://apps.apple.com/us/app/openvpn-connect/id590379981"},
-      {label: "OpenVPN لینوکس", url: "https://openvpn.net/connect-docs/linux-clients/"}
-    ];
-    ovpnLinks.forEach(function (item) {
-      var a = el("<a class='ghost dl' target='_blank' rel='noopener'></a>");
-      a.href = item.url;
-      a.textContent = item.label;
-      links.appendChild(a);
+    var storedMail = "";
+    try { storedMail = localStorage.getItem("vn-mail:" + String(user.username || "").toLowerCase()) || ""; } catch (err) {}
+    if (!emailDraft && storedMail) emailDraft = storedMail;
+    var renewRow = el("<div class='renewrow'><label><span class='maillabel'></span><input name='shop_email' type='email' dir='ltr' autocomplete='email' placeholder='name@example.com'></label><button type='button' class='ghost savemail'>ثبت</button><button type='button' class='pri'></button></div>");
+    var mailLabel = renewRow.querySelector(".maillabel");
+    var mailInput = renewRow.querySelector("input");
+    var saveMail = renewRow.querySelector(".savemail");
+    mailInput.value = emailDraft;
+    function paintMail() {
+      var known = !!(storedMail && mailInput.value.trim() === storedMail);
+      mailLabel.textContent = known ? "ایمیل" : "ایمیل خود را ثبت کنید";
+      saveMail.hidden = known;
+    }
+    paintMail();
+    mailInput.addEventListener("input", function (e) { emailDraft = e.target.value; paintMail(); });
+    saveMail.addEventListener("click", function () {
+      var email = mailInput.value.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { say("ایمیل معتبر وارد کنید.", true); return; }
+      emailDraft = email;
+      storedMail = email;
+      try { localStorage.setItem("vn-mail:" + String(user.username || "").toLowerCase(), email); } catch (err) {}
+      paintMail();
+      say("ایمیل ثبت شد.");
     });
-    box.appendChild(soft);
-
-    var configs = el("<section class='card'><h2>کانفیگ‌های آماده</h2><p class='muted'>این لینک‌ها فقط تا زمان باز بودن این صفحه یا خروج معتبر هستند و با بستن صفحه پاک می‌شوند. یوزر و پسورد داخل خود کانفیگ قرار دارد.</p><div class='config-links'></div></section>");
-    var cbox = configs.querySelector(".config-links");
-    var servers = data.user_servers || ["s1", "s2", "s3", "s4", "s5", "s6", "s7"];
-    servers.forEach(function (slug) {
-      var a = el("<a class='ghost dl' target='_blank' rel='noopener'></a>");
-      a.href = "/shop/config/" + slug + ".ovpn";
-      a.textContent = "دانلود کانفیگ " + slug.toUpperCase();
-      cbox.appendChild(a);
-    });
-    box.appendChild(configs);
-
-    var renewCard = el("<section class='card'><h2>تمدید اکانت</h2><p class='muted'></p><button type='button' class='pri'>تمدید</button><button type='button' class='ghost'>خرید جدید</button></section>");
-    var note = renewCard.querySelector(".muted");
-    note.textContent = user.renew_plan_id ? (user.renew_title + " — " + money(user.renew_price)) : "پلن قابل تمدید برای این اکانت پیدا نشد.";
-    var mail = el("<label>ایمیل<input name='shop_email' type='email' dir='ltr' autocomplete='email' placeholder='name@example.com'></label>");
-    mail.querySelector("input").value = emailDraft;
-    mail.querySelector("input").addEventListener("input", function (e) { emailDraft = e.target.value; });
-    var renew = renewCard.querySelector(".pri");
-    renewCard.insertBefore(mail, renew);
+    var renew = renewRow.querySelector(".pri");
+    renew.textContent = user.renew_plan_id ? ("تمدید " + money(user.renew_price)) : "تمدید";
     renew.disabled = !user.renew_plan_id || busy || !data.orders_open;
     renew.addEventListener("click", function () { renewNow(user); });
-    renewCard.querySelector(".ghost").addEventListener("click", openBuy);
-    box.appendChild(renewCard);
+    card.appendChild(renewRow);
+    card.appendChild(el("<p class='fine'>📅 یک ماهه، 📦 حجم نامحدود، 👤 تک کاربره</p>"));
+    if (!data.orders_open) card.appendChild(el("<p class='err'>پرداخت الان بسته است.</p>"));
+    box.appendChild(card);
 
-    if (!data.orders_open) box.appendChild(el("<p class='err gate'>پرداخت الان بسته است.</p>"));
-    drawPendingLink(box);
+    var vira = el("<section class='card apps'><h2 class='with-ico'><img src='/static/logo.webp' alt='' width='36' height='36'>نرم افزار اختصاصی ویرانت</h2><div class='vira'></div></section>");
+    var vbox = vira.querySelector(".vira");
+    if (data.app_download) {
+      var dl = el("<a class='pri dl' target='_blank' rel='noopener'>دانلود برای اندروید</a>");
+      dl.href = data.app_download;
+      vbox.appendChild(dl);
+    }
+    vbox.appendChild(el("<p class='soon'>نسخه iOS و ویندوز به‌زودی</p>"));
+    box.appendChild(vira);
+
+    var ovpn = el("<section class='card ovpn'><h2 class='with-ico'><img src='/static/openvpn.svg' alt='' width='36' height='36'>OpenVPN</h2><p class='muted'>کلاینت استاندارد برای اتصال با کانفیگ‌ها</p><div class='osgrid'></div></section>");
+    var grid = ovpn.querySelector(".osgrid");
+    var mine = thisOs();
+    (data.openvpn_links || []).forEach(function (item) {
+      if (!item || !item.url) return;
+      var btn = appButton(item.url, item.os || "vpn", item.label || "OpenVPN", "");
+      if (item.os && item.os === mine) btn.classList.add("on");
+      grid.appendChild(btn);
+    });
+    if (grid.childNodes.length) box.appendChild(ovpn);
+
+    var configs = el("<section class='card configs'><h2>کانفیگ‌ها</h2><p class='muted'></p><div class='appbtns'></div></section>");
+    var note = configs.querySelector(".muted");
+    var cbox = configs.querySelector(".appbtns");
+    var servers = data.user_servers || [];
+    var locked = !!(user.expired || (left !== null && left < 0));
+    if (locked) {
+      configs.classList.add("is-off");
+      note.textContent = "برای استفاده از کانفیگ‌ها، اکانت را تمدید کنید";
+    } else {
+      note.textContent = "با زدن هر دکمه، کانفیگ همان سرور در OpenVPN باز می‌شود.";
+    }
+    servers.forEach(function (slug) {
+      var name = cfgFile(slug, user.username);
+      var btn = el("<button type='button' class='appbtn'></button>");
+      btn.insertAdjacentHTML("beforeend", osMark("vpn"));
+      var txt = el("<span class='btxt'><b></b><small dir='ltr'></small></span>");
+      txt.querySelector("b").textContent = serverTitle(slug);
+      txt.querySelector("small").textContent = name;
+      btn.appendChild(txt);
+      btn.title = "باز شدن در OpenVPN";
+      btn.setAttribute("aria-label", serverTitle(slug) + "، باز شدن در OpenVPN");
+      if (locked) btn.disabled = true;
+      else btn.addEventListener("click", function () { openConfig(slug, user.username); });
+      cbox.appendChild(btn);
+    });
+    if (servers.length) box.appendChild(configs);
   }
 
   function renewNow(user) {
@@ -239,10 +414,39 @@
     if (!data.orders_open) box.appendChild(el("<p class='err'>پرداخت الان بسته است.</p>"));
   }
 
+  function askCancel(id) {
+    var old = document.getElementById("confirm");
+    if (old) old.remove();
+    var box = el("<div id='confirm' class='modal' role='dialog' aria-modal='true' aria-label='تأیید لغو فاکتور'><div class='ask'><p>این فاکتور لغو شود؟</p><div class='row'><button type='button' class='pri'>تأیید لغو</button><button type='button' class='ghost'>انصراف</button></div></div></div>");
+    box.querySelector(".pri").addEventListener("click", function () { box.remove(); cancelOrder(id); });
+    box.querySelector(".ghost").addEventListener("click", function () { box.remove(); });
+    box.addEventListener("click", function (e) { if (e.target === box) box.remove(); });
+    document.body.appendChild(box);
+    box.querySelector(".ghost").focus();
+  }
+
+  function cancelOrder(id) {
+    if (busy) return;
+    busy = true;
+    api("/shop/orders/cancel", { id: id }).then(function (j) {
+      busy = false;
+      if (!j.ok) { say(j.error || "فاکتور لغو نشد", true); draw(); return; }
+      data.orders = j.orders || [];
+      say("فاکتور لغو شد.", false, true);
+      draw();
+    }).catch(function () { busy = false; say("ارتباط برقرار نشد", true); draw(); });
+  }
+
   function drawPendingLink(box) {
-    if (!pending()) return;
-    var link = el("<button type='button' class='back'>فاکتور باز را ببینید</button>");
-    link.addEventListener("click", function () { go("bill"); });
+    if (!pending() || !box) return;
+    var open = (data.orders || []).filter(function (o) { return o.status === "pending" || o.status === "processing" || o.status === "paid"; })[0];
+    var link = el("<div class='banner pay' role='status'><span>یک فاکتور باز دارید</span><div class='banner-actions'><button type='button' class='pri'>پرداخت</button></div></div>");
+    link.querySelector(".pri").addEventListener("click", function () { go("bill"); });
+    if (open && open.status === "pending") {
+      var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
+      stop.addEventListener("click", function () { askCancel(open.id); });
+      link.querySelector(".banner-actions").appendChild(stop);
+    }
     box.appendChild(link);
   }
 
@@ -291,6 +495,11 @@
         if (order.username) bits.push("نام کاربری: " + order.username);
         item.querySelector(".muted").textContent = bits.join(" — ");
       }
+      if (order.status === "pending") {
+        var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
+        stop.addEventListener("click", function () { askCancel(order.id); });
+        item.appendChild(stop);
+      }
       box.appendChild(item);
     });
   }
@@ -328,36 +537,35 @@
     }).catch(function () { busy = false; say("ارتباط برقرار نشد", true); draw(); });
   }
 
+  function supportIcon(kind) {
+    var paths = {
+      telegram: "<path fill='#2aa1d8' d='M20.6 5.2 3.9 11.6c-1.1.4-1.1 1.1-.2 1.4l4.3 1.3 1.7 5.2c.2.6.1.8.7.8.4 0 .6-.2.8-.4l2.4-2.3 5 3.7c.9.5 1.6.2 1.8-.9l3.3-15.5c.3-1.3-.5-1.9-1.3-1.5zM8.7 13.8l8.7-5.3c.4-.3.8-.1.5.2l-7.1 6.4-.3 3.2z'/>",
+      whatsapp: "<path fill='#25d366' d='M12 4.2a7.4 7.4 0 0 0-6.4 11.1L4.6 19.4l4.2-1.1A7.4 7.4 0 1 0 12 4.2zm4.3 10.5c-.2.5-1 .9-1.4.9-.4 0-.8.2-2.7-.6-2.3-1-3.7-3.3-3.8-3.5-.1-.2-1-1.3-1-2.5s.6-1.8.8-2c.2-.2.4-.3.6-.3h.4c.1 0 .3 0 .5.4.2.5.6 1.6.7 1.7.1.1.1.3 0 .5-.1.2-.2.3-.3.5l-.4.4c-.1.1-.2.2 0 .4.3.5 1.1 1.7 2.3 2.2.3.1.5.1.7 0l.5-.6c.1-.2.3-.1.5-.1.2.1 1.3.6 1.5.7.2.1.3.2.4.3.1.2 0 .6-.2.9z'/>",
+      instagram: "<rect x='5' y='5' width='14' height='14' rx='4' fill='none' stroke='#e1306c' stroke-width='1.7'/><circle cx='12' cy='12' r='3.2' fill='none' stroke='#e1306c' stroke-width='1.7'/><circle cx='16.4' cy='7.6' r='.8' fill='#e1306c'/>",
+      bale: "<circle cx='12' cy='12' r='8' fill='#4c6ef5'/><path fill='#fff' d='M9.2 8.2h3.2a2.6 2.6 0 0 1 0 5.2H11v2.4H9.2zm1.8 1.5v2.2h1.2a1.1 1.1 0 0 0 0-2.2z'/>",
+      rubika: "<path fill='#7c4dff' d='M12 4.2 19 8.2v7.6L12 19.8 5 15.8V8.2z'/><path fill='#fff' d='M12 8.2 15.2 12 12 15.8 8.8 12z'/>",
+      eitaa: "<path fill='#ef6c00' d='M6 7.2h12a2 2 0 0 1 2 2v5.2a2 2 0 0 1-2 2H11l-3.2 2.4V16.4H6a2 2 0 0 1-2-2V9.2a2 2 0 0 1 2-2z'/>",
+      soroush: "<path fill='#00897b' d='M5 15.5c2.2-3.4 4.2-5.2 7-5.2 1.6 0 2.4.8 3.6.8 1.8 0 3.2-2.2 3.4-2.5' fill='none' stroke='#00897b' stroke-width='1.8' stroke-linecap='round'/><path d='M5 11.2c2.2-3.2 4.4-4.8 7-4.8 1.5 0 2.3.7 3.4.7 1.6 0 2.8-1.8 3.2-2.2' fill='none' stroke='#00897b' stroke-width='1.8' stroke-linecap='round'/>"
+    };
+    return "<svg viewBox='0 0 24 24' aria-hidden='true'>" + (paths[kind] || "<circle cx='12' cy='12' r='7' fill='none' stroke='currentColor' stroke-width='1.7'/><path d='M10 12h4M12 10v4' stroke='currentColor' stroke-width='1.6' stroke-linecap='round'/>") + "</svg>";
+  }
   function drawSupport() {
     var sup = document.getElementById("support");
     clear(sup);
     var links = (data.support_links || []).filter(function (row) { return row && /^https:\/\//.test(row.url || ""); });
-    var note = (data.support_text || "").trim();
-    if (!links.length && !note) { sup.hidden = true; return; }
+    if (!links.length) { sup.hidden = true; return; }
     sup.hidden = false;
-    if (links.length === 1 && !note) {
-      var one = document.createElement("a");
-      one.className = "suplink";
-      one.href = links[0].url;
-      one.target = "_blank";
-      one.rel = "noopener";
-      one.textContent = links[0].label || "پشتیبانی";
-      sup.appendChild(one);
-      return;
-    }
     var btn = el("<button type='button' class='suplink' aria-expanded='false'>پشتیبانی</button>");
     var menu = el("<div class='supmenu' hidden></div>");
-    if (note && !/^https?:\/\//.test(note)) {
-      var p = el("<p class='muted'></p>");
-      p.textContent = note;
-      menu.appendChild(p);
-    }
     links.forEach(function (row) {
       var a = document.createElement("a");
       a.href = row.url;
       a.target = "_blank";
       a.rel = "noopener";
-      a.textContent = row.label || "پشتیبانی";
+      a.insertAdjacentHTML("beforeend", supportIcon(row.kind));
+      var name = document.createElement("span");
+      name.textContent = row.label || "پشتیبانی";
+      a.appendChild(name);
       menu.appendChild(a);
     });
     btn.addEventListener("click", function (e) {
@@ -385,6 +593,9 @@
     document.getElementById("brand").textContent = data.app_name || "ویرانت";
     document.title = "پنل کاربری | " + (data.app_name || "ویرانت");
     document.body.dataset.screen = screen;
+    document.body.classList.toggle("is-expired", !!(account() && account().expired));
+    syncLogout();
+    syncRenewBar(screen === "panel" || screen === "renew" ? account() : null);
     drawSupport();
     if (screen === "buy") drawBuy();
     else if (screen === "bill") drawBill();
@@ -406,11 +617,14 @@
 
   window.addEventListener("pagehide", function () {
     var user = account();
-    if (user && navigator.sendBeacon) {
-      navigator.sendBeacon("/shop/logout", JSON.stringify({ username: user.username }));
+    var token = data && data.cfg_token;
+    if (user && token && navigator.sendBeacon) {
+      navigator.sendBeacon("/shop/bye/" + encodeURIComponent(token));
     }
   });
 
+  var notice = document.getElementById("notice");
+  if (notice && !notice.hasAttribute("aria-live")) notice.setAttribute("aria-live", "polite");
   load();
   setInterval(function () {
     if (!data || screen !== "bill" || !pending()) return;

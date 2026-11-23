@@ -15,14 +15,16 @@
 </section>
 <section class="card"><div class="hd"><h2>نوشته‌های صفحهٔ اول</h2>{{ h("همین متن‌ها بالای فرم ورود دیده می‌شوند. عنوان تا ۹۰ حرف، توضیح تا ۲۴۰ حرف و هر برچسب تا ۴۰ حرف. برچسب خالی نشان داده نمی‌شود.") }}</div>
 <div class="fields">
-<label>عنوان<input name="shop_hero_title" value="{{ s.shop_hero_title }}" maxlength="90" required></label>
-<label>توضیح<textarea name="shop_hero_text" maxlength="240">{{ s.shop_hero_text }}</textarea></label>
+<label>خط اول<input name="shop_hero_title" value="{{ s.shop_hero_title }}" maxlength="90" required></label>
+<label>سایز فونت خط اول<input name="shop_hero_title_size" type="number" min="18" max="48" value="{{ s.shop_hero_title_size }}"></label>
+<label>خط دوم<textarea name="shop_hero_text" maxlength="240">{{ s.shop_hero_text }}</textarea></label>
+<label>سایز فونت خط دوم<input name="shop_hero_text_size" type="number" min="13" max="28" value="{{ s.shop_hero_text_size }}"></label>
 <label>برچسب اول<input name="shop_point" value="{{ s.shop_points[0] if s.shop_points|length > 0 else '' }}" maxlength="40"></label>
 <label>برچسب دوم<input name="shop_point" value="{{ s.shop_points[1] if s.shop_points|length > 1 else '' }}" maxlength="40"></label>
 <label>برچسب سوم<input name="shop_point" value="{{ s.shop_points[2] if s.shop_points|length > 2 else '' }}" maxlength="40"></label>
 </div>
 </section>
-<section class="card"><div class="hd"><h2>پشتیبانی</h2>{{ h("دکمهٔ بالای صفحهٔ خرید همین لینک‌ها را باز می‌کند. برای تلگرام، بله، اینستاگرام، روبیکا، ایتا و سروش می‌توانید @نام بگذارید. برای واتساپ شماره را با صفر اول بنویسید. حداکثر هشت مورد. توضیح کوتاه، اگر لینک نباشد، داخل همان دکمه نشان داده می‌شود.") }}</div>
+<section class="card"><div class="hd"><h2>پشتیبانی</h2>{{ h("چند شبکه را می‌توانید با دکمهٔ افزودن پلتفرم ثبت کنید. روی صفحهٔ خرید، دکمهٔ پشتیبانی فهرست همین‌ها را با نام و آیکن نشان می‌دهد و هر کدام پیام‌رسان خودش را باز می‌کند. حداکثر هشت مورد.") }}</div>
 <div class="fields">
 <label class="wide">توضیح کوتاه<textarea name="support_text" maxlength="300">{{ s.support_text }}</textarea></label>
 </div>
@@ -44,38 +46,10 @@
 </div>
 {% endif %}
 </div>
-<div class="actions" style="margin-top:14px"><button type="button" class="ghost" id="add-support">افزودن شبکه</button></div>
+<div class="actions" style="margin-top:14px"><button type="button" class="ghost" id="add-support">افزودن پلتفرم</button></div>
 </section>
 </form>
 <div class="actions">
 <button type="submit" form="store">ذخیره تنظیمات</button>
 </div>
-<script>
-(function () {
-  var box = document.getElementById("support-rows");
-  var add = document.getElementById("add-support");
-  if (!box || !add) return;
-  function bind(row) {
-    var rm = row.querySelector("[data-remove]");
-    if (!rm) return;
-    rm.onclick = function () {
-      if (box.children.length === 1) {
-        row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
-        return;
-      }
-      row.remove();
-    };
-  }
-  Array.prototype.forEach.call(box.children, bind);
-  add.onclick = function () {
-    if (box.children.length >= 8) return;
-    var row = box.children[0].cloneNode(true);
-    row.querySelectorAll("input").forEach(function (i) { i.value = ""; });
-    var sel = row.querySelector("select");
-    if (sel) sel.value = "telegram";
-    box.appendChild(row);
-    bind(row);
-  };
-})();
-</script>
 {% endblock %}
