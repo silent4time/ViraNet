@@ -27,8 +27,8 @@
 <td dir="ltr">{{ u.service_id or '—' }}</td>
 <td dir="ltr">{{ u.username or '—' }}</td>
 <td class="mailcell"><span class="eml" dir="ltr">{{ u.email or '' }}</span>
-<form method="post" action="/admin/users/email"><input name="username" type="hidden" value="{{ u.username }}"><input name="email" type="email" dir="ltr" maxlength="254" value="{{ u.email or '' }}" autocomplete="off" spellcheck="false" placeholder="name@example.com"><button type="submit">ذخیره</button></form>
-<form method="post" action="/admin/users/mail"><input name="username" type="hidden" value="{{ u.username }}"><button type="submit" {% if not u.email %}disabled{% endif %}>ارسال اطلاعات به ایمیل</button></form>
+<form method="post" action="/admin/users/email"><input name="username" type="hidden" value="{{ u.username }}"><input name="email" type="email" dir="ltr" maxlength="254" value="{{ u.email or '' }}" autocomplete="off" spellcheck="false" placeholder="name@example.com"><span class="tip" data-tip="ذخیره"><button type="submit" class="iconbtn" aria-label="ذخیره"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3"/><path d="M8 21v-7h8v7"/></svg></button></span></form>
+<form method="post" action="/admin/users/mail"><input name="username" type="hidden" value="{{ u.username }}"><span class="tip" data-tip="ارسال اطلاعات به ایمیل"><button type="submit" class="iconbtn" aria-label="ارسال اطلاعات به ایمیل" {% if not u.email %}disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7z"/></svg></button></span></form>
 </td>
 <td>{{ u.product or '—' }}</td>
 <td>{{ u.status or '—' }}</td>
