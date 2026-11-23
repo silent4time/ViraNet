@@ -5,7 +5,7 @@
 <p class="eyebrow">پنل اصلی</p>
 <h1>فروش و تمدید دستی</h1>
 </div>
-{{ h("ساخت و تمدید از موجودی کیف‌پول خود پنل انجام می‌شود، نه از پرداخت مشتری. بدون زدن تأیید، هیچ خریدی ثبت نمی‌شود. تازه کردن صفحه خرید را تکرار نمی‌کند.") }}
+{{ h("ساخت و تمدید از موجودی کیف‌پول خود پنل انجام می‌شود، نه از پرداخت مشتری. تمدید فقط روی پلن فعلی همان کاربر است و پلن عوض نمی‌شود. بدون زدن تأیید، هیچ خریدی ثبت نمی‌شود. تازه کردن صفحه خرید را تکرار نمی‌کند.") }}
 </div>
 </header>
 {% if shop_error %}<div class="card err">{{ shop_error }}</div>{% endif %}
@@ -37,7 +37,7 @@
 {% for o in offers %}<option value="{{ o.product_id }}">{{ o.title }} — {{ o.sell_toman }} تومان</option>{% else %}
 <option value="" disabled>پلنی برای فروش روشن نیست</option>{% endfor %}
 </select></label>
-<label class="tick"><input type="checkbox" name="confirm" value="yes">تأیید می‌کنم این خرید از موجودی کیف‌پول پنل انجام شود</label>
+<label class="tick"><input type="checkbox" name="confirm" value="yes"><span>تأیید می‌کنم این خرید از موجودی کیف‌پول پنل انجام شود</span></label>
 </div>
 <div class="actions"><button type="submit" {% if not offers %}disabled{% endif %}>ساخت کاربر</button></div>
 </form>
@@ -49,12 +49,7 @@
 <input type="hidden" name="idem" value="{{ idem }}">
 <div class="fields">
 <label>نام کاربری<input id="renew-user" name="username" dir="ltr" required autocomplete="off"></label>
-<label>پلن، اگر خالی بماند همان پلن فعلی است
-<select name="product_id">
-<option value="">همان پلن فعلی</option>
-{% for o in offers %}<option value="{{ o.product_id }}">{{ o.title }}</option>{% endfor %}
-</select></label>
-<label class="tick"><input type="checkbox" name="confirm" value="yes">تأیید می‌کنم این تمدید از موجودی کیف‌پول پنل انجام شود</label>
+<label class="tick"><input type="checkbox" name="confirm" value="yes"><span>تأیید می‌کنم این تمدید از موجودی کیف‌پول پنل انجام شود</span></label>
 </div>
 <div class="actions"><button type="submit">تمدید</button></div>
 </form>

@@ -317,8 +317,23 @@ main:has(#users){width:auto;max-width:none;margin-inline:0}
 #users{width:100%;min-width:1180px}
 #users th,#users td{white-space:nowrap}
 main:has(#manual-sale){width:auto;max-width:none;margin-inline:0}
-.salegrid{display:grid;gap:16px}
+input[type=checkbox]{
+  appearance:auto;-webkit-appearance:auto;
+  width:20px;min-width:20px;max-width:20px;
+  height:20px;min-height:20px;max-height:20px;
+  padding:0;margin:0;flex:0 0 20px;
+  border:0;border-radius:4px;background:transparent;box-shadow:none;
+  accent-color:var(--accent)
+}
+label.tick{flex-direction:row;direction:rtl;align-items:center;justify-content:flex-start;gap:10px;min-height:0;color:var(--ink);font-size:15px;line-height:1.6;cursor:pointer}
+label.tick span{flex:1;min-width:0;text-align:right}
+.salegrid{display:grid;gap:16px;align-items:stretch}
 @media(min-width:900px){.salegrid{grid-template-columns:1fr 1fr}}
+.salegrid>.card{display:flex;flex-direction:column;margin:0}
+.salegrid>.card>form{display:flex;flex-direction:column;flex:1;min-width:0}
+.salegrid .fields{flex:1}
+.salegrid .actions{margin-top:auto}
+.salegrid .actions button{width:100%;min-width:0}
 .credbox{margin-top:8px;display:flex;flex-direction:column;gap:8px}
 .credline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .credline b{font-size:16px}
