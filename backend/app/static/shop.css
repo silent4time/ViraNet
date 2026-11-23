@@ -238,3 +238,6 @@ button.tiny{min-height:44px;padding:0 12px;background:var(--soft);color:var(--tx
   .plans{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.copy{margin:8px auto 20px;text-align:center}
+.copy p{margin:0;color:var(--mu);font-size:13px;line-height:1.7}
+body.is-expired .copy{margin-bottom:96px}

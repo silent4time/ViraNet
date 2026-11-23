@@ -36,7 +36,7 @@ a{color:var(--accent)}
 .bar a.on,.side nav a.on{background:#e2b56a2b;color:#f8e7c4}
 .word{color:var(--sideink);text-decoration:none;font-weight:700;font-size:20px;letter-spacing:-.02em;margin-inline-end:auto;max-width:11rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar nav ~ .word{margin-inline-end:0}
-main{padding:18px 14px 108px;outline:none;min-width:0;overflow-x:clip}
+main{padding:18px 14px 24px;outline:none;min-width:0;overflow-x:clip}
 .mast{margin:2px 0 16px}
 .hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .hd h1,.hd h2,.hd h3,h1,h2,h3{margin:0}
@@ -303,8 +303,9 @@ body.gate main{
   min-height:100vh;min-height:100dvh;
   width:100%;max-width:none;margin:0;
   padding:24px 16px;
-  display:flex;align-items:center;justify-content:center;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
 }
+body.gate .copy{margin:0;padding:0}
 body.gate .card.login-card{
   width:min(420px,100%);
   margin:0;
@@ -338,3 +339,9 @@ label.tick span{flex:1;min-width:0;text-align:right}
 .credline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .credline b{font-size:16px}
 #pick-users th,#pick-users td{white-space:nowrap}
+.copy{margin:18px 0 0;padding:0 0 calc(88px + env(safe-area-inset-bottom));text-align:center}
+.copy p{margin:0;color:var(--muted);font-size:13px;line-height:1.7}
+body.gate .copy{margin:0;padding:0 16px 18px}
+@media(min-width:720px){
+  .copy{padding-bottom:8px}
+}
