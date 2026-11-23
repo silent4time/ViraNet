@@ -65,6 +65,15 @@ def sync_services():
                       headers={"Authorization": f"Bearer {token()}"}) as c:
         return _j(c.post("/services/sync"))
 
+def user_email(username):
+    with _c() as c:
+        return _j(c.get("/services/email/" + quote(str(username or ""), safe="")))
+
+def set_user_email(username, email, require_known=False):
+    with _c() as c:
+        return _j(c.post("/services/email", json={
+            "username": username, "email": email, "require_known": bool(require_known)}))
+
 def health():
     with _c() as c:
         return _j(c.get("/health"))

@@ -367,7 +367,12 @@
       var saved = parseInt(localStorage.getItem("vira_user_size"), 10);
       if ([10, 20, 50, 100].indexOf(saved) >= 0) { size = saved; if (sizeEl) sizeEl.value = String(saved); }
     } catch (e) {}
-    function cell(row, i) { return (row.cells[i].textContent || "").replace(/\s+/g, " ").trim(); }
+    function cell(row, i) {
+      var td = row.cells[i];
+      var box = td.querySelector("input[type=email]");
+      var text = box ? box.value : (td.textContent || "");
+      return text.replace(/\s+/g, " ").trim();
+    }
     function matched() { return rows.filter(function (row) { return row.dataset.hit !== "0"; }); }
     function apply() {
       var term = (q.value || "").trim().toLowerCase();

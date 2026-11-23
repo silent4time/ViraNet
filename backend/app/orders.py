@@ -110,6 +110,13 @@ def approve(oid):
 
 def remember_email(oid, email):
     _set(oid, customer_email=email)
+    row = db.q("SELECT username FROM orders WHERE id=?", (oid,), one=True)
+    user = str((row or {}).get("username") or "").strip()
+    if user and email:
+        try:
+            gateway.set_user_email(user, email)
+        except Exception:
+            pass
 
 
 def maybe_mail(o):
@@ -119,6 +126,12 @@ def maybe_mail(o):
     if not to:
         return
     view = public(o)
+    user = str(view.get("username") or "").strip()
+    if user:
+        try:
+            gateway.set_user_email(user, to)
+        except Exception:
+            pass
     lines = ["پلن: " + str(view.get("plan") or "")]
     if view.get("username"):
         lines.append("نام کاربری: " + str(view["username"]))
@@ -172,6 +185,53 @@ def _mail_extras(o=None):
         "app_name": str(db.get("app_name") or "").strip() or "ویرانت",
         "client_links": profiles.client_app_urls(),
     }
+
+
+def send_account_info(username, password, product_id, product_title, email):
+    """Same letter as a finished purchase: plan, username, password and .ovpn files."""
+    to = str(email or "").strip()
+    user = str(username or "").strip()
+    secret = str(password or "")
+    if not to or not user or not secret.strip():
+        return False
+    if "\n" in user or "\r" in user or "\n" in secret or "\r" in secret:
+        return False
+    fake = {
+        "id": 0,
+        "status": "done",
+        "kind": "new",
+        "amount": 0,
+        "product": str(product_id or ""),
+        "plan_title": str(product_title or ""),
+        "username": user,
+        "result": json.dumps({"username": user, "password": secret}, ensure_ascii=False),
+    }
+    view = public(fake)
+    files = profiles.order_attachments(fake)
+    extras = _mail_extras(fake)
+    html = mail_template.render(
+        kind="new",
+        plan=view.get("plan") or "",
+        username=user,
+        password=secret,
+        server_files=files,
+        **extras,
+    )
+    lines = ["پلن: " + str(view.get("plan") or "")]
+    lines.append("نام کاربری: " + user)
+    lines.append("رمز: " + secret)
+    lines.append(mail_template.validity_note())
+    lines.extend(mail_template.plain_links(
+        download_url=extras.get("download_url") or "",
+        app_version=extras.get("app_version") or "",
+        client_links=extras.get("client_links") or {},
+        server_files=files,
+    ))
+    lines.append("")
+    lines.append(mail_template.APP_LOGIN_NOTE)
+    attachments = [{"filename": f["filename"], "content": f["content"],
+                    "content_type": f["content_type"]} for f in files]
+    return mailer.send(to, "اطلاعات اکانت ویرانت", "\n".join(lines), html=html, attachments=attachments)
 
 
 def reject(oid):

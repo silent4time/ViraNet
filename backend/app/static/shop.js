@@ -237,6 +237,12 @@
     var card = el("<article class='card account'><h2>مشخصات کاربری</h2><div class='facts'></div></article>");
     var facts = card.querySelector(".facts");
     facts.appendChild(fact("نام کاربری", user.username));
+    if (user.email) {
+      emailDraft = user.email;
+      var mailFact = fact("ایمیل کاربر", user.email);
+      mailFact.querySelector("b").setAttribute("dir", "ltr");
+      facts.appendChild(mailFact);
+    }
     if (user.product) facts.appendChild(fact("سرویس", user.product));
     var phrase = dayPhrase(user);
     var state = el("<div class='fact'><span>وضعیت</span><span class='statline'><b class='pill'></b></span></div>");
@@ -261,30 +267,29 @@
       meter.appendChild(fill);
       card.appendChild(meter);
     }
-    var storedMail = "";
-    try { storedMail = localStorage.getItem("vn-mail:" + String(user.username || "").toLowerCase()) || ""; } catch (err) {}
-    if (!emailDraft && storedMail) emailDraft = storedMail;
-    var renewRow = el("<div class='renewrow'><label><span class='maillabel'></span><input name='shop_email' type='email' dir='ltr' autocomplete='email' placeholder='name@example.com'></label><button type='button' class='ghost savemail'>ثبت</button><button type='button' class='pri'></button></div>");
-    var mailLabel = renewRow.querySelector(".maillabel");
-    var mailInput = renewRow.querySelector("input");
-    var saveMail = renewRow.querySelector(".savemail");
-    mailInput.value = emailDraft;
-    function paintMail() {
-      var known = !!(storedMail && mailInput.value.trim() === storedMail);
-      mailLabel.textContent = known ? "ایمیل" : "ایمیل خود را ثبت کنید";
-      saveMail.hidden = known;
+    var renewRow = el("<div class='renewrow'><button type='button' class='pri'></button></div>");
+    if (!user.email) {
+      var mailBox = el("<label><span class='maillabel'>ایمیل خود را ثبت کنید</span><input name='shop_email' type='email' dir='ltr' autocomplete='email' placeholder='name@example.com'></label>");
+      var saveMail = el("<button type='button' class='ghost savemail'>ثبت</button>");
+      renewRow.insertBefore(saveMail, renewRow.firstChild);
+      renewRow.insertBefore(mailBox, renewRow.firstChild);
+      var mailInput = mailBox.querySelector("input");
+      mailInput.value = emailDraft && emailDraft !== user.email ? emailDraft : "";
+      mailInput.addEventListener("input", function (e) { emailDraft = e.target.value; });
+      saveMail.addEventListener("click", function () {
+        var email = mailInput.value.trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { say("ایمیل معتبر وارد کنید.", true); return; }
+        saveMail.disabled = true;
+        api("/shop/email", { email: email }).then(function (j) {
+          saveMail.disabled = false;
+          if (!j.ok) { say(j.error || "ثبت ایمیل ممکن نشد.", true); return; }
+          user.email = j.email || email;
+          emailDraft = user.email;
+          say("ایمیل ثبت شد.");
+          draw();
+        }).catch(function () { saveMail.disabled = false; say("ارتباط برقرار نشد", true); });
+      });
     }
-    paintMail();
-    mailInput.addEventListener("input", function (e) { emailDraft = e.target.value; paintMail(); });
-    saveMail.addEventListener("click", function () {
-      var email = mailInput.value.trim();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { say("ایمیل معتبر وارد کنید.", true); return; }
-      emailDraft = email;
-      storedMail = email;
-      try { localStorage.setItem("vn-mail:" + String(user.username || "").toLowerCase(), email); } catch (err) {}
-      paintMail();
-      say("ایمیل ثبت شد.");
-    });
     var renew = renewRow.querySelector(".pri");
     renew.textContent = user.renew_plan_id ? ("تمدید " + money(user.renew_price)) : "تمدید";
     renew.disabled = !user.renew_plan_id || busy || !data.orders_open;

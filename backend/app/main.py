@@ -619,6 +619,7 @@ def shop_data(req: Request):
         account["renew_plan_id"] = plan["id"] if plan else None
         account["renew_title"] = plan["title"] if plan else ""
         account["renew_price"] = int(plan.get("renew_toman") or 0) if plan else 0
+        account["email"] = _shop_email(account.get("username") or "")
     sale_plans = [p for p in plans if p.get("kind") in ("new", "both") and int(p.get("price_toman") or 0) > 0]
     # Temporary config servers for logged-in user
     user_servers = []
@@ -687,11 +688,57 @@ async def shop_login(req: Request):
         return JSONResponse({"ok": False, "error": e.msg}, status_code=e.status,
                             headers={"Retry-After": str(e.retry)} if e.retry else None)
     account = _shop_account_public(info)
+    account["email"] = _shop_email(account["username"])
     # Store password only for the duration of the panel session so configs can be injected on the fly.
     # Cleared on logout. Session cookie is signed and HTTPS-only.
     account["_pw"] = password
     req.session["shop_accounts"] = [account]
     return {"ok": True}
+
+def _clean_mail(raw):
+    email = str(raw or "").strip().lower()
+    if not email:
+        return ""
+    if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}", email) or len(email) > 254:
+        return None
+    return email
+
+def _shop_email(username):
+    try:
+        body = gateway.user_email(username)
+    except Exception:
+        return ""
+    if isinstance(body, dict) and body.get("ok"):
+        return str(body.get("email") or "")
+    return ""
+
+@app.post("/shop/email")
+async def shop_save_email(req: Request):
+    _need_shop_host(req)
+    if not _shop_csrf_ok(req):
+        return JSONResponse({"ok": False, "error": "نشست منقضی شده. صفحه را تازه کنید."}, status_code=403)
+    accounts = _shop_accounts(req)
+    if not accounts:
+        return JSONResponse({"ok": False, "error": "اول وارد شوید."}, status_code=401)
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    email = _clean_mail((body or {}).get("email"))
+    if not email:
+        return JSONResponse({"ok": False, "error": "ایمیل معتبر وارد کنید."}, status_code=400)
+    user = accounts[0].get("username") or ""
+    if _shop_email(user):
+        return JSONResponse({"ok": False, "error": "ایمیل این کاربر قبلاً ثبت شده است."}, status_code=409)
+    try:
+        saved = gateway.set_user_email(user, email)
+    except Exception:
+        saved = {}
+    if not isinstance(saved, dict) or not saved.get("ok"):
+        return JSONResponse({"ok": False, "error": "ثبت ایمیل ممکن نشد."}, status_code=502)
+    accounts[0]["email"] = email
+    req.session["shop_accounts"] = accounts
+    return {"ok": True, "email": email}
 
 @app.post("/shop/logout")
 async def shop_logout(req: Request):
@@ -1263,7 +1310,7 @@ async def api_offer_delete(req: Request):
         return _api_fail(err, 502)
     return {"ok": True}
 
-_USER_FIELDS = ("service_id", "username", "product", "status", "expired", "expire_at", "created_at")
+_USER_FIELDS = ("service_id", "username", "product", "status", "expired", "expire_at", "created_at", "email")
 
 def _public_users(rows):
     out = []
@@ -1333,6 +1380,56 @@ def users_sync(req: Request):
     if not isinstance(body, dict) or not body.get("ok"):
         return redir("/admin/users", "به‌روزرسانی فهرست کاربران ممکن نشد.")
     return redir("/admin/users", "فهرست کاربران به‌روز شد.")
+
+@app.post("/admin/users/email")
+async def users_email_save(req: Request):
+    need(req)
+    form = await req.form()
+    username = str(form.get("username") or "").strip()
+    if not re.fullmatch(login.USER_RE, username):
+        return redir("/admin/users", "نام کاربری نامعتبر است.")
+    email = _clean_mail(form.get("email"))
+    if email is None:
+        return redir("/admin/users", "ایمیل معتبر وارد کنید.")
+    try:
+        body = gateway.set_user_email(username, email, require_known=True)
+    except Exception:
+        body = {}
+    if not isinstance(body, dict) or not body.get("ok"):
+        if isinstance(body, dict) and body.get("code") == "not_found":
+            return redir("/admin/users", "این کاربر پیدا نشد.")
+        return redir("/admin/users", "ذخیرهٔ ایمیل ممکن نشد.")
+    return redir("/admin/users", "ایمیل ذخیره شد." if email else "ایمیل پاک شد.")
+
+@app.post("/admin/users/mail")
+async def users_mail_send(req: Request):
+    need(req)
+    form = await req.form()
+    username = str(form.get("username") or "").strip()
+    if not re.fullmatch(login.USER_RE, username):
+        return redir("/admin/users", "نام کاربری نامعتبر است.")
+    try:
+        info = gateway.user(username, with_password=True)
+    except Exception:
+        info = {}
+    if not isinstance(info, dict) or not info.get("ok") or not info.get("username"):
+        return redir("/admin/users", "خواندن اطلاعات کاربر ممکن نشد.")
+    try:
+        stored = gateway.user_email(info.get("username") or username)
+    except Exception:
+        stored = {}
+    email = str((stored or {}).get("email") or "").strip()
+    if not email:
+        return redir("/admin/users", "برای این کاربر ایمیلی ثبت نشده است.")
+    password = str(info.get("password") or "")
+    if not password.strip():
+        return redir("/admin/users", "رمز این کاربر از پنل خوانده نشد.")
+    pid = info.get("product_id")
+    if isinstance(pid, list):
+        pid = pid[0] if len(pid) == 1 else ""
+    ok = orders.send_account_info(info.get("username") or username, password, str(pid or ""),
+                                  str(info.get("product") or ""), email)
+    return redir("/admin/users", "اطلاعات به ایمیل کاربر فرستاده شد." if ok else "فرستادن ایمیل ممکن نشد.")
 
 
 def _jalali(ts):
