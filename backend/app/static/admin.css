@@ -210,9 +210,9 @@ td.mailcell{width:1%;white-space:nowrap}
 .mailbtn{width:40px;min-width:40px;max-width:40px;height:40px;min-height:40px;max-height:40px;padding:0;flex:0 0 40px;box-sizing:border-box;background:var(--side);color:var(--gold-2);border:0;border-radius:12px;display:inline-flex;align-items:center;justify-content:center}
 .mailbtn svg{width:18px;height:18px;display:block;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .mailbtn:disabled{opacity:.4;cursor:not-allowed}
-.tip{position:relative;display:inline-flex}
-.tip::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#171410;color:#f8f1e6;font-size:12px;font-weight:700;line-height:1.4;padding:6px 10px;border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;z-index:6;box-shadow:0 8px 20px #0003}
-.tip:hover::after,.tip:focus-within::after{opacity:1}
+.mailtip{position:relative;display:inline-flex;width:auto;padding:0;background:transparent;border:0;box-shadow:none}
+.mailtip::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#171410;color:#f8f1e6;font-size:12px;font-weight:700;line-height:1.4;padding:6px 10px;border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;z-index:6;box-shadow:0 8px 20px #0003}
+.mailtip:hover::after,.mailtip:focus-within::after{opacity:1}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px}
 .pager-size{flex-direction:row;align-items:center;width:auto;max-width:none;gap:8px;color:var(--ink)}
 .pager-size select{width:88px;height:40px}

@@ -28,8 +28,8 @@
 <td dir="ltr">{{ u.username or '—' }}</td>
 <td class="mailcell"><span class="eml" dir="ltr">{{ u.email or '' }}</span>
 <div class="mailrow">
-<form method="post" action="/admin/users/email"><input name="email" type="email" dir="ltr" maxlength="254" value="{{ u.email or '' }}" autocomplete="off" spellcheck="false" placeholder="name@example.com"><span class="tip" data-tip="ذخیره"><button type="submit" class="mailbtn" name="username" value="{{ u.username }}" aria-label="ذخیره"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3"/><path d="M8 21v-7h8v7"/></svg></button></span></form>
-<form method="post" action="/admin/users/mail"><span class="tip" data-tip="ارسال اطلاعات به ایمیل"><button type="submit" class="mailbtn" name="username" value="{{ u.username }}" aria-label="ارسال اطلاعات به ایمیل" {% if not u.email %}disabled{% endif %}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7z"/></svg></button></span></form>
+<form method="post" action="/admin/users/email"><input name="email" type="email" dir="ltr" maxlength="254" value="{{ u.email or '' }}" autocomplete="off" spellcheck="false" placeholder="name@example.com"><span class="mailtip" data-tip="ذخیره"><button type="submit" class="mailbtn" name="username" value="{{ u.username }}" aria-label="ذخیره"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3"/><path d="M8 21v-7h8v7"/></svg></button></span></form>
+<form method="post" action="/admin/users/mail"><span class="mailtip" data-tip="ارسال اطلاعات به ایمیل"><button type="submit" class="mailbtn" name="username" value="{{ u.username }}" aria-label="ارسال اطلاعات به ایمیل" {% if not u.email %}disabled{% endif %}><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4 18-7z"/></svg></button></span></form>
 </div>
 </td>
 <td>{{ u.product or '—' }}</td>
