@@ -101,10 +101,20 @@
   }
   function markNav(url) {
     var path = new URL(url, location.href).pathname;
-    document.querySelectorAll(".side nav a, .bar nav a, .dock a").forEach(function (a) {
+    document.querySelectorAll(".side nav a, .bar nav a").forEach(function (a) {
       var p = new URL(a.getAttribute("href"), location.href).pathname;
       a.classList.toggle("on", p === path);
     });
+  }
+  function setNav(open) {
+    document.body.classList.toggle("nav-open", open);
+    var btn = document.querySelector(".menubtn");
+    var scrim = document.querySelector(".scrim");
+    if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (scrim) {
+      if (open) scrim.removeAttribute("hidden");
+      else scrim.setAttribute("hidden", "");
+    }
   }
   function armPoll() {
     clearTimeout(pollT);
@@ -128,6 +138,7 @@
     cur.innerHTML = next.innerHTML;
     if (doc.title) document.title = doc.title;
     markNav(url);
+    setNav(false);
     armPoll();
     if (!keep) window.scrollTo(0, 0);
     initUsers();
@@ -158,6 +169,16 @@
   }
 
   document.addEventListener("click", function (e) {
+    if (e.target.closest(".menubtn")) {
+      setNav(!document.body.classList.contains("nav-open"));
+      e.preventDefault();
+      return;
+    }
+    if (e.target.closest(".navclose") || e.target.closest(".scrim")) {
+      setNav(false);
+      e.preventDefault();
+      return;
+    }
     var hlp = e.target.closest(".hlp");
     if (hlp) {
       if (skipClick) { skipClick = false; e.preventDefault(); return; }
@@ -306,6 +327,7 @@
     if (url.origin !== location.origin || !url.pathname.startsWith("/admin")) return;
     if (hardPath(url.pathname) || appFile(url.pathname)) return;
     if (!document.querySelector(".app")) return;
+    if (a.closest(".side")) setNav(false);
     e.preventDefault();
     softLoad(url.pathname + url.search, true);
   });
@@ -558,6 +580,12 @@
       });
   }, true);
 
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") setNav(false);
+  });
+  window.addEventListener("resize", function () {
+    if (window.matchMedia("(min-width:1100px)").matches) setNav(false);
+  });
   window.addEventListener("popstate", function () {
     if (!document.querySelector(".app")) return;
     softLoad(location.pathname + location.search, false);

@@ -5,7 +5,7 @@
 <title>{{ s.panel_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=31">
+<link rel="stylesheet" href="/static/admin.css?v=32">
 <link rel="icon" href="/static/admin-icon-192.png?v=1" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/admin-apple-touch-icon.png?v=1">
 </head><body{% if request.url.path.startswith('/admin/login') %} class="gate"{% endif %}>
@@ -19,8 +19,8 @@
 {% set path = request.url.path %}
 {% set signed = request.session.get('admin') and not path.startswith('/admin/login') %}
 {% if signed %}<div class="app">
-<aside class="side">
-<div class="sidehead"><a class="word" href="/admin"><span class="markv" aria-hidden="true"></span><span>{{ s.panel_name }}</span></a><div class="sideacts">{{ theme_btn() }}{{ out_btn() }}</div></div>
+<aside class="side" id="side">
+<div class="sidehead"><a class="word" href="/admin"><span class="markv" aria-hidden="true"></span><span>{{ s.panel_name }}</span></a><div class="sideacts"><button type="button" class="iconbtn navclose" aria-label="بستن منو"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg></button>{{ theme_btn() }}{{ out_btn() }}</div></div>
 <nav aria-label="ناوبری کناری">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
 <a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
@@ -34,7 +34,9 @@
 <a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
 </nav>
 </aside>
+<div class="scrim" hidden></div>
 <header class="bar">
+<button type="button" class="iconbtn menubtn" aria-label="منو" aria-expanded="false" aria-controls="side"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 <a class="word" href="/admin">{{ s.panel_name }}</a>
 <nav aria-label="ناوبری بالا">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
@@ -53,19 +55,7 @@
 {% endif %}
 <main id="content" tabindex="-1">{% if msg %}<div class="msg {{ 'err' if 'نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}
 <footer class="copy"><p><span dir="ltr">© 2026 Viranet</span> — تمامی حقوق محفوظ است</p></footer></main>
-{% if signed %}
-<nav class="dock" aria-label="ناوبری">
-<a href="/admin" class="{{ 'on' if path=='/admin' }}">میز</a>
-<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت</a>
-<a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
-<a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">خرید</a>
-<a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربر</a>
-<a href="/admin/manual" class="{{ 'on' if path=='/admin/manual' }}">فروش</a>
-<a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرور</a>
-<a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
-<a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
-<a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
-</nav></div>{% endif %}
+{% if signed %}</div>{% endif %}
 <div class="toast" id="toast" role="status"></div>
-<script src="/static/admin.js?v=16" defer></script>
+<script src="/static/admin.js?v=17" defer></script>
 </body></html>
