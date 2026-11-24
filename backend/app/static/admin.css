@@ -357,6 +357,8 @@ body.gate .copy{margin:0;padding:0 16px 18px}
   }
   body.nav-open .side{transform:none}
   body.nav-open{overflow:hidden}
+  .side nav{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%}
+  .side nav a{display:flex;width:100%;box-sizing:border-box;border-radius:12px;padding:12px 14px;justify-content:flex-start;white-space:normal;text-align:right}
   .scrim{position:fixed;inset:0;background:#00000073;z-index:40}
   body.nav-open .scrim{display:block}
   .scrim[hidden]{display:none}
