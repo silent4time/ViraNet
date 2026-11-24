@@ -29,7 +29,7 @@
 <section class="card">
 <div class="hd"><h2>ساخت کاربر</h2></div>
 <form method="post" action="/admin/manual">
-<input type="hidden" name="action" value="create">
+<input type="hidden" name="sale" value="create">
 <input type="hidden" name="idem" value="{{ idem }}">
 <div class="fields">
 <label>پلن
@@ -45,7 +45,7 @@
 <section class="card">
 <div class="hd"><h2>تمدید</h2></div>
 <form method="post" action="/admin/manual">
-<input type="hidden" name="action" value="renew">
+<input type="hidden" name="sale" value="renew">
 <input type="hidden" name="idem" value="{{ idem }}">
 <div class="fields">
 <label>نام کاربری<input id="renew-user" name="username" dir="ltr" required autocomplete="off"></label>

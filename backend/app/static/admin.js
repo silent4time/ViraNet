@@ -116,13 +116,13 @@
   function swap(html, url, keep) {
     var doc = new DOMParser().parseFromString(html, "text/html");
     var path = new URL(url, location.href).pathname;
-    if (path === "/admin/login" || (!doc.querySelector(".app") && document.querySelector(".app"))) {
+    if (path === "/admin/login") {
       location.href = url;
       return false;
     }
     var next = doc.querySelector("#content");
     var cur = document.getElementById("content");
-    if (!next || !cur) { location.href = url; return false; }
+    if (!doc.querySelector(".app") || !next || !cur) return false;
     pageGen += 1;
     closeTip();
     cur.innerHTML = next.innerHTML;
@@ -516,11 +516,12 @@
     var ask = form.getAttribute("data-confirm");
     if (ask && !window.confirm(ask)) { ev.preventDefault(); return; }
     ev.preventDefault();
-    var action = new URL(form.action, location.href);
+    var actionUrl = form.getAttribute("action") || location.pathname;
+    var action = new URL(actionUrl, location.href);
     var buttons = form.querySelectorAll("button");
     buttons.forEach(function (b) { b.disabled = true; });
     document.documentElement.classList.add("busy");
-    fetch(form.action, {
+    fetch(action.href, {
       method: "POST",
       body: new FormData(form),
       credentials: "same-origin",
@@ -534,6 +535,7 @@
       }
       return r.text().then(function (html) {
         if (swap(html, r.url)) history.pushState({}, "", r.url);
+        else viraToast("انجام نشد");
       });
     }).catch(function () { viraToast("ارسال نشد"); })
       .then(function () {

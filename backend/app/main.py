@@ -1492,7 +1492,7 @@ def manual_page(req: Request):
 async def manual_post(req: Request):
     need(req)
     form = await req.form()
-    action = str(form.get("action") or "")
+    action = str(form.get("sale") or form.get("action") or "")
     if form.get("confirm") != "yes":
         return redir("/admin/manual", "اول تأیید خرج شدن موجودی کیف‌پول را بزنید.")
     key = str(form.get("idem") or "").strip()
