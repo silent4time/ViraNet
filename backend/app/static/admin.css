@@ -79,7 +79,7 @@ label.tick{flex-direction:row;align-items:center;gap:8px;min-height:32px;color:v
 .money input{font-weight:700}
 .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .seg button,button,a.btn{background:var(--side);color:var(--gold-2);border:1px solid transparent;border-radius:12px;height:44px;min-height:44px;padding:0 14px;cursor:pointer;width:auto;max-width:100%;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:700}
-button:hover,a.btn:hover{filter:brightness(1.08)}
+button:disabled{opacity:.45;cursor:not-allowed;filter:none}
 .seg button{width:100%;padding:0 6px;background:var(--field);color:var(--ink);border:1px solid var(--line);font-weight:400}
 .seg button.on{background:var(--side);color:var(--gold-2);border-color:var(--side);font-weight:700}
 button.r{background:var(--danger);color:#fff;border-color:transparent}
@@ -333,8 +333,11 @@ label.tick span{flex:1;min-width:0;text-align:right}
 .salegrid>.card{display:flex;flex-direction:column;margin:0}
 .salegrid>.card>form{display:flex;flex-direction:column;flex:1;min-width:0}
 .salegrid .fields{flex:1}
-.salegrid .actions{margin-top:16px}
+.salegrid .actions{margin-top:16px;flex-direction:column;align-items:stretch}
 .salegrid .actions button{width:100%;min-width:0}
+.salegrid .waitnote{display:flex;align-items:center;gap:8px;margin:0;color:var(--muted);font-size:13px;font-weight:600;line-height:1.7}
+.salegrid .spin{width:14px;height:14px;border-radius:50%;border:2px solid #00000022;border-top-color:var(--accent);animation:spin .7s linear infinite;flex:0 0 auto}
+@keyframes spin{to{transform:rotate(360deg)}}
 .credbox{margin-top:8px;display:flex;flex-direction:column;gap:8px}
 .credline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .credline b{font-size:16px}

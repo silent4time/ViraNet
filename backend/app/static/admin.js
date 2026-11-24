@@ -515,11 +515,21 @@
     if (!(form instanceof HTMLFormElement)) return;
     var ask = form.getAttribute("data-confirm");
     if (ask && !window.confirm(ask)) { ev.preventDefault(); return; }
+    if (form.dataset.busy === "1") { ev.preventDefault(); return; }
     ev.preventDefault();
     var actionUrl = form.getAttribute("action") || location.pathname;
     var action = new URL(actionUrl, location.href);
+    var manual = action.pathname === "/admin/manual";
     var buttons = form.querySelectorAll("button");
+    form.dataset.busy = "1";
     buttons.forEach(function (b) { b.disabled = true; });
+    if (manual && !form.querySelector(".waitnote")) {
+      var note = document.createElement("p");
+      note.className = "waitnote";
+      note.setAttribute("role", "status");
+      note.innerHTML = "<span class=\"spin\" aria-hidden=\"true\"></span>منتظر باشید. تا نمایش مشخصات حساب، این دکمه خاموش است.";
+      (form.querySelector(".actions") || form).appendChild(note);
+    }
     document.documentElement.classList.add("busy");
     fetch(action.href, {
       method: "POST",
@@ -540,6 +550,10 @@
     }).catch(function () { viraToast("ارسال نشد"); })
       .then(function () {
         document.documentElement.classList.remove("busy");
+        if (!form.isConnected || form.querySelector("[data-poll]")) return;
+        form.dataset.busy = "";
+        var gone = form.querySelector(".waitnote");
+        if (gone) gone.remove();
         buttons.forEach(function (b) { b.disabled = false; });
       });
   }, true);

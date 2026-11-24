@@ -21,7 +21,7 @@
 {% if result.service_id %}<div class="credline"><span>شناسه سرویس</span><b dir="ltr">{{ result.service_id }}</b></div>{% endif %}
 </div>
 {% elif result.status == 'pending' %}
-<p class="hint" data-poll="5">صفحه خودش نتیجه را می‌گیرد. دوباره دکمه را نزنید.</p>
+<p class="hint">کار روی پنل هنوز تمام نشده است.</p>
 {% endif %}
 </section>
 {% endif %}
@@ -39,7 +39,9 @@
 </select></label>
 <label class="tick"><input type="checkbox" name="confirm" value="yes"><span>تأیید می‌کنم این خرید از موجودی کیف‌پول پنل انجام شود</span></label>
 </div>
-<div class="actions"><button type="submit" {% if not offers %}disabled{% endif %}>ساخت کاربر</button></div>
+<div class="actions"><button type="submit" {% if not offers or pending_sale in ('create', 'both') %}disabled{% endif %}>ساخت کاربر</button>
+{% if pending_sale in ('create', 'both') %}<p class="waitnote" data-poll="3"><span class="spin" aria-hidden="true"></span>منتظر باشید. تا نمایش مشخصات حساب، این دکمه خاموش است.</p>{% endif %}
+</div>
 </form>
 </section>
 <section class="card">
@@ -51,7 +53,9 @@
 <label>نام کاربری<input id="renew-user" name="username" dir="ltr" required autocomplete="off"></label>
 <label class="tick"><input type="checkbox" name="confirm" value="yes"><span>تأیید می‌کنم این تمدید از موجودی کیف‌پول پنل انجام شود</span></label>
 </div>
-<div class="actions"><button type="submit">تمدید</button></div>
+<div class="actions"><button type="submit" {% if pending_sale in ('renew', 'both') %}disabled{% endif %}>تمدید</button>
+{% if pending_sale in ('renew', 'both') %}<p class="waitnote" data-poll="3"><span class="spin" aria-hidden="true"></span>منتظر باشید. تا نمایش مشخصات حساب، این دکمه خاموش است.</p>{% endif %}
+</div>
 </form>
 </section>
 </div>

@@ -1484,8 +1484,14 @@ def manual_page(req: Request):
             result = {"ok": False, "code": "panel_unreachable", "error": "درگاه پاسخ نداد."}
         if not isinstance(result, dict):
             result = {"ok": False, "code": "panel_unreachable"}
+    sale = str(req.query_params.get("sale") or "")
+    if sale not in ("create", "renew"):
+        sale = ""
+    if isinstance(result, dict) and str(result.get("status") or "") == "pending" and not sale:
+        sale = "both"
     return render(req, "manual.html", offers=offers, users=_manual_users(), shop_error=err,
                   result=result, result_text=_manual_text(result) if result else "",
+                  pending_sale=sale if isinstance(result, dict) and str(result.get("status") or "") == "pending" else "",
                   idem=secrets.token_hex(8))
 
 @app.post("/admin/manual")
@@ -1516,7 +1522,7 @@ async def manual_post(req: Request):
     except Exception:
         return redir("/admin/manual", "درگاه پاسخ نداد.")
     if isinstance(body, dict) and str(body.get("op_id") or "").isdigit():
-        return RedirectResponse("/admin/manual?op=" + str(int(body["op_id"])), 303)
+        return RedirectResponse("/admin/manual?op=" + str(int(body["op_id"])) + "&sale=" + quote(action), 303)
     return redir("/admin/manual", _manual_text(body) or "انجام نشد.")
 
 
