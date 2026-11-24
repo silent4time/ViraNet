@@ -348,6 +348,10 @@ body.gate .copy{margin:0;padding:0 16px 18px}
   .bar nav{display:none}
   .bar .word{margin-inline-end:auto}
   .navclose{display:inline-flex}
+  .side [data-theme],.side .logout{display:none}
+  .sidehead{min-width:0}
+  .sidehead .word{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis}
+  body.nav-open .bar .sideacts{visibility:hidden}
   .side{
     display:flex;flex-direction:column;position:fixed;z-index:50;
     inset-block:0;inset-inline-start:0;width:min(300px,86vw);height:100dvh;
