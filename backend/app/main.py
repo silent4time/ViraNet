@@ -1,7 +1,7 @@
 import hashlib, hmac, json, os, secrets, time, re, pathlib, threading
 from urllib.parse import quote, urlparse, urlunparse
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -984,8 +984,11 @@ def ensure_csrf(req):
 def render(req, name, **kw):
     # Do not call updater.status() here. It opens GitHub when the cache is cold, and the
     # value was not shown on these pages. /admin/about checks on purpose.
+    # The session pill is only on signed pages. Login must not wait on the gateway.
+    panel = _panel_view() if admin_ok(req) else {"session": "", "fa": "", "cls": ""}
     return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"),
-                                          "csrf": ensure_csrf(req), "banks": IRAN_BANKS, **kw})
+                                          "csrf": ensure_csrf(req), "banks": IRAN_BANKS,
+                                          "panel_fa": panel["fa"], "panel_cls": panel["cls"], **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -1043,10 +1046,207 @@ def dash(req: Request):
     need(req)
     shop, shop_error = _load_shop()
     o = db.q("SELECT * FROM orders ORDER BY id DESC LIMIT 30")
+    brief = _ops_bundle(limit=8)
     return render(req, "desk.html", shop=shop, shop_error=shop_error, orders=_order_rows(o), fa=orders.STATUS_FA,
-                  sales_on=orders.enabled())
+                  sales_on=orders.enabled(), brief=brief, ops=_ops_rows(brief))
 
 _shop_cache = {"t": 0.0, "shop": None, "err": None}
+_panel_cache = {"t": 0.0, "view": None}
+_SESSION_FA = {
+    "ok": "نشست فعال",
+    "logged_out": "نشست خارج‌شده",
+    "wrong_credentials": "رمز پنل نادرست",
+    "captcha_failed": "کپچا ناموفق",
+    "unknown": "نشست نامعلوم",
+}
+_OP_STATUS_FA = {
+    "success": "موفق", "failed": "ناموفق", "pending": "در حال انجام",
+    "needs_review": "نیاز به بررسی", "resolved": "بررسی‌شده",
+}
+_OP_KIND_FA = {"create": "ساخت", "renew": "تمدید"}
+
+def _panel_view():
+    now = time.monotonic()
+    if _panel_cache["view"] and now - _panel_cache["t"] < 20:
+        return _panel_cache["view"]
+    view = {"session": "", "fa": "درگاه قطع", "cls": "bad"}
+    try:
+        if gateway.url() and gateway.token():
+            body = gateway.health()
+            if isinstance(body, dict) and body.get("ok"):
+                sess = str(body.get("session") or "unknown")
+                # Same colours as NV Panel: only a rejected login or captcha is red.
+                # logged_out and unknown stay amber. A dead gateway stays red.
+                if sess == "ok":
+                    cls = "done"
+                elif sess in ("wrong_credentials", "captcha_failed"):
+                    cls = "bad"
+                else:
+                    cls = "mid"
+                view = {"session": sess, "fa": _SESSION_FA.get(sess, "نشست نامعلوم"), "cls": cls}
+    except Exception:
+        pass
+    _panel_cache.update(t=now, view=view)
+    return view
+
+_OP_PARAM_KEYS = ("username", "product_id", "product")
+_OP_RESULT_KEYS = ("username", "order_id", "service_id", "expire_at", "expire_at_jalali", "order_status")
+
+def _ops_bundle(status="", limit=30):
+    empty = {"ops": [], "counts": {}, "error": "درگاه پاسخ نداد.", "balance_toman": None,
+             "balance_at": None, "login_blocked": False}
+    if not gateway.url() or not gateway.token():
+        empty["error"] = "اتصال درگاه تنظیم نشده."
+        return empty
+    try:
+        body = gateway.ops(status or None, limit)
+    except Exception:
+        return empty
+    if not isinstance(body, dict) or not body.get("ok"):
+        empty["error"] = _manual_text(body) or "فهرست عملیات نیامد."
+        return empty
+    body["error"] = ""
+    return body
+
+def _ops_rows(body):
+    rows = []
+    for o in (body or {}).get("ops") or []:
+        if not isinstance(o, dict):
+            continue
+        params = o.get("params") if isinstance(o.get("params"), dict) else {}
+        result = o.get("result") if isinstance(o.get("result"), dict) else {}
+        item = dict(o)
+        item["when"] = _jalali(o.get("created_at"))
+        item["kind_fa"] = _OP_KIND_FA.get(o.get("kind"), o.get("kind") or "")
+        item["status_fa"] = _OP_STATUS_FA.get(o.get("status"), o.get("status") or "")
+        item["params"] = {k: params.get(k) for k in _OP_PARAM_KEYS if params.get(k) not in (None, "")}
+        item["result_lines"] = [(k, result.get(k)) for k in _OP_RESULT_KEYS if result.get(k) not in (None, "")]
+        item["stage"] = o.get("stage") or ""
+        item["note"] = o.get("resolved_note") or ""
+        item["can_recheck"] = bool(o.get("can_recheck")) and o.get("status") == "needs_review"
+        rows.append(item)
+    return rows
+
+def _tool_text(body):
+    extra = {
+        "not_found": "این نام کاربری در پنل پیدا نشد.",
+        "ambiguous": "بیش از یک سرویس با این نام پیدا شد.",
+        "username_required": "نام کاربری را بنویسید.",
+        "captcha_rejected": "کپچا پذیرفته نشد.",
+        "timeout": "پنل در زمان مقرر پاسخ نداد.",
+        "recheck_failed": "بررسی دوباره ممکن نشد.",
+        "nothing_to_recheck": "این مورد سفارش قابل بررسی ندارد.",
+    }
+    if not isinstance(body, dict):
+        return "پاسخ درگاه نامفهوم بود."
+    code = str(body.get("code") or "")
+    return extra.get(code) or _manual_text(body) or str(body.get("error") or "")
+
+@app.get("/admin/ops", response_class=HTMLResponse)
+def ops_page(req: Request):
+    need(req)
+    status = str(req.query_params.get("status") or "")
+    if status not in ("", "needs_review", "failed", "success", "pending", "resolved"):
+        status = ""
+    brief = _ops_bundle(status, 80)
+    return render(req, "ops.html", brief=brief, ops=_ops_rows(brief), filt=status)
+
+@app.post("/admin/ops/{op_id}/recheck")
+async def ops_recheck(req: Request, op_id: int):
+    need(req)
+    form = await req.form()
+    back = str(form.get("back") or "")
+    if back not in ("needs_review", "failed", "success", "pending", "resolved"):
+        back = ""
+    dest = "/admin/ops" + (("?status=" + quote(back)) if back else "")
+    _panel_cache["t"] = 0
+    try:
+        body = gateway.recheck(op_id)
+    except Exception:
+        return redir(dest, "درگاه پاسخ نداد.")
+    if isinstance(body, dict) and body.get("ok"):
+        state = str(body.get("order_status") or "نامعلوم")
+        if body.get("status") == "success":
+            return redir(dest, "سفارش «" + state + "» است و عملیات موفق شد.")
+        return redir(dest, "سفارش هنوز «" + state + "» است. چیزی دوباره خریده نشد.")
+    return redir(dest, _tool_text(body) or "بررسی دوباره انجام نشد.")
+
+@app.get("/admin/tools", response_class=HTMLResponse)
+def tools_page(req: Request):
+    need(req)
+    has_captcha = False
+    try:
+        code, _ = gateway.captcha_image()
+        has_captcha = code == 200
+    except Exception:
+        has_captcha = False
+    return render(req, "tools.html", has_captcha=has_captcha)
+
+@app.get("/admin/tools/captcha.jpg")
+def tools_captcha(req: Request):
+    need(req)
+    try:
+        code, content = gateway.captcha_image()
+    except Exception:
+        raise HTTPException(404)
+    if code != 200 or not content:
+        raise HTTPException(404)
+    return Response(content, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+@app.post("/admin/tools")
+async def tools_post(req: Request):
+    need(req)
+    form = await req.form()
+    action = str(form.get("do") or "")
+    _panel_cache["t"] = 0
+    try:
+        if action == "lookup":
+            user = str(form.get("username") or "").strip()
+            if not re.fullmatch(login.USER_RE, user):
+                return redir("/admin/tools", "نام کاربری نامعتبر است.")
+            body = gateway.panel_tool("lookup", {"username": user})
+            if isinstance(body, dict) and body.get("ok"):
+                bits = [body.get("username") or user, body.get("product") or "", body.get("status") or ""]
+                if body.get("service_id"):
+                    bits.append("سرویس " + str(body.get("service_id")))
+                bits.append("انقضا " + str(body.get("expire_at") or "—"))
+                return redir("/admin/tools", "پیدا شد: " + " — ".join(str(x) for x in bits if x))
+        elif action == "test":
+            body = gateway.panel_tool("test")
+            if isinstance(body, dict) and "session" in body:
+                word = _SESSION_FA.get(str(body.get("session") or ""), "نشست نامعلوم")
+                if body.get("ok"):
+                    return redir("/admin/tools", "ورود برقرار است. نشست: " + word)
+                return redir("/admin/tools", "ورود برقرار نیست. نشست: " + word)
+        elif action == "login":
+            body = gateway.panel_tool("login")
+            if isinstance(body, dict) and body.get("ok"):
+                word = _SESSION_FA.get(str(body.get("session") or ""), "نشست نامعلوم")
+                if body.get("session") == "ok":
+                    return redir("/admin/tools", "ورود دوباره انجام شد. نشست: " + word)
+                return redir("/admin/tools", "ورود دوباره نشست را فعال نکرد. نشست: " + word)
+        elif action == "balance":
+            body = gateway.panel_tool("balance")
+            if isinstance(body, dict) and body.get("ok"):
+                bal = body.get("balance_toman")
+                shown = f"{int(bal):,}" if isinstance(bal, (int, float)) else "نامعلوم"
+                return redir("/admin/tools", "موجودی کیف‌پول: " + shown + " تومان")
+        elif action == "captcha_load":
+            body = gateway.panel_tool("captcha_load", wait=70)
+            if isinstance(body, dict) and body.get("ok"):
+                return redir("/admin/tools", "کپچا آماده است. کد را بنویسید.")
+        elif action == "captcha_submit":
+            code = str(form.get("code") or "").strip()
+            if not code:
+                return redir("/admin/tools", "کد کپچا را بنویسید.")
+            body = gateway.panel_tool("captcha_submit", {"code": code}, wait=70)
+            if isinstance(body, dict) and body.get("ok"):
+                return redir("/admin/tools", "ورود با کپچا انجام شد.")
+        else:
+            return redir("/admin/tools", "درخواست نامعتبر است.")
+    except Exception:
+        return redir("/admin/tools", "درگاه پاسخ نداد.")
+    return redir("/admin/tools", _tool_text(body) or "انجام نشد.")
 
 def _load_shop_now():
     if not gateway.orders_ready():

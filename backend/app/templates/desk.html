@@ -24,6 +24,23 @@
 <strong>{{ orders|length }}</strong>
 <p>آخرین سفارش‌ها</p>
 </article>
+<article class="stat">
+<span>موجودی کیف‌پول</span>
+<strong>{% if brief.balance_toman is not none %}{{ "{:,}".format(brief.balance_toman|int) }}{% else %}—{% endif %}</strong>
+<p>تومان، همان کیف‌پول پنل</p>
+</article>
+<article class="stat">
+<span>نشست پنل</span>
+<strong>{{ panel_fa }}</strong>
+<p>{% if brief.counts %}{{ brief.counts.get('success', 0) }} موفق · {{ brief.counts.get('failed', 0) }} ناموفق{% else %}—{% endif %} · <a href="/admin/tools">آزمایش ورود</a></p>
+</article>
+</section>
+{% if brief.login_blocked %}<div class="card err">ورود خودکار به پنل اصلی خاموش است، چون رمز پذیرفته نشده. رمز را در ان‌وی‌پنل درست کنید.</div>{% endif %}
+{% if brief.counts and brief.counts.get('needs_review') %}<div class="card err">{{ brief.counts.get('needs_review') }} عملیات نیاز به بررسی دارد. <a href="/admin/ops?status=needs_review">باز کردن</a></div>{% endif %}
+{% if brief.error %}<div class="card err">{{ brief.error }}</div>{% endif %}
+<section class="card">
+<div class="hd"><h2>آخرین عملیات پنل</h2><a href="/admin/ops">همه</a></div>
+{% include "_ops.html" %}
 </section>
 {% if shop_error %}<div class="card err">{{ shop_error }}</div>{% endif %}
 {% if shop %}

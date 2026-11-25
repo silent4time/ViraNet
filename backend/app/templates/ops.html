@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast">
+<div class="hd">
+<div>
+<p class="eyebrow">پنل اصلی</p>
+<h1>عملیات</h1>
+</div>
+{{ h("«نیاز به بررسی» یعنی خرید ثبت شده ولی نتیجه‌اش قطعی نشده. بررسی دوباره فقط همان سفارش را می‌خواند و دوباره نمی‌خرد. علامت‌زدنِ حل‌شده روی ان‌وی‌پنل می‌ماند.") }}
+</div>
+</header>
+{% if brief.error %}<div class="card err">{{ brief.error }}</div>{% endif %}
+<section class="card">
+<div class="hd"><h2>فهرست</h2></div>
+<p class="filters">
+<a href="/admin/ops" class="{{ 'on' if not filt }}">همه</a>
+{% for key, label in [('needs_review','نیاز به بررسی'),('pending','در حال انجام'),('failed','ناموفق'),('success','موفق'),('resolved','بررسی‌شده')] %}
+<a href="/admin/ops?status={{ key }}" class="{{ 'on' if filt==key }}">{{ label }}</a>
+{% endfor %}
+</p>
+{% set recheck = True %}
+{% include "_ops.html" %}
+</section>
+{% endblock %}

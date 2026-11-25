@@ -5,7 +5,7 @@
 <title>{{ s.panel_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=34">
+<link rel="stylesheet" href="/static/admin.css?v=36">
 <link rel="icon" href="/static/admin-icon-192.png?v=1" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/admin-apple-touch-icon.png?v=1">
 </head><body{% if request.url.path.startswith('/admin/login') %} class="gate"{% endif %}>
@@ -28,11 +28,14 @@
 <a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">مدیریت صفحه پنل کاربری</a>
 <a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
 <a href="/admin/manual" class="{{ 'on' if path=='/admin/manual' }}">فروش و تمدید دستی</a>
+<a href="/admin/ops" class="{{ 'on' if path=='/admin/ops' }}">عملیات</a>
+<a href="/admin/tools" class="{{ 'on' if path=='/admin/tools' }}">ابزار</a>
 <a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرورها</a>
 <a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
 <a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
 <a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
 </nav>
+<div class="sidefoot"><span class="pill sess {{ panel_cls }}">{{ panel_fa }}</span></div>
 </aside>
 <div class="scrim" hidden></div>
 <header class="bar">
@@ -45,17 +48,20 @@
 <a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">مدیریت صفحه پنل کاربری</a>
 <a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
 <a href="/admin/manual" class="{{ 'on' if path=='/admin/manual' }}">فروش و تمدید دستی</a>
+<a href="/admin/ops" class="{{ 'on' if path=='/admin/ops' }}">عملیات</a>
+<a href="/admin/tools" class="{{ 'on' if path=='/admin/tools' }}">ابزار</a>
 <a href="/admin/servers" class="{{ 'on' if path=='/admin/servers' }}">سرورها</a>
 <a href="/admin/settings" class="{{ 'on' if path=='/admin/settings' }}">اتصال</a>
 <a href="/admin/app" class="{{ 'on' if path=='/admin/app' }}">برنامه</a>
 <a href="/admin/about" class="{{ 'on' if path=='/admin/about' }}">درباره</a>
 </nav>
+<span class="pill sess {{ panel_cls }}">{{ panel_fa }}</span>
 <div class="sideacts">{{ theme_btn() }}{{ out_btn() }}</div>
 </header>
 {% endif %}
-<main id="content" tabindex="-1">{% if msg %}<div class="msg {{ 'err' if 'نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}
+<main id="content" tabindex="-1">{% if msg %}<div class="msg {{ 'err' if ('نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg or 'نداد' in msg or 'بنویسید' in msg or 'نادرست' in msg or 'نپذیرفت' in msg) else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}
 <footer class="copy"><p><span dir="ltr">© 2026 Viranet</span> — تمامی حقوق محفوظ است</p></footer></main>
 {% if signed %}</div>{% endif %}
 <div class="toast" id="toast" role="status"></div>
-<script src="/static/admin.js?v=17" defer></script>
+<script src="/static/admin.js?v=19" defer></script>
 </body></html>

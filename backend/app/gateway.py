@@ -82,8 +82,40 @@ def set_user_email(username, email, require_known=False):
             "username": username, "email": email, "require_known": bool(require_known)}))
 
 def health():
-    with _c() as c:
+    # The session pill is on every admin page. A dead gateway must not hold the page for a minute.
+    t = httpx.Timeout(8.0, connect=3.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
         return _j(c.get("/health"))
+
+def ops(status=None, limit=30):
+    params = {"limit": str(int(limit))}
+    if status:
+        params["status"] = status
+    t = httpx.Timeout(12.0, connect=3.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
+        return _j(c.get("/ops", params=params))
+
+def recheck(op_id):
+    t = httpx.Timeout(70.0, connect=5.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
+        return _j(c.post(f"/ops/{int(op_id)}/recheck"))
+
+def panel_tool(action, payload=None, wait=130):
+    t = httpx.Timeout(wait, connect=5.0)
+    data = {"action": action, **(payload or {})}
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
+        return _j(c.post("/tools", json=data))
+
+def captcha_image():
+    t = httpx.Timeout(8.0, connect=3.0)
+    with httpx.Client(base_url=url(), timeout=t, trust_env=False,
+                      headers={"Authorization": f"Bearer {token()}"}) as c:
+        r = c.get("/session/captcha")
+        return r.status_code, r.content
 
 def orders_token():
     """Separate from the read-only login token. Never sent to the app."""

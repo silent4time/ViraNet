@@ -116,8 +116,10 @@ tr:last-child td{border-bottom:0}
 .pill{display:inline-block;border-radius:999px;padding:4px 10px;background:var(--field);font-size:13px;color:var(--ink)}
 .pill.done{background:#e5f5ec;color:#0f5132}
 .pill.bad{background:#fde8ea;color:#8d1d2c}
+.pill.mid{background:#fff4e0;color:#8a4b08}
 html.dark .pill.done{background:#143224;color:#d7ffe8}
 html.dark .pill.bad{background:#3a1820;color:#ffd5da}
+html.dark .pill.mid{background:#3a2a12;color:#ffe3b0}
 .msg{background:#e5f6ec;color:#145c32;padding:12px 14px;border-radius:14px;margin:0 0 12px}
 .msg.err,.warn{background:#fde8ea;color:#8d1d2c}
 html.dark .msg{background:#143224;color:#d7ffe8}
@@ -343,7 +345,20 @@ body.gate .copy{margin:0;padding:0 16px 18px}
 @media(min-width:720px){
   .copy{padding-bottom:8px}
 }
+.sidefoot{margin-top:auto;padding:12px 14px 8px}
 .navclose{display:none}
+.bar .pill.sess,.side .pill.sess{background:#ffffff18;color:var(--sideink);white-space:nowrap}
+.pill.sess.done{background:#143224;color:#d7ffe8}
+.pill.sess.bad{background:#3a1820;color:#ffd5da}
+.pill.sess.mid{background:#3a2a12;color:#ffe3b0}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.filters a{padding:6px 12px;border-radius:999px;background:var(--field);color:var(--ink);text-decoration:none}
+.filters a.on{background:var(--side);color:var(--sideink)}
+.stage{display:block;margin-top:4px;color:var(--muted);font-size:12px}
+.toolrow{display:flex;flex-direction:column;gap:10px}
+.toolrow form{margin:0}
+.toolrow button{width:100%}
+.waitnote .spin{width:14px;height:14px;border-radius:50%;border:2px solid #00000022;border-top-color:var(--accent);animation:spin .7s linear infinite;flex:0 0 auto}
 @media(max-width:1099px){
   .bar nav{display:none}
   .bar .word{margin-inline-end:auto}

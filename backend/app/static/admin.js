@@ -136,6 +136,12 @@
     pageGen += 1;
     closeTip();
     cur.innerHTML = next.innerHTML;
+    var freshPills = doc.querySelectorAll(".pill.sess");
+    var livePills = document.querySelectorAll(".pill.sess");
+    for (var i = 0; i < livePills.length && i < freshPills.length; i++) {
+      livePills[i].className = freshPills[i].className;
+      livePills[i].textContent = freshPills[i].textContent;
+    }
     if (doc.title) document.title = doc.title;
     markNav(url);
     setNav(false);
@@ -541,15 +547,18 @@
     ev.preventDefault();
     var actionUrl = form.getAttribute("action") || location.pathname;
     var action = new URL(actionUrl, location.href);
-    var manual = action.pathname === "/admin/manual";
+    var manualSale = action.pathname === "/admin/manual";
+    var slow = manualSale || action.pathname === "/admin/tools" || action.pathname.indexOf("/admin/ops/") === 0;
     var buttons = form.querySelectorAll("button");
     form.dataset.busy = "1";
     buttons.forEach(function (b) { b.disabled = true; });
-    if (manual && !form.querySelector(".waitnote")) {
+    if (slow && !form.querySelector(".waitnote")) {
       var note = document.createElement("p");
       note.className = "waitnote";
       note.setAttribute("role", "status");
-      note.innerHTML = "<span class=\"spin\" aria-hidden=\"true\"></span>منتظر باشید. تا نمایش مشخصات حساب، این دکمه خاموش است.";
+      note.innerHTML = manualSale
+        ? "<span class=\"spin\" aria-hidden=\"true\"></span>منتظر باشید. تا نمایش مشخصات حساب، این دکمه خاموش است."
+        : "<span class=\"spin\" aria-hidden=\"true\"></span>منتظر باشید…";
       (form.querySelector(".actions") || form).appendChild(note);
     }
     document.documentElement.classList.add("busy");

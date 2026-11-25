@@ -1,0 +1,17 @@
+<div class="table-wrap"><table>
+<thead><tr><th>شماره</th><th>زمان</th><th>نوع</th><th>درخواست</th><th>وضعیت</th><th>نتیجه</th>{% if recheck %}<th></th>{% endif %}</tr></thead>
+<tbody>
+{% for o in ops %}
+<tr>
+<td dir="ltr">{{ o.id }}</td>
+<td dir="ltr">{{ o.when or '—' }}</td>
+<td>{{ o.kind_fa }}</td>
+<td dir="ltr">{% for k, v in (o.params or {}).items() %}{{ k }}={{ v }} {% endfor %}</td>
+<td><span class="pill {{ 'done' if o.status=='success' else ('bad' if o.status in ('failed','needs_review') else ('mid' if o.status=='pending' else '')) }}">{{ o.status_fa }}</span>{% if o.stage %}<small class="stage">{{ o.stage }}</small>{% endif %}</td>
+<td>{% for k, v in o.result_lines %}<span dir="ltr">{{ k }}: {{ v }}</span> {% endfor %}{% if o.error %}<span class="warn">{{ o.error }}</span>{% endif %}{% if o.note %}<small class="stage">یادداشت: {{ o.note }}</small>{% endif %}</td>
+{% if recheck %}<td>{% if o.can_recheck %}<form method="post" action="/admin/ops/{{ o.id }}/recheck">{% if filt %}<input type="hidden" name="back" value="{{ filt }}">{% endif %}<button type="submit" class="ghost">بررسی دوباره</button></form>{% endif %}</td>{% endif %}
+</tr>
+{% else %}
+<tr><td colspan="{{ 7 if recheck else 6 }}">عملیاتی ثبت نشده.</td></tr>
+{% endfor %}
+</tbody></table></div>

@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
+<header class="mast" id="panel-tools">
+<div class="hd">
+<div>
+<p class="eyebrow">پنل اصلی</p>
+<h1>ابزار</h1>
+</div>
+{{ h("جستجو و تازه‌کردن موجودی پولی کم نمی‌کند. آزمایش ورود و کپچا فقط نشست پنل را عوض می‌کنند و خریدی ثبت نمی‌شود.") }}
+</div>
+</header>
+<div class="salegrid">
+<section class="card">
+<div class="hd"><h2>جستجوی کاربر</h2></div>
+<form method="post" action="/admin/tools">
+<input type="hidden" name="do" value="lookup">
+<div class="fields">
+<label>نام کاربری<input name="username" dir="ltr" required autocomplete="off"></label>
+</div>
+<div class="actions"><button type="submit">جستجو</button></div>
+</form>
+</section>
+<section class="card">
+<div class="hd"><h2>نشست و موجودی</h2></div>
+<div class="toolrow">
+<form method="post" action="/admin/tools"><input type="hidden" name="do" value="test"><button type="submit">آزمایش ورود</button></form>
+<form method="post" action="/admin/tools"><input type="hidden" name="do" value="balance"><button type="submit" class="ghost">تازه‌کردن موجودی</button></form>
+<form method="post" action="/admin/tools"><input type="hidden" name="do" value="login"><button type="submit" class="ghost">ورود دوباره</button></form>
+</div>
+</section>
+</div>
+<section class="card">
+<div class="hd"><h2>کپچا</h2></div>
+{% if has_captcha %}
+<p><img src="/admin/tools/captcha.jpg" alt="کپچا" style="max-width:100%;border-radius:12px"></p>
+<form method="post" action="/admin/tools">
+<input type="hidden" name="do" value="captcha_submit">
+<div class="fields">
+<label>کد<input name="code" dir="ltr" required autocomplete="off"></label>
+</div>
+<div class="actions"><button type="submit">ورود با این کد</button></div>
+</form>
+{% endif %}
+<form method="post" action="/admin/tools"><input type="hidden" name="do" value="captcha_load"><button type="submit" class="ghost">{% if has_captcha %}کپچای تازه{% else %}گرفتن کپچا{% endif %}</button></form>
+</section>
+{% endblock %}
