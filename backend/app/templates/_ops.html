@@ -1,4 +1,26 @@
 <div class="table-wrap"><table>
+{% if plain %}
+<thead><tr><th>شماره</th><th>زمان</th><th>نوع درخواست</th><th>نام کاربری</th><th>وضعیت</th><th>نتیجه</th>{% if recheck %}<th></th>{% endif %}</tr></thead>
+<tbody>
+{% for o in ops %}
+{% set renew = o.kind == 'renew' %}
+{% set ok = o.status == 'success' %}
+{% set who = namespace(name=(o.params or {}).get('username') or '') %}
+{% if not who.name %}{% for k, v in o.result_lines %}{% if k == 'username' and v %}{% set who.name = v %}{% endif %}{% endfor %}{% endif %}
+<tr>
+<td dir="ltr">{{ o.id }}</td>
+<td dir="ltr">{{ o.when or '—' }}</td>
+<td>{{ 'تمدید' if renew else 'خرید' }}</td>
+<td dir="ltr">{{ who.name or '—' }}</td>
+<td><span class="pill {{ 'done' if ok else 'bad' }}">{{ 'موفق' if ok else 'ناموفق' }}</span></td>
+<td>{{ ('تمدید' if renew else 'خرید') ~ (' با موفقیت انجام شد' if ok else ' انجام نشد') }}</td>
+{% if recheck %}<td>{% if o.can_recheck %}<form method="post" action="/admin/ops/{{ o.id }}/recheck">{% if filt %}<input type="hidden" name="back" value="{{ filt }}">{% endif %}<button type="submit" class="ghost">بررسی دوباره</button></form>{% endif %}</td>{% endif %}
+</tr>
+{% else %}
+<tr><td colspan="{{ 7 if recheck else 6 }}">عملیاتی ثبت نشده.</td></tr>
+{% endfor %}
+</tbody>
+{% else %}
 <thead><tr><th>شماره</th><th>زمان</th><th>نوع</th><th>درخواست</th><th>وضعیت</th><th>نتیجه</th>{% if recheck %}<th></th>{% endif %}</tr></thead>
 <tbody>
 {% for o in ops %}
@@ -14,4 +36,6 @@
 {% else %}
 <tr><td colspan="{{ 7 if recheck else 6 }}">عملیاتی ثبت نشده.</td></tr>
 {% endfor %}
-</tbody></table></div>
+</tbody>
+{% endif %}
+</table></div>

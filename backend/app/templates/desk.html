@@ -40,6 +40,7 @@
 {% if brief.error %}<div class="card err">{{ brief.error }}</div>{% endif %}
 <section class="card">
 <div class="hd"><h2>آخرین عملیات پنل</h2><a href="/admin/ops">همه</a></div>
+{% set plain = True %}
 {% include "_ops.html" %}
 </section>
 {% if shop_error %}<div class="card err">{{ shop_error }}</div>{% endif %}

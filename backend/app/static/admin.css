@@ -333,6 +333,7 @@ label.tick span{flex:1;min-width:0;text-align:right}
 .salegrid .actions{margin-top:16px;flex-direction:column;align-items:stretch}
 .salegrid .actions button{width:100%;min-width:0}
 .salegrid .waitnote{display:flex;align-items:center;gap:8px;margin:0;color:var(--muted);font-size:13px;font-weight:600;line-height:1.7}
+label.userfind{margin-bottom:16px}
 .salegrid .spin{width:14px;height:14px;border-radius:50%;border:2px solid #00000022;border-top-color:var(--accent);animation:spin .7s linear infinite;flex:0 0 auto}
 @keyframes spin{to{transform:rotate(360deg)}}
 .credbox{margin-top:8px;display:flex;flex-direction:column;gap:8px}

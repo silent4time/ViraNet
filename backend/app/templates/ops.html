@@ -17,6 +17,7 @@
 <a href="/admin/ops?status={{ key }}" class="{{ 'on' if filt==key }}">{{ label }}</a>
 {% endfor %}
 </p>
+{% set plain = True %}
 {% set recheck = True %}
 {% include "_ops.html" %}
 </section>
