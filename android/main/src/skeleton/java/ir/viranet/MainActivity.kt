@@ -540,6 +540,53 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     internal fun showHome() { renderHome() }
 
+    /** Per-app tunnel choice. A live session keeps the previous list until the user reconnects. */
+    internal fun showApps() {
+        val root = AppsPage(this, u, prefs).root(
+            connected = { phase == Phase.CONNECTED || phase == Phase.CONNECTING },
+            onBack = { showHome() },
+            onReconnect = { reconnectTunnel() },
+        )
+        setScreen("apps", root, { showHome() })
+    }
+
+    /** Starts the selected server again so [Vpn.start] installs the saved per-app list. */
+    internal fun reconnectTunnel() {
+        val row = rowById(servers(), selectedId)
+        if (row == null || !Servers.connectable(row)) {
+            toast("سروری برای اتصال دوباره انتخاب نشده است.")
+            if (screen != "home") showHome()
+            return
+        }
+        connect(row)
+    }
+
+    private fun tunnelAppsCard(): View {
+        val sel = AppSplit.load(prefs)
+        val card = u.card(20f, 16).apply {
+            background = u.ripple(u.fill(P.card, 20f), 0x2216324F)
+            isClickable = true
+            isFocusable = true
+            contentDescription = AppSplit.TITLE
+            setOnClickListener { showApps() }
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(u.icon(R.drawable.vn_ic_apps, P.teal, 22))
+        head.addView(u.text(AppSplit.TITLE, 16f, true, P.ink).apply { setPaddingRelative(dp(10), 0, 0, 0) }, lp(0, WRAP, 1f))
+        card.addView(head)
+        card.addView(u.text(AppSplit.summary(sel, packageName), 14f, false, P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
+        val live = phase == Phase.CONNECTED || phase == Phase.CONNECTING
+        if (live && AppSplit.needsReconnect(prefs, sel, packageName)) {
+            u.gap(card, 10)
+            card.addView(u.text(AppSplit.RECONNECT_HINT, 13.5f, false, P.amber))
+            u.gap(card, 8)
+            val again = u.secondary(AppSplit.RECONNECT_ACTION, P.amber) { reconnectTunnel() }
+            again.contentDescription = AppSplit.RECONNECT_BUTTON_DESC
+            card.addView(again, lp(MATCH, WRAP))
+        }
+        return card
+    }
+
     private fun statusChip(): Triple<String, Int, Int> = when (phase) {
         Phase.CONNECTED -> Triple("متصل", P.teal, P.tealSoft)
         Phase.CONNECTING -> Triple("در حال اتصال", P.amber, P.amberSoft)
@@ -751,6 +798,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             sv.addView(row, lp(MATCH, WRAP))
         }
         col.addView(sv, lp(MATCH, WRAP))
+
+        u.gap(col, 12)
+        col.addView(tunnelAppsCard(), lp(MATCH, WRAP))
 
         // Account
         u.gap(col, 12)

@@ -37,7 +37,9 @@ object Vpn {
 
     /** Parses one .ovpn text into an ics-openvpn profile carrying the service username and password. */
     fun buildProfile(name: String, ovpn: String, user: String, pass: String,
-                     keyPassphrase: String = Config.keyPassphrase): VpnProfile {
+                     keyPassphrase: String = Config.keyPassphrase,
+                     split: AppSplit.Selection = AppSplit.Selection.ALL,
+                     selfPackage: String = ""): VpnProfile {
         if (ovpn.isBlank()) throw StartError(Fail.NO_PROFILE)
         val p = try {
             val cp = ConfigParser()
@@ -58,6 +60,8 @@ object Vpn {
         }
         keepProfileCipher(p)
         routeAllTraffic(p)
+        // routeAllTraffic installs the full-tunnel default. The saved per-app choice replaces that list.
+        AppSplit.apply(p, split, selfPackage)
         // Fail fast on a dead server: OpenVPN's connect-timeout (= server-poll-timeout) covers the TCP connect and,
         // for UDP, the wait for the first server packet. Its default is 120 s; each transport gets 15 s here.
         for (c in p.mConnections) if (c.mConnectTimeout <= 0) c.mConnectTimeout = OvpnMerge.PER_REMOTE_TIMEOUT
@@ -121,6 +125,8 @@ object Vpn {
         p.mRoutenopull = false
         p.mBlockUnusedAddressFamilies = true
         p.mAllowAppVpnBypass = false
+        // Full tunnel until AppSplit.apply overlays the saved per-app choice. buildProfile does that next;
+        // calling routeAllTraffic on its own (and the 0.6.x default) still tunnels every app.
         p.mAllowedAppsVpnAreDisallowed = true
         p.mAllowedAppsVpn = HashSet()
         p.mOverrideDNS = true
@@ -146,12 +152,16 @@ object Vpn {
      */
     fun start(ctx: Context, name: String, ovpn: String, user: String, pass: String) {
         if (user.isBlank() || pass.isEmpty()) throw StartError(Fail.NO_CREDENTIALS)
-        val p = buildProfile(name, ovpn, user, pass)
+        val split = AppSplit.load(ctx)
+        val p = buildProfile(name, ovpn, user, pass, split = split, selfPackage = ctx.packageName)
         validate(ctx, p)
         beginStartEpoch()
         try {
             ProfileManager.setTemporaryProfile(ctx, p)
             VPNLaunchHelper.startOpenVpn(p, ctx.applicationContext, "viranet", true)
+            // The service reads the profile written above, including mAllowedAppsVpn. Remember that
+            // fingerprint so the UI can tell a later edit from what this session actually installed.
+            AppSplit.markApplied(ctx, split)
         } catch (e: StartError) {
             throw e
         } catch (e: Exception) {

@@ -231,4 +231,41 @@ class BakedProfileTest {
             assertTrue((0 until 2).all { Servers.profilesOf(rows.getJSONObject(it))[0].contains("mr.novinland.xyz") })
         } finally { Config.loadJson("{}") }
     }
+
+    @Test fun perAppOnlyKeepsSelfAndDropsBlanks() {
+        val ovpn = allProfiles()[0].second
+        val sel = AppSplit.Selection(AppSplit.Mode.ONLY, setOf("com.example.browser", "ir.viravpn.app", "  ", ""))
+        val p = Vpn.buildProfile("سرور", ovpn, "user1", testPass, split = sel, selfPackage = "ir.viravpn.app")
+        assertFalse(p.mAllowedAppsVpnAreDisallowed)
+        assertEquals(setOf("com.example.browser", "ir.viravpn.app"), p.mAllowedAppsVpn)
+        assertFalse(p.mAllowAppVpnBypass)
+    }
+
+    @Test fun perAppExceptCannotBypassSelf() {
+        val ovpn = allProfiles()[0].second
+        val sel = AppSplit.Selection(AppSplit.Mode.EXCEPT, setOf("com.example.maps", "ir.viravpn.app"))
+        val p = Vpn.buildProfile("سرور", ovpn, "user1", testPass, split = sel, selfPackage = "ir.viravpn.app")
+        assertTrue(p.mAllowedAppsVpnAreDisallowed)
+        assertEquals(setOf("com.example.maps"), p.mAllowedAppsVpn)
+    }
+
+    @Test fun allModeIgnoresStoredPackages() {
+        val ovpn = allProfiles()[0].second
+        val sel = AppSplit.Selection(AppSplit.Mode.ALL, setOf("com.example.browser"))
+        val p = Vpn.buildProfile("سرور", ovpn, "user1", testPass, split = sel, selfPackage = "ir.viravpn.app")
+        assertTrue(p.mAllowedAppsVpnAreDisallowed)
+        assertTrue(p.mAllowedAppsVpn.isEmpty())
+    }
+
+    @Test fun savedSplitIsWhatConnectApplies() {
+        val prefs = ctx.getSharedPreferences("vira", android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        try {
+            AppSplit.save(ctx, AppSplit.Selection(AppSplit.Mode.ONLY, setOf("org.telegram.messenger")))
+            val ovpn = allProfiles()[0].second
+            val p = Vpn.buildProfile("سرور", ovpn, "user1", testPass, split = AppSplit.load(ctx), selfPackage = ctx.packageName)
+            assertFalse(p.mAllowedAppsVpnAreDisallowed)
+            assertEquals(setOf("org.telegram.messenger", ctx.packageName), p.mAllowedAppsVpn)
+        } finally { prefs.edit().clear().commit() }
+    }
 }
