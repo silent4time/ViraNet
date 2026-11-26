@@ -4,6 +4,17 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!--
+      Per-app tunnel list. From Android 11, package visibility hides installed apps unless the
+      app holds QUERY_ALL_PACKAGES or a <queries> block that matches them. A launcher-only
+      <queries> misses apps without a launcher activity and most system apps, so the full
+      permission is declared. The ics-openvpn main manifest already requests it; this copy
+      keeps the ViraNet flavor explicit when that file is resynced from upstream.
+      Google Play treats QUERY_ALL_PACKAGES as sensitive and requires a declaration. A VPN
+      app that shows an app picker is an allowed use, but this build is sideloaded.
+    -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <application tools:ignore="AllowBackup,GoogleAppIndexingWarning"
         android:label="${viraAppName}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
