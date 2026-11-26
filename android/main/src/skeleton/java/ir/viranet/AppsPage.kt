@@ -31,7 +31,9 @@ internal class AppsPage(private val activity: Activity, private val u: Ui, priva
     private class Row(val app: AppSplit.AppEntry, val root: LinearLayout, val box: CheckBox)
 
     fun root(connected: () -> Boolean, onBack: () -> Unit, onReconnect: () -> Unit): View {
-        val loaded = AppSplit.load(prefs)
+        val stored = AppSplit.load(prefs)
+        val loaded = AppSplit.effective(activity)
+        if (loaded.packages != stored.normalized().packages) AppSplit.save(prefs, loaded)
         var mode = loaded.mode
         val selected = loaded.packages.toMutableSet()
         var query = ""

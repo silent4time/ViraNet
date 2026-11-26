@@ -2,6 +2,8 @@ package ir.viranet
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -117,6 +119,22 @@ class AppSplitTest {
         assertFalse(AppSplit.shown(system, "تلفن", false))
     }
 
+    @Test fun uninstalledPackagesAreNotApplied() {
+        val kept = AppSplit.retainInstalled(
+            AppSplit.Selection(AppSplit.Mode.EXCEPT, setOf("com.gone", "com.keep", "  ")),
+            setOf("com.keep", self))
+        assertEquals(AppSplit.Selection(AppSplit.Mode.EXCEPT, setOf("com.keep")), kept)
+        val untouched = AppSplit.retainInstalled(AppSplit.Selection(AppSplit.Mode.ONLY, setOf("com.gone")), null)
+        assertEquals(setOf("com.gone"), untouched.packages)
+        installPkg("com.keep")
+        AppSplit.save(ctx, AppSplit.Selection(AppSplit.Mode.EXCEPT, setOf("com.gone", "com.keep")))
+        val eff = AppSplit.effective(ctx)
+        assertEquals(setOf("com.keep"), eff.packages)
+        val p = VpnProfile("t")
+        AppSplit.apply(p, eff, self)
+        assertEquals(setOf("com.keep"), p.mAllowedAppsVpn)
+    }
+
     @Test fun applyWritesProfileFieldsTheEngineReads() {
         val p = VpnProfile("t")
         AppSplit.apply(p, AppSplit.Selection(AppSplit.Mode.EXCEPT, setOf("com.maps", self)), self)
@@ -156,10 +174,29 @@ class AppSplitTest {
         return out
     }
 
+    private fun installPkg(name: String) {
+        val ai = ApplicationInfo()
+        ai.packageName = name
+        val pi = PackageInfo()
+        pi.packageName = name
+        pi.applicationInfo = ai
+        shadowOf(ctx.packageManager).installPackage(pi)
+    }
+
     private fun loggedIn(): MainActivity {
         CredStore.save(ctx, "user1", "p")
         prefs.edit().putString("cache", JSONObject().put("group", "s1s7").put("status", "فعال").toString()).commit()
         return Robolectric.buildActivity(MainActivity::class.java).setup().get().also { idle() }
+    }
+
+    @Test fun appsScreenDropsUninstalledPackagesFromTheSavedSet() {
+        installPkg("com.keep")
+        val a = loggedIn()
+        AppSplit.save(a, AppSplit.Selection(AppSplit.Mode.EXCEPT, setOf("com.gone", "com.keep")))
+        byDesc(a, AppSplit.TITLE).performClick()
+        idle()
+        assertEquals(setOf("com.keep"), AppSplit.load(a).packages)
+        assertEquals(AppSplit.Mode.EXCEPT, AppSplit.load(a).mode)
     }
 
     @Test fun homeOpensAppsAndPersistsMode() {
@@ -205,6 +242,7 @@ class AppSplitTest {
     }
 
     @Test fun connectedEditAsksForReconnect() {
+        installPkg("com.example.browser")
         val a = loggedIn()
         AppSplit.markApplied(a, AppSplit.Selection.ALL)
         AppSplit.save(a, AppSplit.Selection(AppSplit.Mode.ONLY, setOf("com.example.browser")))
@@ -220,6 +258,8 @@ class AppSplitTest {
         idle()
         assertEquals(MainActivity.Phase.CONNECTING, a.phase)
         assertEquals("home", a.screen)
-        assertFalse(AppSplit.needsReconnect(prefs, AppSplit.load(a), a.packageName))
+        assertFalse(AppSplit.needsReconnect(prefs, AppSplit.effective(a), a.packageName))
+        assertFalse(all(a).contains(AppSplit.RECONNECT_HINT))
+        assertFalse(all(a).contains(AppSplit.RECONNECT_ACTION))
     }
 }

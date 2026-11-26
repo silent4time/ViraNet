@@ -84,6 +84,29 @@ object AppSplit {
         profile.mAllowedAppsVpn = HashSet(a.packages)
     }
 
+    /**
+     * Package names that are no longer installed must not be written into the profile.
+     * The UI cannot untick them (they are absent from the list) and the engine would otherwise
+     * try to add them and remove them from the set it is iterating.
+     * A null [installed] means the package list could not be read; the selection is kept.
+     */
+    fun retainInstalled(selection: Selection, installed: Set<String>?): Selection {
+        val n = selection.normalized()
+        if (installed == null) return n
+        return Selection(n.mode, n.packages.filter { it in installed }.toSet())
+    }
+
+    /** Currently installed package names, or null when the package manager cannot be queried. */
+    fun installedPackageNames(pm: PackageManager): Set<String>? = try {
+        @Suppress("DEPRECATION")
+        pm.getInstalledApplications(0).map { it.packageName }.toSet()
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Saved choice with uninstalled packages removed. This is what connect applies and what the UI shows. */
+    fun effective(ctx: Context): Selection = retainInstalled(load(ctx), installedPackageNames(ctx.packageManager))
+
     /** Stable across set iteration order. Package names do not contain commas. */
     fun fingerprint(selection: Selection, selfPackage: String): String {
         val a = applyTo(selection, selfPackage)

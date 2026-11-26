@@ -562,7 +562,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     }
 
     private fun tunnelAppsCard(): View {
-        val sel = AppSplit.load(prefs)
+        val sel = AppSplit.effective(this)
         val card = u.card(20f, 16).apply {
             background = u.ripple(u.fill(P.card, 20f), 0x2216324F)
             isClickable = true
@@ -1003,6 +1003,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         launched = true
         try {
             Vpn.start(this, activeName ?: "viranet", ovpn, user(), pass())
+            // Vpn.start records the list this session will install. The connecting screen was drawn
+            // before that, so rebuild it or the reconnect banner stays up after the new list is in.
+            if (screen == "home") renderHome()
         } catch (e: Vpn.StartError) {
             if (attemptAt < attempts.size - 1) { nextAttempt(); return }
             fail(e.kind, e.message?.takeIf { it != e.kind.name }); return

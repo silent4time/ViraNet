@@ -57,7 +57,9 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Vector;
 import java.util.concurrent.ExecutionException;
@@ -1129,7 +1131,11 @@ public class OpenVPNService extends VpnService implements StateListener, Callbac
             }
         }
 
-        for (String pkg : mProfile.mAllowedAppsVpn) {
+        // Iterate a copy. addAllowed/DisallowedApplication throws NameNotFoundException for a
+        // package that was uninstalled after it was saved, and removing it from the set while
+        // this loop walks the set throws ConcurrentModificationException and aborts tun setup.
+        HashSet<String> allowedApps = mProfile.mAllowedAppsVpn != null ? mProfile.mAllowedAppsVpn : new HashSet<>();
+        for (String pkg : new ArrayList<>(allowedApps)) {
             try {
                 if (mProfile.mAllowedAppsVpnAreDisallowed) {
                     builder.addDisallowedApplication(pkg);

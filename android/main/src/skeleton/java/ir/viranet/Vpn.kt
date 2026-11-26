@@ -152,7 +152,7 @@ object Vpn {
      */
     fun start(ctx: Context, name: String, ovpn: String, user: String, pass: String) {
         if (user.isBlank() || pass.isEmpty()) throw StartError(Fail.NO_CREDENTIALS)
-        val split = AppSplit.load(ctx)
+        val split = AppSplit.effective(ctx)
         val p = buildProfile(name, ovpn, user, pass, split = split, selfPackage = ctx.packageName)
         validate(ctx, p)
         beginStartEpoch()
