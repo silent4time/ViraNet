@@ -19,8 +19,16 @@ try {
     if (-not $ovpn) { throw "openvpn.exe was not inside the installer" }
     Copy-Item -Force $ovpn.FullName (Join-Path $Dest "openvpn.exe")
     Get-ChildItem $ovpn.DirectoryName -Filter *.dll | ForEach-Object { Copy-Item -Force $_.FullName $Dest }
-    $wintun = Get-ChildItem -Path $extracted -Recurse -Filter wintun.dll | Select-Object -First 1
-    if (-not $wintun) { throw "wintun.dll was not inside the installer" }
+    $wintun = Get-ChildItem -Path $extracted -Recurse -Filter wintun.dll -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $wintun) {
+        Write-Host "OpenVPN installer has no wintun.dll; downloading the official wintun build"
+        $wintunZip = Join-Path $work "wintun.zip"
+        Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $wintunZip
+        Expand-Archive -Path $wintunZip -DestinationPath (Join-Path $work "wintun") -Force
+        $wintun = Get-ChildItem (Join-Path $work "wintun") -Recurse -Filter wintun.dll |
+            Where-Object { $_.FullName -match '\\amd64\\' } | Select-Object -First 1
+    }
+    if (-not $wintun) { throw "wintun.dll was not found in the OpenVPN installer or the official wintun zip" }
     Copy-Item -Force $wintun.FullName (Join-Path $Dest "wintun.dll")
 
     $zipUrl = "https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip"
