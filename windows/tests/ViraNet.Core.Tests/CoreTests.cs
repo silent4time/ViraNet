@@ -455,14 +455,14 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":701,"version_name":"0.7.1","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":702,"version_name":"0.7.2","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(701, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("701", "700"), AppVersion.Code));
+        Assert.Equal(702, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("702", "701"), AppVersion.Code));
         var now = 1_000_000L;
-        Assert.True(UpdateLogic.Snoozed(now, 701, 701, now + 10));
-        Assert.False(UpdateLogic.Snoozed(now, 702, 701, now + 10));
+        Assert.True(UpdateLogic.Snoozed(now, 702, 702, now + 10));
+        Assert.False(UpdateLogic.Snoozed(now, 703, 702, now + 10));
     }
 
     [Fact]
@@ -584,8 +584,10 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        Assert.Equal(700, AppVersion.Code);
-        Assert.Equal("0.7.0", AppVersion.Name);
+        // Windows-only 0.7.1 on top of the Android 0.7.0 feature level.
+        Assert.Equal(701, AppVersion.Code);
+        Assert.Equal("0.7.1", AppVersion.Name);
+        Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
     }

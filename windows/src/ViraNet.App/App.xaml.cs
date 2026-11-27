@@ -19,8 +19,45 @@ public partial class App : Application
             return;
         }
 
+        if (e.Args.Length >= 2 && e.Args[0] == "--preview")
+        {
+            // Screenshots for CI. Sample data only; nothing is saved and nothing is sent.
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var folder = e.Args[1];
+            var code = 0;
+            try
+            {
+                var preview = new MainWindow(true)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -32000,
+                    Top = 0,
+                    ShowInTaskbar = false,
+                    ShowActivated = false
+                };
+                MainWindow = preview;
+                preview.Show();
+                preview.RenderPreviews(folder);
+                preview.Close();
+            }
+            catch (Exception ex)
+            {
+                code = 1;
+                try
+                {
+                    System.IO.Directory.CreateDirectory(folder);
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(folder, "preview-error.txt"), ex.ToString());
+                }
+                catch (Exception) { }
+            }
+            Shutdown(code);
+            return;
+        }
+
         var window = new MainWindow();
         MainWindow = window;
+        // "--minimized" comes from the optional sign-in start entry written by the installer.
+        if (e.Args.Contains("--minimized")) window.WindowState = WindowState.Minimized;
         window.Show();
     }
 }

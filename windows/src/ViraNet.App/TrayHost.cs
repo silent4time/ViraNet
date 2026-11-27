@@ -12,12 +12,12 @@ public sealed class TrayHost : IDisposable
     public event Action? DisconnectRequested;
     public event Action? ExitRequested;
 
-    public TrayHost()
+    public TrayHost(bool visible = true)
     {
         _icon = new Forms.NotifyIcon
         {
             Text = "viranet",
-            Visible = true,
+            Visible = visible,
             Icon = LoadIcon()
         };
         var menu = new Forms.ContextMenuStrip();
@@ -46,10 +46,11 @@ public sealed class TrayHost : IDisposable
     {
         try
         {
-            var info = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Images/mark.png"));
+            // The same multi-size icon as the exe and the installer (made from the Android vn_mark).
+            var info = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/viranet.ico"));
             if (info == null) return SystemIcons.Shield;
-            using var bmp = new Bitmap(info.Stream);
-            return Icon.FromHandle(bmp.GetHicon());
+            using var stream = info.Stream;
+            return new Icon(stream, Forms.SystemInformation.SmallIconSize);
         }
         catch
         {

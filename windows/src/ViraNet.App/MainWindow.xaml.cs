@@ -2,8 +2,8 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace ViraNet.Desktop;
@@ -12,16 +12,19 @@ public partial class MainWindow : Window
 {
     readonly Mutex _mutex;
     readonly bool _mutexOwned;
+    readonly bool _preview;
     readonly AppConfig _config;
     readonly SettingsStore _settings;
     readonly IReadOnlyDictionary<string, IReadOnlyList<ServerRow>> _packs;
     readonly TrayHost _tray;
     readonly DispatcherTimer _timer;
     readonly string _self;
+    readonly List<string> _log = new();
     HelperClient? _helper;
     string? _user;
     string? _pass;
     string? _account;
+    string? _rejected;
     string _phase = "idle";
     FailKind? _fail;
     string? _detail;
@@ -37,37 +40,52 @@ public partial class MainWindow : Window
     bool _updateBusy;
     bool _installReady;
     UpdateInfo? _update;
-    TextBlock? _downValue, _upValue, _downUnit, _upUnit, _statusLine, _exitBlock, _aboutStatus;
+    TextBlock? _downValue, _upValue, _downUnit, _upUnit, _downTotal, _upTotal, _tunnelBlock, _statusLine, _exitBlock, _aboutStatus;
     ProgressBar? _aboutBar;
     Button? _aboutButton;
+    ComboBox? _serverMenu;
+    ScrollViewer? _homeScroll;
 
-    public MainWindow()
+    public MainWindow() : this(false) { }
+
+    /// <param name="preview">Screenshot mode for CI: no single-instance lock, no tray icon, no network, no saved settings.</param>
+    public MainWindow(bool preview)
     {
-        _mutex = new Mutex(true, @"Local\viranet-ui", out _mutexOwned);
-        if (!_mutexOwned)
+        _preview = preview;
+        if (preview)
         {
-            MessageBox.Show("viranet در حال اجراست.", "viranet", MessageBoxButton.OK, MessageBoxImage.Information);
-            _reallyExit = true;
-            Loaded += (_, _) => Close();
+            _mutex = new Mutex(false);
+            _mutexOwned = false;
+        }
+        else
+        {
+            _mutex = new Mutex(true, @"Local\viranet-ui", out _mutexOwned);
+            if (!_mutexOwned)
+            {
+                MessageBox.Show("viranet در حال اجراست.", "viranet", MessageBoxButton.OK, MessageBoxImage.Information);
+                _reallyExit = true;
+                Loaded += (_, _) => Close();
+            }
         }
         InitializeComponent();
         try
         {
-            FontFamily = new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Vazirmatn");
+            UiKit.Font = new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Vazirmatn");
+            FontFamily = UiKit.Font;
         }
         catch (Exception) { }
         _self = Environment.ProcessPath ?? "";
-        _config = AppConfig.Load(AppPaths.MachineConfig, AppPaths.BesideConfig);
-        _settings = SettingsStore.Load();
+        _config = preview ? new AppConfig("https://preview.invalid", "viranet", "auto", "") : AppConfig.Load(AppPaths.MachineConfig, AppPaths.BesideConfig);
+        _settings = preview ? new SettingsStore() : SettingsStore.Load();
         _packs = Servers.LoadPacks(AppPaths.ServerDir());
-        _tray = new TrayHost();
+        _tray = new TrayHost(!preview);
         _tray.OpenRequested += () => Dispatcher.Invoke(ShowFromTray);
         _tray.ConnectRequested += () => Dispatcher.Invoke(() => { if (_user != null) Connect(); });
         _tray.DisconnectRequested += () => Dispatcher.Invoke(Disconnect);
         _tray.ExitRequested += () => Dispatcher.Invoke(ExitApp);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => PaintRates();
-        _timer.Start();
+        if (!preview) _timer.Start();
         Title = _config.AppName;
         Loaded += (_, _) => { if (_mutexOwned) Boot(); };
         Closing += OnClosing;
@@ -101,6 +119,7 @@ public partial class MainWindow : Window
             using var api = new ApiClient(_config.BackendUrl);
             var json = await api.LoginAsync(LoginLogic.NormalizeUser(_user), LoginLogic.NormalizePass(_pass));
             _account = json;
+            _rejected = null;
             _settings.SessionAccount = json;
             _settings.SessionGroup = GroupOf(json);
             _settings.Save();
@@ -108,10 +127,10 @@ public partial class MainWindow : Window
         }
         catch (ApiException ex) when (LoginLogic.DefiniteReject(ex))
         {
-            _account = null;
+            // Same as Android: keep the dashboard, explain the rejection in a card and offer «ورود دوباره».
+            _rejected = LoginLogic.MsgWrong;
+            if (_phase is "connecting" or "connected") Disconnect();
             ShowHome();
-            MessageBox.Show(LoginLogic.MsgWrong, LoginLogic.MsgRejectedTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
-            ShowLogin(null);
         }
         catch (Exception) { }
     }
@@ -125,7 +144,7 @@ public partial class MainWindow : Window
 
     void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (_reallyExit)
+        if (_reallyExit || _preview)
         {
             _helper?.Disconnect();
             _tray.Dispose();
@@ -137,6 +156,7 @@ public partial class MainWindow : Window
         }
         e.Cancel = true;
         Hide();
+        if (_preview) return;
         if (!_settings.TrayHintShown)
         {
             _tray.Balloon("viranet", "برنامه در سینی کنار ساعت مانده است.");
@@ -151,220 +171,951 @@ public partial class MainWindow : Window
         Close();
     }
 
+    // ---------------------------------------------------------------- Screens
+    // Layout, sizes and wording follow MainActivity.kt / AppsPage.kt of the Android app.
+
+    void SetScreen(UIElement content)
+    {
+        _homeScroll = null;
+        Root.Children.Clear();
+        Root.Children.Add(content);
+    }
+
+    /// <summary>Header bar of the inner pages (about, tunnel apps): back arrow and title.</summary>
+    StackPanel SubPage(string title, Action back)
+    {
+        var col = UiKit.Column(16, 10, 24);
+        var bar = new Grid { MinHeight = 52 };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var backButton = UiKit.IconButton(UiKit.Icons.Back, UiKit.Navy, "بازگشت", back);
+        bar.Children.Add(backButton);
+        var t = UiKit.Text(title, 18, true, UiKit.Navy);
+        t.VerticalAlignment = VerticalAlignment.Center;
+        t.Margin = new Thickness(4, 0, 0, 0);
+        Grid.SetColumn(t, 1);
+        bar.Children.Add(t);
+        col.Children.Add(bar);
+        col.Children.Add(UiKit.Gap(10));
+        return col;
+    }
+
+    string VersionLabel() => "نسخهٔ " + Fmt.Fa(AppVersion.Name);
+
+    void OpenShop()
+    {
+        if (!_config.HasBackend) return;
+        // The viranet shop of this backend. Purchase and renewal never call the panel from the app.
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_config.BackendUrl.TrimEnd('/') + "/shop") { UseShellExecute = true });
+        }
+        catch (Exception) { }
+    }
+
     void ShowLogin(string? error)
     {
-        var page = UiKit.Page();
-        page.Children.Add(UiKit.Logo(72) ?? UiKit.Text("viranet", 28, true, UiKit.Navy));
-        page.Children.Add(UiKit.Text("اتصال امن، ساده و پایدار", 15, false, UiKit.Muted));
-        if (!_config.HasBackend)
-            page.Children.Add(Note(LoginLogic.MsgNoBackend, true));
-        if (!string.IsNullOrEmpty(error))
-            page.Children.Add(Note(error, true));
-        page.Children.Add(UiKit.Text("نام کاربری", 13, true, UiKit.Navy));
-        var user = UiKit.Field();
-        user.Text = _settings.SessionUser ?? "";
-        page.Children.Add(user);
-        page.Children.Add(UiKit.Text("رمز عبور", 13, true, UiKit.Navy));
-        var pass = new PasswordBox { FontSize = 16, Padding = new Thickness(12, 10, 12, 10), FlowDirection = FlowDirection.LeftToRight };
-        page.Children.Add(pass);
-        var hint = UiKit.Text("", 13, false, UiKit.Muted);
-        var button = UiKit.Primary("ورود", () => { });
-        button.Click += async (_, _) =>
+        var root = new StackPanel { Background = UiKit.Paper };
+
+        var hero = new Border
         {
-            button.IsEnabled = false;
-            button.Content = LoginLogic.MsgChecking;
-            hint.Text = LoginLogic.MsgCheckingHint;
-            var outcome = await Task.Run(() => LoginLogic.Attempt(user.Text, pass.Password, _config.HasBackend, (u, p) =>
+            Background = new LinearGradientBrush(
+                new GradientStopCollection
+                {
+                    new GradientStop(UiKit.NavyDeep.Color, 0),
+                    new GradientStop(UiKit.Navy.Color, 0.55),
+                    new GradientStop(Color.FromRgb(0x12, 0x4E, 0x5A), 1)
+                }, new Point(0, 0), new Point(1, 1)),
+            Padding = new Thickness(16, 8, 16, 64)
+        };
+        var heroCol = new StackPanel();
+        var top = new Grid();
+        var info = UiKit.IconButton(UiKit.Icons.Info, UiKit.Alpha(210, Colors.White), "درباره و به‌روزرسانی", ShowAbout);
+        info.HorizontalAlignment = HorizontalAlignment.Right;
+        top.Children.Add(info);
+        heroCol.Children.Add(top);
+        var mark = UiKit.Mark(84);
+        mark.HorizontalAlignment = HorizontalAlignment.Center;
+        mark.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.35 };
+        heroCol.Children.Add(mark);
+        heroCol.Children.Add(UiKit.Gap(14));
+        var brand = UiKit.Text("viranet", 30, true, Brushes.White);
+        brand.TextAlignment = TextAlignment.Center;
+        heroCol.Children.Add(brand);
+        var tag = UiKit.Text("اتصال امن، ساده و پایدار", 14.5, false, UiKit.Alpha(215, Colors.White));
+        tag.TextAlignment = TextAlignment.Center;
+        heroCol.Children.Add(tag);
+        hero.Child = heroCol;
+        root.Children.Add(hero);
+
+        var card = new StackPanel();
+        card.Children.Add(UiKit.Text("ورود به حساب", 21, true, UiKit.Ink));
+        var sub = UiKit.Text("نام کاربری و رمز عبور سرویس خود را وارد کنید.", 14, false, UiKit.Muted);
+        sub.Margin = new Thickness(0, 2, 0, 0);
+        card.Children.Add(sub);
+        card.Children.Add(UiKit.Gap(20));
+
+        var userLabel = UiKit.Text("نام کاربری", 13.5, true, UiKit.Navy);
+        userLabel.Margin = new Thickness(2, 0, 2, 6);
+        card.Children.Add(userLabel);
+        var user = new TextBox { Text = _settings.SessionUser ?? "" };
+        System.Windows.Automation.AutomationProperties.SetName(user, "نام کاربری");
+        card.Children.Add(UiKit.FieldBox(UiKit.Icons.User, user));
+        card.Children.Add(UiKit.Gap(14));
+
+        var passLabel = UiKit.Text("رمز عبور", 13.5, true, UiKit.Navy);
+        passLabel.Margin = new Thickness(2, 0, 2, 6);
+        card.Children.Add(passLabel);
+        var pass = new PasswordBox();
+        var shown = new TextBox { Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetName(pass, "رمز عبور");
+        var passHost = new Grid();
+        passHost.Children.Add(pass);
+        passHost.Children.Add(shown);
+        Button? eye = null;
+        eye = UiKit.IconButton(UiKit.Icons.Eye, UiKit.Muted, "نمایش رمز", () =>
+        {
+            var hidden = shown.Visibility != Visibility.Visible;
+            if (hidden) { shown.Text = pass.Password; shown.Visibility = Visibility.Visible; pass.Visibility = Visibility.Collapsed; shown.Focus(); shown.CaretIndex = shown.Text.Length; }
+            else { pass.Password = shown.Text; pass.Visibility = Visibility.Visible; shown.Visibility = Visibility.Collapsed; pass.Focus(); }
+            eye!.Content = UiKit.Icon(hidden ? UiKit.Icons.EyeOff : UiKit.Icons.Eye, UiKit.Muted, 22);
+            eye.ToolTip = hidden ? "پنهان کردن رمز" : "نمایش رمز";
+        });
+        var passBox = UiKit.FieldBox(UiKit.Icons.Lock, pass, eye);
+        // The plain-text twin shares the same cell and styling as the password box.
+        foreach (var c in new Control[] { shown })
+        {
+            c.BorderThickness = new Thickness(0); c.Background = Brushes.Transparent; c.FontSize = 16; c.Foreground = UiKit.Ink;
+            c.Padding = new Thickness(8, 10, 8, 10); c.VerticalContentAlignment = VerticalAlignment.Center; c.FlowDirection = FlowDirection.LeftToRight;
+        }
+        if (passBox.Child is Grid pg)
+        {
+            pg.Children.Remove(pass);
+            Grid.SetColumn(passHost, 1);
+            pg.Children.Add(passHost);
+        }
+        string Secret() => shown.Visibility == Visibility.Visible ? shown.Text : pass.Password;
+        card.Children.Add(passBox);
+
+        var err = UiKit.Text(error ?? "", 14, false, UiKit.Danger);
+        var errRow = new Border
+        {
+            Background = UiKit.DangerSoft,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 12, 0, 0),
+            Visibility = string.IsNullOrWhiteSpace(error) && _config.HasBackend ? Visibility.Collapsed : Visibility.Visible
+        };
+        if (string.IsNullOrWhiteSpace(error) && !_config.HasBackend) err.Text = LoginLogic.MsgNoBackend;
+        var errGrid = new Grid();
+        errGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        errGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var alert = UiKit.Icon(UiKit.Icons.Alert, UiKit.Danger, 20);
+        alert.VerticalAlignment = VerticalAlignment.Top;
+        alert.Margin = new Thickness(0, 2, 0, 0);
+        errGrid.Children.Add(alert);
+        err.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(err, 1);
+        errGrid.Children.Add(err);
+        errRow.Child = errGrid;
+        card.Children.Add(errRow);
+        card.Children.Add(UiKit.Gap(12));
+
+        var checking = UiKit.Text(LoginLogic.MsgCheckingHint, 13, false, UiKit.Muted);
+        checking.TextAlignment = TextAlignment.Center;
+        checking.Margin = new Thickness(0, 8, 0, 0);
+        checking.Visibility = Visibility.Collapsed;
+        Button go = null!;
+        async void Submit()
+        {
+            if (!go.IsEnabled) return;
+            go.IsEnabled = false;
+            go.Content = LoginLogic.MsgChecking;
+            errRow.Visibility = Visibility.Collapsed;
+            checking.Visibility = Visibility.Visible;
+            var typedUser = user.Text;
+            var typedPass = Secret();
+            var outcome = await Task.Run(() => LoginLogic.Attempt(typedUser, typedPass, _config.HasBackend, (u, p) =>
             {
                 using var api = new ApiClient(_config.BackendUrl);
                 return api.LoginAsync(u, p).GetAwaiter().GetResult();
             }));
             if (outcome is LoginLogic.Outcome.Rejected rejected)
             {
-                hint.Text = rejected.Message;
-                hint.Foreground = UiKit.Danger;
-                button.IsEnabled = true;
-                button.Content = "ورود";
+                err.Text = rejected.Message;
+                errRow.Visibility = Visibility.Visible;
+                checking.Visibility = Visibility.Collapsed;
+                go.IsEnabled = true;
+                go.Content = "ورود";
                 return;
             }
             var ok = (LoginLogic.Outcome.Ok)outcome;
-            _user = LoginLogic.NormalizeUser(user.Text);
-            _pass = LoginLogic.NormalizePass(pass.Password);
+            _user = LoginLogic.NormalizeUser(typedUser);
+            _pass = LoginLogic.NormalizePass(typedPass);
             _account = ok.AccountJson;
+            _rejected = null;
             _settings.SessionUser = _user;
             _settings.SaveSecret(_pass);
             _settings.SessionAccount = _account;
-            _settings.SessionCredKey = LoginLogic.CredKey(user.Text, pass.Password);
+            _settings.SessionCredKey = LoginLogic.CredKey(typedUser, typedPass);
             _settings.SessionGroup = GroupOf(_account);
             _settings.Save();
             ShowHome();
             _ = CheckUpdateAsync(false);
-        };
-        page.Children.Add(button);
-        page.Children.Add(hint);
-        Root.Children.Clear();
-        Root.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        }
+        go = UiKit.Primary("ورود", Submit);
+        go.IsDefault = true;
+        card.Children.Add(go);
+        card.Children.Add(checking);
+
+        var cardBox = UiKit.CardBox(card, 22, 22);
+        cardBox.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Direction = 270, Opacity = 0.14, Color = UiKit.NavyDeep.Color };
+        cardBox.Margin = new Thickness(18, -44, 18, 0);
+        root.Children.Add(cardBox);
+
+        if (_config.HasBackend)
+        {
+            var buy = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) };
+            var q = UiKit.Text("حساب ندارید؟", 14, false, UiKit.Muted);
+            q.VerticalAlignment = VerticalAlignment.Center;
+            buy.Children.Add(q);
+            buy.Children.Add(UiKit.Link("خرید اشتراک", OpenShop));
+            root.Children.Add(buy);
+        }
+        var ver = UiKit.Text(VersionLabel(), 12, false, UiKit.Faint);
+        ver.TextAlignment = TextAlignment.Center;
+        ver.Margin = new Thickness(0, 22, 0, 18);
+        root.Children.Add(ver);
+
+        SetScreen(UiKit.Scroller(root));
+        if (!_preview)
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (string.IsNullOrEmpty(user.Text)) user.Focus(); else pass.Focus(); }));
     }
+
+    (string Text, Brush Fg, Brush Bg) StatusChip() => _phase switch
+    {
+        "connected" => ("متصل", UiKit.Teal, UiKit.TealSoft),
+        "connecting" => ("در حال اتصال", UiKit.Amber, UiKit.AmberSoft),
+        "stopping" => ("در حال قطع", UiKit.Muted, UiKit.IdleSoft),
+        "failed" => ("اتصال ناموفق", UiKit.Danger, UiKit.DangerSoft),
+        _ => ("قطع", UiKit.Muted, UiKit.IdleSoft)
+    };
+
+    string DetailText() => _phase switch
+    {
+        "connected" => "ترافیک رایانه از تونل امن viranet عبور می‌کند.",
+        "connecting" => ConnectText.Progress(null),
+        "stopping" => "در حال بستن تونل…",
+        "failed" => "برای تلاش دوباره، دکمه را بزنید.",
+        _ => "برای اتصال، دکمه را بزنید."
+    };
 
     void ShowHome()
     {
+        var keep = _homeScroll?.VerticalOffset ?? 0;
         var rows = CurrentRows();
-        var page = UiKit.Page();
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        bar.Children.Add(UiKit.Text(_config.AppName, 20, true, UiKit.Navy));
-        bar.Children.Add(UiKit.Quiet("برنامه‌ها", ShowApps));
-        bar.Children.Add(UiKit.Quiet("درباره", ShowAbout));
-        bar.Children.Add(UiKit.Quiet("خروج", ConfirmLogout));
-        page.Children.Add(bar);
-        if (_account != null)
+        JsonDocument? doc = null;
+        JsonElement? acc = null;
+        if (!string.IsNullOrEmpty(_account))
         {
-            var hints = LoginLogic.ReadHints(_account);
-            using var doc = JsonDocument.Parse(_account);
-            var days = JsonOpt.Str(doc.RootElement, "remaining_days");
-            var when = JsonOpt.Str(doc.RootElement, "expire_at_jalali");
-            var line = _user + (string.IsNullOrEmpty(when) ? "" : "  ·  " + Fmt.JalaliDate(when));
-            if (!string.IsNullOrEmpty(days)) line += "  ·  " + Fmt.Fa(days) + " روز";
-            page.Children.Add(UiKit.Text(line, 13, false, UiKit.Muted));
-            if (hints.Expired) page.Children.Add(Note(ConnectText.Failure(FailKind.Expired), true));
-            if (hints.Inactive) page.Children.Add(Note(ConnectText.Failure(FailKind.Inactive), true));
-            if (Servers.IsWireGuard(doc.RootElement)) page.Children.Add(Note(LoginLogic.MsgWireGuard, true));
-            else if (_config.Unified && Servers.GroupForAccount(doc.RootElement, _settings.SessionGroup) == null)
-                page.Children.Add(Note(LoginLogic.MsgUnknownGroup, true));
-            else if (!_config.Unified && !Servers.BackendMatches(JsonOpt.Str(doc.RootElement, "account_group").Length > 0
-                         ? JsonOpt.Str(doc.RootElement, "account_group") : JsonOpt.Str(doc.RootElement, "group"),
-                         _config.ServerGroup, false))
-                page.Children.Add(Note(ConnectText.WrongVersion(JsonOpt.Str(doc.RootElement, "group"), _config.ServerGroup), true));
+            try { doc = JsonDocument.Parse(_account); acc = doc.RootElement; } catch (JsonException) { }
         }
-        var connect = new Button
+        try
         {
-            Width = 132, Height = 132, Content = ConnectLabel(),
-            Background = _phase == "connected" ? UiKit.Teal : _phase == "failed" ? UiKit.Danger : UiKit.Navy,
-            Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = 16,
-            BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 12, 0, 8)
-        };
-        connect.Click += (_, _) =>
-        {
-            if (_phase is "connecting" or "connected" or "stopping") Disconnect();
-            else Connect();
-        };
-        page.Children.Add(connect);
-        _statusLine = UiKit.Text(StatusText(), 15, true, _phase == "failed" ? UiKit.Danger : UiKit.Ink);
-        _statusLine.TextAlignment = TextAlignment.Center;
-        page.Children.Add(_statusLine);
-        if (_phase == "failed" && _fail != null)
-        {
-            page.Children.Add(Note(ConnectText.Headline(_fail.Value) + "\n" + ConnectText.Failure(_fail.Value), true));
-            if (!string.IsNullOrEmpty(_detail))
-                page.Children.Add(UiKit.Text("جزئیات فنی: " + ConnectText.Clip(LoginLogic.Redact(_detail, _pass ?? "")), 12, false, UiKit.Muted));
+            var col = UiKit.Column(16, 6, 24);
+
+            // Top bar: brand + about
+            var bar = new Grid { MinHeight = 56 };
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var brandRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            brandRow.Children.Add(UiKit.Mark(34));
+            var brand = UiKit.Text(_config.AppName, 21, true, UiKit.Navy);
+            brand.VerticalAlignment = VerticalAlignment.Center;
+            brand.Margin = new Thickness(10, 0, 10, 0);
+            brandRow.Children.Add(brand);
+            bar.Children.Add(brandRow);
+            var info = UiKit.IconButton(UiKit.Icons.Info, UiKit.Muted, "درباره و به‌روزرسانی", ShowAbout);
+            Grid.SetColumn(info, 2);
+            bar.Children.Add(info);
+            col.Children.Add(bar);
+
+            // Background check said «wrong password / not allowed»: explain and offer «ورود دوباره».
+            if (!string.IsNullOrWhiteSpace(_rejected))
+            {
+                var warn = new StackPanel();
+                warn.Children.Add(UiKit.Head(UiKit.Icons.Alert, UiKit.Danger, LoginLogic.MsgRejectedTitle, 15.5, UiKit.Danger));
+                var why = UiKit.Text(_rejected, 14, false, UiKit.Ink);
+                why.Margin = new Thickness(0, 6, 0, 10);
+                warn.Children.Add(why);
+                warn.Children.Add(UiKit.Primary(LoginLogic.Relogin, Relogin, UiKit.Danger));
+                var warnBox = UiKit.CardBox(warn, 18, 14);
+                warnBox.Background = UiKit.DangerSoft;
+                warnBox.Margin = new Thickness(0, 0, 0, 10);
+                col.Children.Add(warnBox);
+            }
+            col.Children.Add(UiKit.Gap(6));
+
+            // Status chip + big round button
+            var chosen = rows.FirstOrDefault(r => r.Id == PreferredServer(rows));
+            var ready = chosen != null && chosen.Connectable && AccountUsable(acc);
+            var live = _phase is "connected" or "connecting";
+            var hero = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
+            var (chipText, chipFg, chipBg) = StatusChip();
+            var chipRow = new StackPanel { Orientation = Orientation.Horizontal };
+            chipRow.Children.Add(UiKit.Dot(chipFg, 8));
+            var chipLabel = UiKit.Text(chipText, 14, true, chipFg);
+            chipLabel.Margin = new Thickness(8, 0, 0, 0);
+            chipLabel.VerticalAlignment = VerticalAlignment.Center;
+            chipRow.Children.Add(chipLabel);
+            hero.Children.Add(new Border
+            {
+                Background = chipBg,
+                CornerRadius = new CornerRadius(50),
+                Padding = new Thickness(14, 5, 14, 5),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = chipRow
+            });
+            hero.Children.Add(UiKit.Gap(18));
+
+            Brush ringColor = _phase switch { "connected" => UiKit.TealSoft, "connecting" => UiKit.AmberSoft, "failed" => UiKit.DangerSoft, _ => UiKit.IdleSoft };
+            Brush coreColor = _phase switch { "connected" => UiKit.Teal, "connecting" => UiKit.Amber, "stopping" => UiKit.Faint, _ => UiKit.Navy };
+            var frame = new Grid { Width = 204, Height = 204, HorizontalAlignment = HorizontalAlignment.Center };
+            var ring = new System.Windows.Shapes.Ellipse { Width = 196, Height = 196, Fill = ringColor, RenderTransformOrigin = new Point(0.5, 0.5) };
+            frame.Children.Add(ring);
+            var coreContent = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var power = UiKit.Icon(UiKit.Icons.Power, Brushes.White, 46);
+            power.HorizontalAlignment = HorizontalAlignment.Center;
+            coreContent.Children.Add(power);
+            var coreLabel = UiKit.Text(ConnectLabel(), 17, true, Brushes.White);
+            coreLabel.TextAlignment = TextAlignment.Center;
+            coreLabel.Margin = new Thickness(0, 4, 0, 0);
+            coreContent.Children.Add(coreLabel);
+            var core = new Button
+            {
+                Width = 156,
+                Height = 156,
+                Background = coreColor,
+                Content = coreContent,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Style = (Style)Application.Current.Resources["VnCircle"],
+                IsEnabled = _phase != "stopping" && (live || ready),
+                ToolTip = live ? "قطع اتصال" : "اتصال"
+            };
+            System.Windows.Automation.AutomationProperties.SetName(core, live ? "قطع اتصال" : "اتصال");
+            core.Click += (_, _) =>
+            {
+                if (_phase is "connecting" or "connected") Disconnect();
+                else if (_phase != "stopping") Connect();
+            };
+            frame.Children.Add(core);
+            hero.Children.Add(frame);
+            if (_phase == "connecting" && !_preview)
+            {
+                var scale = new ScaleTransform(1, 1);
+                ring.RenderTransform = scale;
+                var pulse = new DoubleAnimation(0.92, 1.04, TimeSpan.FromMilliseconds(900)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+            }
+            hero.Children.Add(UiKit.Gap(14));
+            var name = UiKit.Text(chosen == null ? "" : ServerName(chosen), 18, true, UiKit.Ink);
+            name.TextAlignment = TextAlignment.Center;
+            hero.Children.Add(name);
+            _statusLine = UiKit.Text(DetailText(), 14, false, UiKit.Muted);
+            _statusLine.TextAlignment = TextAlignment.Center;
+            _statusLine.Margin = new Thickness(0, 2, 0, 0);
+            hero.Children.Add(_statusLine);
+            if (chosen != null && !chosen.Connectable)
+            {
+                var np = UiKit.Text(ConnectText.Failure(FailKind.NoProfile), 13, false, UiKit.Danger);
+                np.TextAlignment = TextAlignment.Center;
+                hero.Children.Add(np);
+            }
+            col.Children.Add(UiKit.CardBox(hero, 24, 20));
+
+            // Failure explanation (screenshot-friendly, like Android)
+            if (_phase == "failed" && _fail != null)
+            {
+                col.Children.Add(UiKit.Gap(12));
+                var box = new StackPanel();
+                box.Children.Add(UiKit.Head(UiKit.Icons.Alert, UiKit.Danger, ConnectText.Headline(_fail.Value), 15.5, UiKit.Danger));
+                var whyText = _fail == FailKind.WrongVersion && acc != null
+                    ? ConnectText.WrongVersion(JsonOpt.Str(acc.Value, "group"), _config.ServerGroup)
+                    : ConnectText.Failure(_fail.Value);
+                var why = UiKit.Text(whyText, 14, false, UiKit.Ink);
+                why.Margin = new Thickness(0, 6, 0, 0);
+                box.Children.Add(why);
+                if (!string.IsNullOrEmpty(_detail))
+                {
+                    var dt = UiKit.Text("جزئیات فنی", 12, true, UiKit.Muted);
+                    dt.Margin = new Thickness(0, 10, 0, 2);
+                    box.Children.Add(dt);
+                    box.Children.Add(new TextBox
+                    {
+                        Text = ConnectText.Clip(LoginLogic.Redact(_detail, _pass ?? "")),
+                        IsReadOnly = true,
+                        BorderThickness = new Thickness(0),
+                        Background = Brushes.Transparent,
+                        FontFamily = new FontFamily("Consolas"),
+                        FontSize = 12,
+                        Foreground = UiKit.Ink,
+                        TextWrapping = TextWrapping.Wrap,
+                        FlowDirection = FlowDirection.LeftToRight
+                    });
+                }
+                if (ConnectText.SuggestsOtherServer(_fail.Value))
+                {
+                    var other = UiKit.Secondary("انتخاب سرور دیگر", () => { if (_serverMenu != null) { _serverMenu.BringIntoView(); _serverMenu.Focus(); _serverMenu.IsDropDownOpen = true; } });
+                    other.Margin = new Thickness(0, 12, 0, 0);
+                    box.Children.Add(other);
+                }
+                col.Children.Add(new Border
+                {
+                    Background = UiKit.DangerSoft,
+                    BorderBrush = UiKit.DangerLine,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(16),
+                    Padding = new Thickness(16, 14, 16, 14),
+                    Child = box
+                });
+            }
+
+            // Traffic
+            col.Children.Add(UiKit.Gap(12));
+            var stats = new StackPanel();
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var down = Tile(UiKit.Icons.Down, UiKit.Teal, "دریافت", out _downValue, out _downUnit, out _downTotal);
+            var up = Tile(UiKit.Icons.Up, UiKit.Navy, "ارسال", out _upValue, out _upUnit, out _upTotal);
+            grid.Children.Add(down);
+            Grid.SetColumn(up, 2);
+            grid.Children.Add(up);
+            stats.Children.Add(grid);
+            stats.Children.Add(UiKit.Gap(12));
+            var ipRow = new Grid { Margin = new Thickness(4, 0, 4, 0) };
+            ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ipRow.Children.Add(UiKit.Icon(UiKit.Icons.Shield, UiKit.Teal, 20));
+            var ipLabel = UiKit.Text("آی‌پی تونل", 14, false, UiKit.Muted);
+            ipLabel.Margin = new Thickness(8, 0, 0, 0);
+            ipLabel.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(ipLabel, 1);
+            ipRow.Children.Add(ipLabel);
+            _tunnelBlock = UiKit.Ltr("—", 15, true, UiKit.Ink);
+            _tunnelBlock.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(_tunnelBlock, 2);
+            ipRow.Children.Add(_tunnelBlock);
+            stats.Children.Add(ipRow);
+            _exitBlock = null;
+            if (_phase == "connected")
+            {
+                stats.Children.Add(UiKit.Gap(8));
+                _exitBlock = UiKit.Text(_exitLine ?? "در حال پیدا کردن شهر…", 15, _exitLine != null, UiKit.Ink);
+                _exitBlock.FlowDirection = FlowDirection.LeftToRight;
+                _exitBlock.Margin = new Thickness(4, 0, 4, 0);
+                _exitBlock.TextAlignment = TextAlignment.Right;
+                stats.Children.Add(_exitBlock);
+            }
+            col.Children.Add(UiKit.CardBox(stats, 20, 16));
+
+            // One compact server menu
+            col.Children.Add(UiKit.Gap(12));
+            var sv = new StackPanel();
+            _serverMenu = null;
+            var wireGuard = acc != null && Servers.IsWireGuard(acc.Value);
+            var unknownGroup = acc != null && _config.Unified && Servers.GroupForAccount(acc.Value, _settings.SessionGroup) == null;
+            if (wireGuard || unknownGroup)
+            {
+                sv.Children.Add(UiKit.Text(wireGuard ? "سرویس WireGuard" : "نوع سرویس مشخص نیست", 15, true, UiKit.Danger));
+                var msg = UiKit.Text(wireGuard ? LoginLogic.MsgWireGuard : LoginLogic.MsgUnknownGroup, 14, false, UiKit.Ink);
+                msg.Margin = new Thickness(0, 4, 0, 10);
+                sv.Children.Add(msg);
+                sv.Children.Add(UiKit.Primary(LoginLogic.Relogin, Relogin, UiKit.Danger));
+            }
+            else if (rows.Count == 0)
+            {
+                sv.Children.Add(UiKit.Text("سرورها", 15, true, UiKit.Ink));
+                sv.Children.Add(UiKit.Text("سروری برای این نسخه ثبت نشده است.", 14, false, UiKit.Danger));
+            }
+            else
+            {
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var l = UiKit.Text("سرورها", 14, true, UiKit.Navy);
+                l.VerticalAlignment = VerticalAlignment.Center;
+                l.Margin = new Thickness(0, 0, 10, 0);
+                row.Children.Add(l);
+                var combo = new ComboBox();
+                System.Windows.Automation.AutomationProperties.SetName(combo, "انتخاب سرور");
+                var prefer = PreferredServer(rows);
+                foreach (var r in rows)
+                {
+                    var item = new ComboBoxItem { Content = ServerName(r), Tag = r.Id };
+                    combo.Items.Add(item);
+                    if (r.Id == prefer) combo.SelectedItem = item;
+                }
+                if (combo.SelectedIndex < 0 && combo.Items.Count > 0) combo.SelectedIndex = 0;
+                if (combo.SelectedItem is ComboBoxItem selected && selected.Tag is int sid) _serverId = sid;
+                combo.SelectionChanged += (_, _) =>
+                {
+                    if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not int id || id == _serverId) return;
+                    _serverId = id;
+                    if (!_preview) { _settings.LastServerId = id; _settings.Save(); }
+                    // Same as Android: a live tunnel moves to the new server right away.
+                    if (_phase is "connected" or "connecting") { Disconnect(); Connect(); }
+                    else
+                    {
+                        if (_phase == "failed") { _phase = "idle"; _fail = null; _detail = null; }
+                        ShowHome();
+                    }
+                };
+                _serverMenu = combo;
+                Grid.SetColumn(combo, 1);
+                row.Children.Add(combo);
+                sv.Children.Add(row);
+            }
+            col.Children.Add(UiKit.CardBox(sv, 16, 12));
+
+            // Tunnel apps card
+            col.Children.Add(UiKit.Gap(12));
+            col.Children.Add(TunnelAppsCard());
+
+            // Account
+            col.Children.Add(UiKit.Gap(12));
+            var accBox = new StackPanel();
+            var who = new Grid();
+            who.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            who.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            who.Children.Add(UiKit.Icon(UiKit.Icons.User, UiKit.Navy, 22));
+            var whoName = UiKit.Ltr(_user ?? "", 16, true, UiKit.Ink);
+            whoName.Margin = new Thickness(10, 0, 0, 0);
+            whoName.VerticalAlignment = VerticalAlignment.Center;
+            whoName.HorizontalAlignment = HorizontalAlignment.Left;
+            Grid.SetColumn(whoName, 1);
+            who.Children.Add(whoName);
+            accBox.Children.Add(who);
+            if (acc != null)
+            {
+                var a = acc.Value;
+                var offline = a.TryGetProperty("offline", out var off) && off.ValueKind == JsonValueKind.True;
+                var status = JsonOpt.Str(a, "status");
+                var expire = JsonOpt.Str(a, "expire_at_jalali");
+                if (!offline && (status.Length > 0 || expire.Length > 0))
+                {
+                    var parts = new List<string>();
+                    if (status.Length > 0) parts.Add("اشتراک: " + status);
+                    if (expire.Length > 0) parts.Add("انقضا: " + Fmt.JalaliDate(expire));
+                    var days = JsonOpt.Str(a, "remaining_days");
+                    if (days.Length > 0) parts.Add(Fmt.Fa(days) + " روز مانده");
+                    if (a.TryGetProperty("status_badges", out var badges) && badges.ValueKind == JsonValueKind.Array)
+                        foreach (var b in badges.EnumerateArray())
+                        {
+                            var s = b.ValueKind == JsonValueKind.String ? (b.GetString() ?? "").Trim() : "";
+                            if (s.Length > 0 && s != status) parts.Add(s);
+                        }
+                    var line = UiKit.Text(string.Join("  ·  ", parts), 14, false, status == "فعال" ? UiKit.Teal : UiKit.Muted);
+                    line.Margin = new Thickness(0, 6, 0, 0);
+                    accBox.Children.Add(line);
+                }
+                var hints = LoginLogic.ReadHints(_account);
+                if (hints.Expired || hints.Inactive)
+                {
+                    var h = UiKit.Text(ConnectText.Failure(hints.Expired ? FailKind.Expired : FailKind.Inactive), 13.5, true, UiKit.Danger);
+                    h.Margin = new Thickness(0, 6, 0, 0);
+                    accBox.Children.Add(h);
+                }
+                var backendGroup = JsonOpt.Str(a, "group");
+                if (!offline && !_config.Unified && backendGroup.Length > 0 && !Servers.BackendMatches(backendGroup, _config.ServerGroup, false))
+                {
+                    var wv = UiKit.Text(ConnectText.WrongVersion(backendGroup, _config.ServerGroup), 13.5, true, UiKit.Danger);
+                    wv.Margin = new Thickness(0, 6, 0, 0);
+                    accBox.Children.Add(wv);
+                }
+            }
+            accBox.Children.Add(UiKit.Gap(12));
+            var actions = new Grid();
+            actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var logout = UiKit.IconLabelButton(UiKit.Icons.Logout, LoginLogic.Logout, UiKit.Danger, ConfirmLogout);
+            if (_config.HasBackend)
+            {
+                actions.Children.Add(UiKit.Secondary("تمدید اشتراک", OpenShop));
+                Grid.SetColumn(logout, 2);
+            }
+            else Grid.SetColumnSpan(logout, 3);
+            actions.Children.Add(logout);
+            accBox.Children.Add(actions);
+            col.Children.Add(UiKit.CardBox(accBox, 20, 16));
+
+            var ver = UiKit.Text(VersionLabel(), 12, false, UiKit.Faint);
+            ver.TextAlignment = TextAlignment.Center;
+            ver.Margin = new Thickness(0, 16, 0, 0);
+            col.Children.Add(ver);
+            col.Children.Add(UiKit.Link("کپی گزارش اتصال برای پشتیبانی", CopyConnectionLog, UiKit.Muted, 13));
+
+            var scroll = UiKit.Scroller(col);
+            SetScreen(scroll);
+            _homeScroll = scroll;
+            if (keep > 0) scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(keep);
+            PaintRates();
         }
-        if (SplitRules.NeedsReconnect(_settings.AppliedFingerprint, _settings.Selection(), _self) && _phase == "connected")
+        finally { doc?.Dispose(); }
+    }
+
+    bool AccountUsable(JsonElement? acc)
+    {
+        if (acc == null) return true;
+        if (Servers.IsWireGuard(acc.Value)) return false;
+        return !(_config.Unified && Servers.GroupForAccount(acc.Value, _settings.SessionGroup) == null);
+    }
+
+    int PreferredServer(IReadOnlyList<ServerRow> rows)
+    {
+        if (_serverId != 0 && rows.Any(r => r.Id == _serverId)) return _serverId;
+        var last = _settings.LastServerId;
+        if (last != null && rows.Any(r => r.Id == last.Value)) return last.Value;
+        return rows.Count > 0 ? rows[0].Id : 0;
+    }
+
+    static string ServerName(ServerRow r) => string.IsNullOrEmpty(r.Name) ? "سرور " + Fmt.Fa(r.Id) : r.Name;
+
+    static Border Tile(string icon, Brush tint, string title, out TextBlock value, out TextBlock unit, out TextBlock total)
+    {
+        var box = new StackPanel();
+        var h = new StackPanel { Orientation = Orientation.Horizontal };
+        var dot = new Grid { Width = 28, Height = 28 };
+        dot.Children.Add(UiKit.Dot(Brushes.White, 28));
+        var ic = UiKit.Icon(icon, tint, 18);
+        ic.HorizontalAlignment = HorizontalAlignment.Center;
+        dot.Children.Add(ic);
+        h.Children.Add(dot);
+        var t = UiKit.Text(title, 13, true, UiKit.Muted);
+        t.Margin = new Thickness(8, 0, 0, 0);
+        t.VerticalAlignment = VerticalAlignment.Center;
+        h.Children.Add(t);
+        box.Children.Add(h);
+        value = new TextBlock { Text = "—", FontSize = 21, FontWeight = FontWeights.Bold, Foreground = UiKit.Ink };
+        unit = new TextBlock { Text = "", FontSize = 13, Foreground = UiKit.Muted, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom };
+        var valueRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        valueRow.Children.Add(value);
+        valueRow.Children.Add(unit);
+        box.Children.Add(valueRow);
+        total = UiKit.Text("مجموع: —", 12.5, false, UiKit.Muted);
+        box.Children.Add(total);
+        return new Border { Background = UiKit.Paper, CornerRadius = new CornerRadius(14), Padding = new Thickness(12), Child = box };
+    }
+
+    UIElement TunnelAppsCard()
+    {
+        var sel = SafeSelection();
+        var content = new StackPanel();
+        content.Children.Add(UiKit.Head(UiKit.Icons.Apps, UiKit.Teal, SplitRules.Title, 16, UiKit.Ink));
+        var sum = UiKit.Text(SplitRules.Summary(sel, _self), 14, false, UiKit.Muted);
+        sum.Margin = new Thickness(0, 6, 0, 0);
+        content.Children.Add(sum);
+        var live = _phase is "connected" or "connecting";
+        if (live && SplitRules.NeedsReconnect(_settings.AppliedFingerprint, sel, _self))
         {
-            page.Children.Add(Note(SplitRules.ReconnectHint, false));
-            page.Children.Add(UiKit.Primary(SplitRules.ReconnectAction, () => { Disconnect(); Connect(); }));
+            var hint = UiKit.Text(SplitRules.ReconnectHint, 13.5, false, UiKit.Amber);
+            hint.Margin = new Thickness(0, 10, 0, 8);
+            content.Children.Add(hint);
+            content.Children.Add(UiKit.Secondary(SplitRules.ReconnectAction, ReconnectTunnel, UiKit.Amber));
         }
-        var stats = new StackPanel();
-        var grid = new UniformGrid { Columns = 2 };
-        grid.Children.Add(Stat("دریافت", out var downValue, out var downUnit));
-        grid.Children.Add(Stat("ارسال", out var upValue, out var upUnit));
-        _downValue = downValue;
-        _upValue = upValue;
-        _downUnit = downUnit;
-        _upUnit = upUnit;
-        stats.Children.Add(grid);
-        _exitBlock = UiKit.Text(_phase == "connected" ? (_exitLine ?? "در حال پیدا کردن شهر…") : "", 14, false, UiKit.Ink);
-        _exitBlock.FlowDirection = FlowDirection.LeftToRight;
-        stats.Children.Add(_exitBlock);
-        if (!string.IsNullOrEmpty(_tunnelIp))
-            stats.Children.Add(UiKit.Text("آی‌پی تونل  " + _tunnelIp, 13, false, UiKit.Muted));
-        page.Children.Add(UiKit.CardBox(stats));
-        page.Children.Add(UiKit.Text("سرور", 13, true, UiKit.Navy));
-        var combo = new ComboBox { Margin = new Thickness(0, 4, 0, 8), FlowDirection = FlowDirection.RightToLeft };
-        foreach (var row in rows)
-            combo.Items.Add(new ComboBoxItem { Content = string.IsNullOrEmpty(row.Name) ? "سرور " + Fmt.Fa(row.Id) : row.Name, Tag = row.Id });
-        if (combo.Items.Count == 0) combo.Items.Add("سروری برای این نسخه ثبت نشده است.");
-        var prefer = _settings.LastServerId ?? (rows.Count > 0 ? rows[0].Id : 0);
-        for (var i = 0; i < combo.Items.Count; i++)
-            if (combo.Items[i] is ComboBoxItem item && item.Tag is int id && id == prefer) combo.SelectedIndex = i;
-        if (combo.SelectedIndex < 0 && combo.Items.Count > 0) combo.SelectedIndex = 0;
-        combo.SelectionChanged += (_, _) =>
+        var card = new Button
         {
-            if (combo.SelectedItem is ComboBoxItem item && item.Tag is int id) _serverId = id;
+            Content = content,
+            Background = UiKit.Card,
+            Padding = new Thickness(16),
+            Tag = new CornerRadius(20),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Style = (Style)Application.Current.Resources["VnCardButton"],
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 10, ShadowDepth = 1, Direction = 270, Opacity = 0.10, Color = UiKit.Navy.Color }
         };
-        if (combo.SelectedItem is ComboBoxItem selected && selected.Tag is int sid) _serverId = sid;
-        page.Children.Add(combo);
-        page.Children.Add(UiKit.Text(SplitRules.Summary(_settings.Selection(), _self), 13, false, UiKit.Muted));
-        Root.Children.Clear();
-        Root.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        PaintRates();
+        System.Windows.Automation.AutomationProperties.SetName(card, SplitRules.Title);
+        card.Click += (_, _) => ShowApps();
+        return card;
+    }
+
+    SplitRules.Selection SafeSelection()
+    {
+        try { return _settings.Selection(); }
+        catch (Exception) { return SplitRules.Selection.All; }
+    }
+
+    void ReconnectTunnel()
+    {
+        Disconnect();
+        Connect();
+    }
+
+    void Relogin()
+    {
+        var name = _user;
+        var why = _rejected;
+        if (_phase is "connecting" or "connected") Disconnect();
+        _user = _pass = _account = null;
+        _rejected = null;
+        _settings.ClearSession();
+        _settings.SessionUser = name;
+        _settings.Save();
+        ShowLogin(why);
+    }
+
+    void AddLog(string line)
+    {
+        lock (_log)
+        {
+            _log.Add(DateTime.Now.ToString("HH:mm:ss") + " " + line);
+            if (_log.Count > 60) _log.RemoveRange(0, _log.Count - 60);
+        }
+    }
+
+    void CopyConnectionLog()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("viranet windows " + AppVersion.Name + " (" + AppVersion.Code + ")");
+        sb.AppendLine("OS: " + Environment.OSVersion.VersionString);
+        sb.AppendLine("phase: " + _phase + (_fail != null ? " / " + _fail : ""));
+        lock (_log)
+            foreach (var l in _log) sb.AppendLine(l);
+        var text = LoginLogic.Redact(sb.ToString(), _pass ?? "");
+        if (_config.KeyPassphrase.Length > 0) text = text.Replace(_config.KeyPassphrase, "***");
+        try
+        {
+            Clipboard.SetText(text);
+            _tray.Balloon("viranet", "گزارش اتصال کپی شد. آن را برای پشتیبانی بفرستید.");
+        }
+        catch (Exception) { }
     }
 
     void ShowApps()
     {
-        var selection = _settings.Selection();
+        var selection = SafeSelection();
         var mode = selection.Mode;
         var picked = new HashSet<string>(selection.Exes, StringComparer.OrdinalIgnoreCase);
-        var page = UiKit.Page();
-        page.Children.Add(UiKit.Text(SplitRules.Title, 20, true, UiKit.Navy));
-        page.Children.Add(UiKit.Text("مشخص کنید کدام برنامه‌ها از تونل بروند و کدام مستقیم.", 14, false, UiKit.Muted));
-        var hint = UiKit.Text(SplitRules.ListHint(mode), 13, true, UiKit.Teal);
-        var radios = new StackPanel();
-        void AddMode(SplitMode m, string title)
+        var col = SubPage(SplitRules.Title, ShowHome);
+        col.Children.Add(UiKit.Text("مشخص کنید کدام برنامه‌ها از تونل بروند و کدام مستقیم.", 14, false, UiKit.Muted));
+        col.Children.Add(UiKit.Gap(12));
+        var listHint = UiKit.Text(SplitRules.ListHint(mode), 13.5, true, UiKit.Teal);
+        var count = UiKit.Text("", 12.5, false, UiKit.Faint);
+
+        var banner = new Border { Background = UiKit.AmberSoft, CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 12, 14, 12), Visibility = Visibility.Collapsed };
+        var bannerCol = new StackPanel();
+        bannerCol.Children.Add(UiKit.Text(SplitRules.ReconnectHint, 13.5, false, UiKit.Amber));
+        var again = UiKit.Secondary(SplitRules.ReconnectAction, () => { ReconnectTunnel(); ShowHome(); }, UiKit.Amber);
+        again.Margin = new Thickness(0, 8, 0, 0);
+        bannerCol.Children.Add(again);
+        banner.Child = bannerCol;
+        SplitRules.Selection Current() => new(mode, new HashSet<string>(picked, StringComparer.OrdinalIgnoreCase));
+        void UpdateBanner()
         {
-            var radio = new RadioButton { Content = title, IsChecked = mode == m, Margin = new Thickness(0, 4, 0, 0), GroupName = "split" };
-            radio.Checked += (_, _) =>
-            {
-                mode = m;
-                hint.Text = SplitRules.ListHint(m);
-                SaveSplit(mode, picked);
-            };
-            radios.Children.Add(radio);
-            radios.Children.Add(UiKit.Text(SplitRules.ModeDetail(m), 12, false, UiKit.Faint));
+            var live = _phase is "connected" or "connecting";
+            banner.Visibility = live && SplitRules.NeedsReconnect(_settings.AppliedFingerprint, Current(), _self) ? Visibility.Visible : Visibility.Collapsed;
         }
-        AddMode(SplitMode.All, SplitRules.ModeAll);
-        AddMode(SplitMode.Only, SplitRules.ModeOnly);
-        AddMode(SplitMode.Except, SplitRules.ModeExcept);
-        page.Children.Add(radios);
-        page.Children.Add(hint);
-        page.Children.Add(Note(SplitRules.SelfReason + "\n" + SplitRules.Limitation, false));
-        var search = UiKit.Field();
-        search.ToolTip = "جستجوی برنامه";
-        page.Children.Add(search);
-        var system = new CheckBox { Content = SplitRules.ShowSystem, IsChecked = _settings.ShowSystem, Margin = new Thickness(0, 0, 0, 8) };
-        page.Children.Add(system);
-        var list = new StackPanel();
-        var apps = InstalledApps.Load(_self);
-        void Rebuild()
+
+        var chromes = new List<(SplitMode Mode, Button Row, System.Windows.Shapes.Ellipse Dot)>();
+        var rows = new List<(SplitRules.AppEntry App, Border Root, CheckBox Box)>();
+        var mute = false;
+        void PaintModes()
         {
-            list.Children.Clear();
-            var shown = apps.Where(a => SplitRules.Shown(a, search.Text, system.IsChecked == true)).ToList();
-            if (shown.Count == 0)
-                list.Children.Add(UiKit.Text(string.IsNullOrWhiteSpace(search.Text) ? SplitRules.EmptyList : SplitRules.EmptySearch, 14, false, UiKit.Muted));
-            foreach (var app in shown)
+            foreach (var (m, row, dot) in chromes)
             {
-                var box = new CheckBox
-                {
-                    Content = app.Name + (app.Self ? "  (همیشه داخل تونل)" : ""),
-                    IsChecked = app.Self || picked.Contains(SplitRules.NormalizeExe(app.Path)),
-                    IsEnabled = !app.Self,
-                    Margin = new Thickness(0, 2, 0, 2),
-                    ToolTip = app.Path
-                };
-                box.Checked += (_, _) => { picked.Add(app.Path); SaveSplit(mode, picked); };
-                box.Unchecked += (_, _) => { picked.Remove(app.Path); SaveSplit(mode, picked); };
-                list.Children.Add(box);
+                var on = m == mode;
+                row.Background = on ? UiKit.TealSoft : UiKit.Card;
+                row.BorderBrush = on ? UiKit.Teal : UiKit.Line;
+                row.BorderThickness = new Thickness(on ? 2 : 1);
+                dot.Fill = on ? UiKit.Teal : Brushes.Transparent;
+                dot.Stroke = on ? UiKit.Teal : UiKit.Faint;
             }
+            listHint.Text = SplitRules.ListHint(mode);
         }
-        search.TextChanged += (_, _) => Rebuild();
-        system.Checked += (_, _) => { _settings.ShowSystem = true; _settings.Save(); Rebuild(); };
-        system.Unchecked += (_, _) => { _settings.ShowSystem = false; _settings.Save(); Rebuild(); };
-        Rebuild();
-        page.Children.Add(list);
-        if (_phase == "connected")
-            page.Children.Add(UiKit.Primary(SplitRules.ReconnectAction, () => { Disconnect(); Connect(); ShowHome(); }));
-        page.Children.Add(UiKit.Quiet("بازگشت", ShowHome));
-        Root.Children.Clear();
-        Root.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        bool CheckedFor(SplitRules.AppEntry app) => app.Self ? mode != SplitMode.Except : picked.Contains(SplitRules.NormalizeExe(app.Path));
+        void RepaintChecks()
+        {
+            mute = true;
+            foreach (var r in rows) r.Box.IsChecked = CheckedFor(r.App);
+            mute = false;
+            foreach (var r in rows) r.Root.Background = !r.App.Self && picked.Contains(SplitRules.NormalizeExe(r.App.Path)) ? UiKit.TealSoft : Brushes.Transparent;
+        }
+        void Save()
+        {
+            if (!_preview) SaveSplit(mode, picked);
+            UpdateBanner();
+        }
+        foreach (var (m, title) in new[] { (SplitMode.All, SplitRules.ModeAll), (SplitMode.Only, SplitRules.ModeOnly), (SplitMode.Except, SplitRules.ModeExcept) })
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var dot = new System.Windows.Shapes.Ellipse { Width = 18, Height = 18, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center };
+            g.Children.Add(dot);
+            var tc = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
+            tc.Children.Add(UiKit.Text(title, 15, true, UiKit.Ink));
+            var d = UiKit.Text(SplitRules.ModeDetail(m), 13, false, UiKit.Muted);
+            d.Margin = new Thickness(0, 2, 0, 0);
+            tc.Children.Add(d);
+            Grid.SetColumn(tc, 1);
+            g.Children.Add(tc);
+            var row = new Button
+            {
+                Content = g,
+                Padding = new Thickness(12),
+                Tag = new CornerRadius(14),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Style = (Style)Application.Current.Resources["VnCardButton"],
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(row, title);
+            var mm = m;
+            row.Click += (_, _) =>
+            {
+                if (mode == mm) return;
+                mode = mm;
+                Save();
+                PaintModes();
+                RepaintChecks();
+            };
+            chromes.Add((m, row, dot));
+            col.Children.Add(row);
+        }
+        PaintModes();
+        col.Children.Add(banner);
+        col.Children.Add(UiKit.Gap(8));
+        col.Children.Add(UiKit.Text(SplitRules.SelfReason, 13, false, UiKit.Muted));
+        var fresh = UiKit.Text("اتصال تازه همین انتخاب را به کار می‌برد.", 13, false, UiKit.Muted);
+        fresh.Margin = new Thickness(0, 2, 0, 0);
+        col.Children.Add(fresh);
+        var lim = UiKit.Text(SplitRules.Limitation, 12.5, false, UiKit.Faint);
+        lim.Margin = new Thickness(0, 4, 0, 0);
+        col.Children.Add(lim);
+        col.Children.Add(UiKit.Gap(12));
+
+        var search = new TextBox { FlowDirection = FlowDirection.RightToLeft };
+        System.Windows.Automation.AutomationProperties.SetName(search, "جستجوی نام برنامه");
+        var placeholder = UiKit.Text("جستجوی نام برنامه", 15, false, UiKit.Faint);
+        placeholder.IsHitTestVisible = false;
+        placeholder.VerticalAlignment = VerticalAlignment.Center;
+        placeholder.Margin = new Thickness(14, 0, 14, 0);
+        var searchBorder = new Border { Background = UiKit.Card, BorderBrush = UiKit.FieldLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), MinHeight = 48 };
+        var searchGrid = new Grid();
+        search.BorderThickness = new Thickness(0);
+        search.Background = Brushes.Transparent;
+        search.FontSize = 15;
+        search.Padding = new Thickness(12, 10, 12, 10);
+        search.VerticalContentAlignment = VerticalAlignment.Center;
+        searchGrid.Children.Add(placeholder);
+        searchGrid.Children.Add(search);
+        searchBorder.Child = searchGrid;
+        search.GotKeyboardFocus += (_, _) => { searchBorder.BorderBrush = UiKit.Teal; searchBorder.BorderThickness = new Thickness(2); };
+        search.LostKeyboardFocus += (_, _) => { searchBorder.BorderBrush = UiKit.FieldLine; searchBorder.BorderThickness = new Thickness(1); };
+        col.Children.Add(searchBorder);
+        col.Children.Add(UiKit.Gap(8));
+        var system = new CheckBox { Content = SplitRules.ShowSystem, IsChecked = _settings.ShowSystem, Margin = new Thickness(0, 4, 0, 4) };
+        col.Children.Add(system);
+        col.Children.Add(listHint);
+        col.Children.Add(count);
+        var empty = UiKit.Text("", 14, false, UiKit.Muted);
+        empty.TextAlignment = TextAlignment.Center;
+        empty.Margin = new Thickness(0, 18, 0, 8);
+        empty.Visibility = Visibility.Collapsed;
+        var list = new StackPanel();
+        var apps = _preview ? PreviewApps() : InstalledApps.Load(_self);
+        void ApplyVisibility()
+        {
+            var n = 0;
+            foreach (var r in rows)
+            {
+                var show = SplitRules.Shown(r.App, search.Text, system.IsChecked == true);
+                r.Root.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                if (show) n++;
+            }
+            empty.Visibility = n == 0 ? Visibility.Visible : Visibility.Collapsed;
+            empty.Text = string.IsNullOrWhiteSpace(search.Text) ? SplitRules.EmptyList : SplitRules.EmptySearch;
+            count.Text = Fmt.Fa(n) + " برنامه در فهرست  ·  " + Fmt.Fa(picked.Count) + " انتخاب‌شده";
+            placeholder.Visibility = string.IsNullOrEmpty(search.Text) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        foreach (var app in apps)
+        {
+            var g = new Grid { MinHeight = 52 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.Children.Add(AppIcon(app));
+            var names = new StackPanel { Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            var title = UiKit.Text(app.Self ? app.Name + " (ویرا‌نت)" : app.Name, 15, true, UiKit.Ink);
+            title.TextWrapping = TextWrapping.NoWrap;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            names.Children.Add(title);
+            if (app.Self) names.Children.Add(UiKit.Text("همیشه از تونل", 12, false, UiKit.Faint));
+            else
+            {
+                var path = UiKit.Ltr(app.Path, 12, false, UiKit.Faint);
+                path.HorizontalAlignment = HorizontalAlignment.Left;
+                path.TextAlignment = TextAlignment.Right;
+                path.ToolTip = app.Path;
+                names.Children.Add(path);
+            }
+            Grid.SetColumn(names, 1);
+            g.Children.Add(names);
+            var box = new CheckBox { IsChecked = CheckedFor(app), IsEnabled = !app.Self, VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(box, app.Self ? SplitRules.SelfReason : "انتخاب " + app.Name);
+            Grid.SetColumn(box, 2);
+            g.Children.Add(box);
+            var rowBorder = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 0), Child = g, Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
+            var entry = (app, rowBorder, box);
+            rows.Add(entry);
+            void Paint() => rowBorder.Background = !app.Self && picked.Contains(SplitRules.NormalizeExe(app.Path)) ? UiKit.TealSoft : Brushes.Transparent;
+            box.Checked += (_, _) => { if (mute || app.Self) return; picked.Add(SplitRules.NormalizeExe(app.Path)); Paint(); Save(); ApplyVisibility(); };
+            box.Unchecked += (_, _) => { if (mute || app.Self) return; picked.Remove(SplitRules.NormalizeExe(app.Path)); Paint(); Save(); ApplyVisibility(); };
+            rowBorder.MouseLeftButtonUp += (_, e) => { if (app.Self || e.OriginalSource is CheckBox) return; box.IsChecked = box.IsChecked != true; };
+            Paint();
+            list.Children.Add(rowBorder);
+        }
+        search.TextChanged += (_, _) => ApplyVisibility();
+        system.Checked += (_, _) => { if (!_preview) { _settings.ShowSystem = true; _settings.Save(); } ApplyVisibility(); };
+        system.Unchecked += (_, _) => { if (!_preview) { _settings.ShowSystem = false; _settings.Save(); } ApplyVisibility(); };
+        ApplyVisibility();
+        UpdateBanner();
+        col.Children.Add(empty);
+        col.Children.Add(list);
+        SetScreen(UiKit.Scroller(col));
+    }
+
+    static readonly Dictionary<string, ImageSource?> IconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    static FrameworkElement AppIcon(SplitRules.AppEntry app)
+    {
+        ImageSource? src = null;
+        if (!IconCache.TryGetValue(app.Path, out src))
+        {
+            try
+            {
+                if (File.Exists(app.Path))
+                {
+                    using var icon = System.Drawing.Icon.ExtractAssociatedIcon(app.Path);
+                    if (icon != null)
+                    {
+                        src = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty,
+                            System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                        src.Freeze();
+                    }
+                }
+            }
+            catch (Exception) { src = null; }
+            IconCache[app.Path] = src;
+        }
+        if (app.Self) return UiKit.Mark(32);
+        if (src != null) return new Image { Source = src, Width = 32, Height = 32, VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
+        var fallback = UiKit.Icon(UiKit.Icons.Apps, UiKit.Muted, 28);
+        fallback.Width = 32;
+        return fallback;
     }
 
     void SaveSplit(SplitMode mode, IEnumerable<string> exes)
@@ -375,32 +1126,114 @@ public partial class MainWindow : Window
 
     void ShowAbout()
     {
-        var page = UiKit.Page();
-        page.Children.Add(UiKit.Logo(64) ?? UiKit.Text("viranet", 22, true, UiKit.Navy));
-        page.Children.Add(UiKit.Text("نسخهٔ " + Fmt.Fa(AppVersion.Name) + "  ·  کد " + Fmt.Fa(AppVersion.Code), 14, false, UiKit.Muted));
-        page.Children.Add(UiKit.CardBox(UiKit.Text(
-            "موتور تونل OpenVPN ۲.۶ است، از همان خانوادهٔ ics-openvpn که برنامهٔ اندروید روی آن ساخته شده (پروانهٔ GPLv2).\n" +
-            "تقسیم برنامه‌ها با WinDivert ۲.۲ (LGPL-3.0) و اجازهٔ مدیر انجام می‌شود.\n" +
-            "فونت وزیرمتن (OFL). نام محصول viranet است. شناسهٔ اندروید ir.viravpn.app فقط برای به‌روزرسانی نصب‌های قبلی است.",
-            13, false, UiKit.Ink)));
-        _aboutStatus = UiKit.Text(_config.HasBackend ? "برای دیدن نسخهٔ جدید، بررسی را بزنید." : "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست.", 14);
-        _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
-        var box = new StackPanel();
-        box.Children.Add(_aboutStatus);
-        box.Children.Add(_aboutBar);
-        page.Children.Add(UiKit.CardBox(box));
+        var col = SubPage("درباره و به‌روزرسانی", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
+        var head = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var mark = UiKit.Mark(64);
+        mark.HorizontalAlignment = HorizontalAlignment.Center;
+        head.Children.Add(mark);
+        head.Children.Add(UiKit.Gap(10));
+        var brand = UiKit.Text("viranet", 22, true, UiKit.Navy);
+        brand.TextAlignment = TextAlignment.Center;
+        head.Children.Add(brand);
+        var ver = UiKit.Text(VersionLabel() + " · کد " + Fmt.Fa(AppVersion.Code) + " · ویندوز", 14, false, UiKit.Muted);
+        ver.TextAlignment = TextAlignment.Center;
+        head.Children.Add(ver);
+        _aboutButton = null;
         if (_config.HasBackend)
         {
-            _aboutButton = UiKit.Primary("بررسی به‌روزرسانی", () =>
+            head.Children.Add(UiKit.Gap(12));
+            _aboutButton = UiKit.Primary(_installReady ? "نصب" : "بررسی به‌روزرسانی", () =>
             {
                 if (_installReady) InstallUpdate();
                 else _ = CheckUpdateAsync(true);
             });
-            page.Children.Add(_aboutButton);
+            head.Children.Add(_aboutButton);
         }
-        page.Children.Add(UiKit.Quiet("بازگشت", () => { if (_user != null) ShowHome(); else ShowLogin(null); }));
-        Root.Children.Clear();
-        Root.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        col.Children.Add(UiKit.CardBox(head, 20, 20));
+        col.Children.Add(UiKit.Gap(12));
+        _aboutStatus = UiKit.Text(_config.HasBackend ? "برای دیدن نسخهٔ جدید، بررسی را بزنید." :
+            "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5);
+        _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
+        var box = new StackPanel();
+        box.Children.Add(_aboutStatus);
+        box.Children.Add(_aboutBar);
+        col.Children.Add(UiKit.CardBox(box, 20, 18));
+        col.Children.Add(UiKit.Gap(12));
+        col.Children.Add(UiKit.CardBox(UiKit.Text(
+            "موتور تونل OpenVPN ۲.۶ است، از همان خانوادهٔ ics-openvpn که برنامهٔ اندروید روی آن ساخته شده (پروانهٔ GPLv2).\n" +
+            "تقسیم برنامه‌ها با WinDivert ۲.۲ (LGPL-3.0) و اجازهٔ مدیر انجام می‌شود.\n" +
+            "فونت وزیرمتن (OFL). ناشر: ViraNet.",
+            13, false, UiKit.Muted), 20, 18));
+        SetScreen(UiKit.Scroller(col));
+    }
+
+    void ConfirmLogout()
+    {
+        // In-window dialog like the Android one: title, body, red «خروج» and «انصراف».
+        var overlay = new Grid { Background = UiKit.Alpha(110, UiKit.NavyDeep.Color) };
+        var box = new StackPanel();
+        box.Children.Add(UiKit.Text(LoginLogic.LogoutTitle, 18, true, UiKit.Ink));
+        box.Children.Add(UiKit.Gap(8));
+        box.Children.Add(UiKit.Text(LoginLogic.LogoutBody, 14.5, false, UiKit.Muted));
+        box.Children.Add(UiKit.Gap(18));
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var yes = UiKit.Primary(LoginLogic.Logout, () =>
+        {
+            Root.Children.Remove(overlay);
+            Disconnect();
+            _user = _pass = _account = null;
+            _rejected = null;
+            _settings.ClearSession();
+            _settings.Save();
+            ShowLogin(null);
+        }, UiKit.Danger);
+        var no = UiKit.Secondary("انصراف", () => Root.Children.Remove(overlay), UiKit.Navy);
+        no.IsCancel = true;
+        row.Children.Add(yes);
+        Grid.SetColumn(no, 2);
+        row.Children.Add(no);
+        box.Children.Add(row);
+        var card = UiKit.CardBox(box, 22, 20);
+        card.Margin = new Thickness(26);
+        card.VerticalAlignment = VerticalAlignment.Center;
+        overlay.Children.Add(card);
+        overlay.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource == overlay) Root.Children.Remove(overlay); };
+        Root.Children.Add(overlay);
+        no.Focus();
+    }
+
+    void PaintRates()
+    {
+        var now = DateTime.UtcNow;
+        if (!_preview)
+        {
+            if (_prevIn >= 0)
+            {
+                var dt = (now - _prevAt).TotalSeconds;
+                if (dt > 0)
+                {
+                    _rateIn = Math.Max(0, (_bytesIn - _prevIn) / dt);
+                    _rateOut = Math.Max(0, (_bytesOut - _prevOut) / dt);
+                }
+            }
+            _prevIn = _bytesIn;
+            _prevOut = _bytesOut;
+            _prevAt = now;
+        }
+        if (_downValue == null || _upValue == null) return;
+        var on = _phase == "connected";
+        var down = Fmt.Rate(on ? _rateIn : -1);
+        var up = Fmt.Rate(on ? _rateOut : -1);
+        _downValue.Text = down.Value;
+        _upValue.Text = up.Value;
+        if (_downUnit != null) _downUnit.Text = down.Unit;
+        if (_upUnit != null) _upUnit.Text = up.Unit;
+        if (_downTotal != null) _downTotal.Text = "مجموع: " + (on ? Fmt.Total(_bytesIn) : "—");
+        if (_upTotal != null) _upTotal.Text = "مجموع: " + (on ? Fmt.Total(_bytesOut) : "—");
+        if (_tunnelBlock != null) _tunnelBlock.Text = on && !string.IsNullOrEmpty(_tunnelIp) ? _tunnelIp : "—";
     }
 
     async Task CheckUpdateAsync(bool force)
@@ -543,8 +1376,19 @@ public partial class MainWindow : Window
         }
         var setup = Path.Combine(AppPaths.LocalData, "updates", "viranet-setup.exe");
         File.Copy(dest, setup, true);
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(setup) { UseShellExecute = true });
-        if (_aboutStatus != null) _aboutStatus.Text = "نصب‌کننده باز شد. بعد از پایان، برنامه را دوباره اجرا کنید.";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(setup) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // The user declined the administrator prompt.
+            if (_aboutStatus != null) _aboutStatus.Text = "نصب لغو شد. برای نصب نسخهٔ جدید، اجازهٔ مدیر لازم است.";
+            return;
+        }
+        // The installer replaces files in the program folder, so this window closes and releases its lock.
+        // The last page of the installer starts the new version.
+        ExitApp();
     }
 
     void Connect()
@@ -636,6 +1480,7 @@ public partial class MainWindow : Window
         }
         if (ev.Ev == "log" && !string.IsNullOrWhiteSpace(ev.Line))
         {
+            AddLog(ev.Line);
             _detail = ev.Line;
             var kind = ConnectText.Classify(ev.Line);
             if (kind != null && _phase == "connecting")
@@ -741,40 +1586,6 @@ public partial class MainWindow : Window
         if (_user != null) ShowHome();
     }
 
-    void ConfirmLogout()
-    {
-        if (MessageBox.Show(LoginLogic.LogoutBody, LoginLogic.LogoutTitle, MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
-            return;
-        Disconnect();
-        _user = _pass = _account = null;
-        _settings.ClearSession();
-        _settings.Save();
-        ShowLogin(null);
-    }
-
-    void PaintRates()
-    {
-        var now = DateTime.UtcNow;
-        if (_prevIn >= 0)
-        {
-            var dt = (now - _prevAt).TotalSeconds;
-            if (dt > 0)
-            {
-                _rateIn = Math.Max(0, (_bytesIn - _prevIn) / dt);
-                _rateOut = Math.Max(0, (_bytesOut - _prevOut) / dt);
-            }
-        }
-        _prevIn = _bytesIn;
-        _prevOut = _bytesOut;
-        _prevAt = now;
-        if (_downValue == null) return;
-        var down = Fmt.Rate(_phase == "connected" ? _rateIn : -1);
-        var up = Fmt.Rate(_phase == "connected" ? _rateOut : -1);
-        _downValue.Text = down.Value;
-        _upValue.Text = up.Value;
-        if (_downUnit != null) _downUnit.Text = down.Unit;
-        if (_upUnit != null) _upUnit.Text = up.Unit;
-    }
 
     IReadOnlyList<ServerRow> CurrentRows()
     {
@@ -813,25 +1624,95 @@ public partial class MainWindow : Window
         _ => "برای اتصال، دکمه را بزنید."
     };
 
-    static Border Note(string text, bool danger) => new()
+    // ---------------------------------------------------------------- CI screenshots
+    // `ViraNet.exe --preview <folder>` renders the screens with sample data to PNG files and exits.
+    // It never reads saved settings, never opens the network and never starts a tunnel.
+
+    static List<SplitRules.AppEntry> PreviewApps() => new()
     {
-        Background = danger ? UiKit.DangerSoft : UiKit.Paper,
-        BorderBrush = danger ? UiKit.Danger : UiKit.Line,
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(14),
-        Padding = new Thickness(12),
-        Margin = new Thickness(0, 8, 0, 8),
-        Child = UiKit.Text(text, 13, false, UiKit.Ink)
+        new("viranet", @"C:\Program Files\ViraNet\ViraNet.exe", false, true),
+        new("Google Chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe", false, false),
+        new("Telegram Desktop", @"C:\Users\user\AppData\Roaming\Telegram Desktop\Telegram.exe", false, false),
+        new("Microsoft Edge", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", false, false),
+        new("Spotify", @"C:\Users\user\AppData\Roaming\Spotify\Spotify.exe", false, false)
     };
 
-    static Border Stat(string title, out TextBlock value, out TextBlock unit)
+    public void RenderPreviews(string folder)
     {
-        value = UiKit.Text("—", 22, true);
-        unit = UiKit.Text("", 12, false, UiKit.Muted);
-        var box = new StackPanel();
-        box.Children.Add(UiKit.Text(title, 13, true, UiKit.Muted));
-        box.Children.Add(value);
-        box.Children.Add(unit);
-        return new Border { Child = box, Padding = new Thickness(8), Background = UiKit.Paper, CornerRadius = new CornerRadius(12), Margin = new Thickness(4) };
+        Directory.CreateDirectory(folder);
+        var rows = CurrentRows();
+        _settings.Remember(new SplitRules.Selection(SplitMode.Only, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            @"C:\Users\user\AppData\Roaming\Telegram Desktop\Telegram.exe"
+        }));
+        ShowLogin(null);
+        Snap(Path.Combine(folder, "1-login.png"));
+        _user = "ali";
+        _pass = "preview";
+        _account = """{"ok":true,"username":"ali","status":"فعال","expire_at_jalali":"1405/10/12","remaining_days":"24","account_group":"s1s7","group":"s1s7"}""";
+        _phase = "idle";
+        ShowHome();
+        Snap(Path.Combine(folder, "2-home.png"));
+        _phase = "connected";
+        _tunnelIp = "10.8.0.6";
+        _exitLine = (Fmt.Flag("DE") ?? "") + "  Frankfurt am Main  ·  185.0.0.10";
+        _bytesIn = 48L * 1024 * 1024 + 300_000;
+        _bytesOut = 6L * 1024 * 1024;
+        _rateIn = 1.6 * 1024 * 1024;
+        _rateOut = 220 * 1024;
+        ShowHome();
+        Snap(Path.Combine(folder, "3-connected.png"));
+        _phase = "failed";
+        _fail = FailKind.Timeout;
+        _detail = "TLS Error: TLS key negotiation failed to occur within 60 seconds";
+        ShowHome();
+        Snap(Path.Combine(folder, "4-failed.png"));
+        _phase = "idle";
+        _fail = null;
+        ShowApps();
+        Snap(Path.Combine(folder, "5-apps.png"));
+        ShowAbout();
+        Snap(Path.Combine(folder, "6-about.png"));
+        ShowHome();
+        ConfirmLogout();
+        Snap(Path.Combine(folder, "7-logout.png"));
+        _ = rows;
+    }
+
+    void Snap(string file)
+    {
+        const double width = 460;
+        // Full page height, so the screenshot shows what the user scrolls through.
+        var content = Root.Children.Count > 0 ? Root.Children[0] as FrameworkElement : null;
+        var inner = (content as ScrollViewer)?.Content as FrameworkElement ?? content;
+        double height = 760;
+        if (inner != null)
+        {
+            inner.Measure(new Size(width, double.PositiveInfinity));
+            height = Math.Max(760, Math.Ceiling(inner.DesiredSize.Height));
+        }
+        Width = width;
+        Height = height + 40;
+        Root.Width = width;
+        Root.Height = height;
+        Root.Measure(new Size(width, height));
+        Root.Arrange(new Rect(0, 0, width, height));
+        Root.UpdateLayout();
+        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        const double scale = 2;
+        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            var rect = new Rect(0, 0, width, height);
+            dc.DrawRectangle(UiKit.Paper, null, rect);
+            dc.DrawRectangle(new VisualBrush(Root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, rect);
+        }
+        rtb.Render(dv);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+        using var fs = File.Create(file);
+        enc.Save(fs);
     }
 }
