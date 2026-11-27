@@ -35,3 +35,10 @@ secrets/
 # Decrypted official-client OpenVPN profiles (generated; never commit)
 client-profiles/
 **/client-profiles/
+
+# Windows client build output and downloaded VPN engines
+windows/**/bin/
+windows/**/obj/
+windows/artifacts/
+windows/third_party/
+windows/config/out/

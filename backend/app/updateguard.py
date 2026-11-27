@@ -10,6 +10,9 @@ from pathlib import Path
 MAX_APK_BYTES = 100 * 1024 * 1024
 MAX_UPLOAD_BODY = MAX_APK_BYTES + 1024 * 1024
 MAX_RELEASE_BYTES = MAX_APK_BYTES
+# A self-contained Windows build is larger than an APK. The Android cap stays 100 MiB.
+MAX_WIN_BYTES = 250 * 1024 * 1024
+MAX_WIN_UPLOAD_BODY = MAX_WIN_BYTES + 1024 * 1024
 MAX_SUMS_BYTES = 256 * 1024
 MAX_META_BYTES = 1024 * 1024
 

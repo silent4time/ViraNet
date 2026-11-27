@@ -1,0 +1,12 @@
+<Application x:Class="ViraNet.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnMainWindowClose">
+    <Application.Resources>
+        <SolidColorBrush x:Key="Navy" Color="#16324F" />
+        <SolidColorBrush x:Key="Teal" Color="#0F6E6B" />
+        <SolidColorBrush x:Key="Ink" Color="#13202E" />
+        <SolidColorBrush x:Key="Muted" Color="#5C6B7A" />
+        <SolidColorBrush x:Key="Paper" Color="#F1F4F8" />
+    </Application.Resources>
+</Application>

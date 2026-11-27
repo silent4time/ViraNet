@@ -78,6 +78,8 @@ download_limiter = updateguard.RateLimiter(max_keys=4096, window_sec=600, max_hi
 download_gate = updateguard.Inflight(8)
 _ver_cache = {"exp": 0.0, "body": None}
 _apk_meta = {"sig": None, "sha": "", "ok": False}
+_win_ver_cache = {"exp": 0.0, "body": None}
+_win_meta = {"sig": None, "sha": "", "ok": False}
 _pub_lock = threading.Lock()
 
 def view_settings():
@@ -1991,6 +1993,7 @@ def plan_del(req: Request, pid: int):
     need(req); db.q("DELETE FROM plans WHERE id=?", (pid,)); return RedirectResponse("/admin/plans", 303)
 
 APK_PATH = db.DATA_DIR / "app.apk"
+WIN_PATH = db.DATA_DIR / "app-windows.bin"
 BUILDER_HTML = HERE.parent.parent / "tools" / "apk-builder.html"
 TEMPLATE_URL = "https://github.com/silent4time/ViraNet/releases"
 
@@ -2000,7 +2003,10 @@ def app_page(req: Request):
     info = {"has": APK_PATH.exists(), "size": APK_PATH.stat().st_size // 1024 if APK_PATH.exists() else 0,
             "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(APK_PATH.stat().st_mtime)) if APK_PATH.exists() else ""}
     info.update(code=db.get("app_version_code"), name=db.get("app_version_name"), notes=db.get("app_notes"),
-                tpl=updater.TEMPLATE_PATH.exists(), tpl_ver=db.get("template_version"))
+                tpl=updater.TEMPLATE_PATH.exists(), tpl_ver=db.get("template_version"),
+                win_has=WIN_PATH.is_file() and not WIN_PATH.is_symlink(),
+                win_name=db.get("win_version_name"), win_code=db.get("win_version_code"),
+                win_asset=db.get("win_asset_name"), win_notes=db.get("win_notes"))
     link = updateguard.safe_https_link(str(db.get("template_apk_url") or ""), TEMPLATE_URL)
     return render(req, "app.html", info=info, template_url=link)
 
@@ -2013,6 +2019,8 @@ def app_builder(req: Request):
 def invalidate_publish_cache():
     _ver_cache.update(exp=0.0, body=None)
     _apk_meta.update(sig=None, sha="", ok=False)
+    _win_ver_cache.update(exp=0.0, body=None)
+    _win_meta.update(sig=None, sha="", ok=False)
 
 def published_sha():
     """SHA256 of the admin-published APK, checked against the stored digest."""
@@ -2107,6 +2115,94 @@ async def app_upload(req: Request):
         invalidate_publish_cache()
     return redir("/admin/app", "نسخه " + str(inf.get("version_name")) + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند")
 
+async def _upload_windows_bytes(req):
+    """Admin upload of the Windows asset. The cap is separate from the APK cap."""
+    limit = updateguard.MAX_WIN_UPLOAD_BODY
+    declared = req.headers.get("content-length")
+    if declared is not None and (not declared.isdigit() or int(declared) > limit):
+        raise ValueError("size")
+    buf = bytearray()
+    async for chunk in req.stream():
+        if len(buf) + len(chunk) > limit:
+            raise ValueError("size")
+        buf += chunk
+    ctype = req.headers.get("content-type", "")
+    if "multipart/form-data" not in ctype:
+        raise ValueError("form")
+    parser = MultiPartParser(req.headers, _chunks(bytes(buf)), max_files=2, max_fields=6, max_part_size=8 * 1024)
+    try:
+        form = await parser.parse()
+    except MultiPartException:
+        raise ValueError("form") from None
+    upload = form.get("win")
+    notes = str(form.get("notes") or "")
+    version = str(form.get("version") or "")
+    filename = str(getattr(upload, "filename", "") or "")
+    if upload is None or not hasattr(upload, "read"):
+        raise ValueError("form")
+    data = bytearray()
+    try:
+        while True:
+            piece = await upload.read(1024 * 1024)
+            if not piece:
+                break
+            if len(data) + len(piece) > updateguard.MAX_WIN_BYTES:
+                raise ValueError("size")
+            data += piece
+    finally:
+        close = getattr(upload, "close", None)
+        if close:
+            res = close()
+            if hasattr(res, "__await__"):
+                await res
+    if not data:
+        raise ValueError("form")
+    return bytes(data), notes, version, filename
+
+@app.post("/admin/app/upload-windows")
+async def app_upload_windows(req: Request):
+    """Publish a Windows exe or zip. Android version fields are not written."""
+    need(req)
+    try:
+        data, notes, version, filename = await _upload_windows_bytes(req)
+    except ValueError as e:
+        return redir("/admin/app", "حجم فایل ویندوز بیش از حد مجاز است" if str(e) == "size" else "فایل ویندوز معتبر نیست")
+    base = os.path.basename(filename.replace("\\", "/"))
+    matched = updater._WIN_RE.match(base)
+    if matched:
+        ver, asset = matched.group(1), base
+    else:
+        ver = version.strip()
+        if not re.fullmatch(r"\d+\.\d+\.\d+", ver):
+            return redir("/admin/app", "نسخه باید به شکل X.Y.Z باشد، یا نام فایل viranet-X.Y.Z-windows.exe باشد")
+        ext = ".zip" if base.lower().endswith(".zip") else ".exe"
+        asset = "viranet-%s-windows%s" % (ver, ext)
+    code = updater.version_code_of(ver)
+    if code <= 0:
+        return redir("/admin/app", "نسخهٔ فایل ویندوز خوانده نشد")
+    try:
+        old = int(db.get("win_version_code") or 0)
+    except (TypeError, ValueError):
+        old = 0
+    if code <= old:
+        return redir("/admin/app", "نسخهٔ ویندوز (%s) باید از نسخه منتشرشده (%s) بیشتر باشد" % (code, old))
+    digest = hashlib.sha256(data).hexdigest()
+    part = WIN_PATH.with_name(WIN_PATH.name + ".part")
+    with _pub_lock:
+        if part.is_symlink() or WIN_PATH.is_symlink():
+            return redir("/admin/app", "مسیر فایل نامعتبر است")
+        part.write_bytes(data)
+        os.replace(part, WIN_PATH)
+        db.put("win_version_code", str(code))
+        db.put("win_version_name", ver[:64])
+        db.put("win_sha256", digest)
+        db.put("win_asset_name", asset)
+        if notes.strip():
+            db.put("win_notes", updateguard.redact(notes.strip())[:500])
+        _win_ver_cache.update(exp=0.0, body=None)
+        _win_meta.update(sig=None, sha="", ok=False)
+    return redir("/admin/app", "نسخه ویندوز " + ver + " منتشر شد")
+
 @app.post("/admin/app/notes")
 def app_notes_save(req: Request, notes: str = Form("")):
     """The only text the phone may show under an update. Empty means no extra sentence."""
@@ -2140,12 +2236,70 @@ def version_payload():
     _ver_cache.update(body=body, exp=now + 30, sig=sig)
     return body
 
+def windows_published_sha():
+    """SHA256 of the published Windows file, checked against the stored digest."""
+    if WIN_PATH.is_symlink() or not WIN_PATH.is_file():
+        raise HTTPException(404)
+    st = WIN_PATH.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    if _win_meta["sig"] == sig:
+        if not _win_meta["ok"]:
+            raise HTTPException(503, "فایل ویندوز با checksum هم‌خوان نیست")
+        return _win_meta["sha"]
+    try:
+        digest = updateguard.sha256_file(WIN_PATH, updateguard.MAX_WIN_BYTES)
+    except (OSError, ValueError):
+        _win_meta.update(sig=sig, sha="", ok=False)
+        raise HTTPException(503, "فایل ویندوز با checksum هم‌خوان نیست")
+    stored = str(db.get("win_sha256") or "").lower()
+    ok = updateguard.same_digest(digest, stored)
+    _win_meta.update(sig=sig, sha=digest if ok else "", ok=ok)
+    if not ok:
+        raise HTTPException(503, "فایل ویندوز با checksum هم‌خوان نیست")
+    return digest
+
+def windows_version_payload():
+    """Windows sibling of version_payload. Does not read or write the Android APK fields."""
+    try:
+        if updater.ensure_windows_release(WIN_PATH):
+            _win_ver_cache.update(exp=0.0, body=None)
+            _win_meta.update(sig=None, sha="", ok=False)
+    except Exception:
+        pass
+    digest = windows_published_sha()
+    sig = _win_meta["sig"]
+    now = time.monotonic()
+    if _win_ver_cache["body"] is not None and _win_ver_cache.get("sig") == sig and now < _win_ver_cache["exp"]:
+        return _win_ver_cache["body"]
+    try:
+        code = int(db.get("win_version_code") or 0)
+    except (TypeError, ValueError):
+        code = 0
+    asset = str(db.get("win_asset_name") or "")
+    notes = str(db.get("win_notes") or "")
+    if not notes.strip():
+        notes = str(db.get("app_notes") or "")
+    body = {"version_code": code,
+            "version_name": updateguard.redact(str(db.get("win_version_name") or ""))[:64],
+            "notes": updateguard.redact(notes)[:4000],
+            "sha256": digest,
+            "url": updater.windows_download_url(asset),
+            "platform": "windows"}
+    _win_ver_cache.update(body=body, exp=now + 30, sig=sig)
+    return body
+
 @app.get("/app/version")
-def app_version(req: Request):
-    """Public metadata for the installed app. Same JSON shape as before; no credential is required."""
+def app_version(req: Request, platform: str = ""):
+    """Public metadata for the installed app. No platform (or android) keeps the old JSON shape."""
     if not version_limiter.allow(updateguard.client_ip(req)):
         too_many(60)
-    body = version_payload()
+    kind = (platform or "").strip().lower()
+    if kind in ("", "android"):
+        body = version_payload()
+    elif kind == "windows":
+        body = windows_version_payload()
+    else:
+        raise HTTPException(404, "پیدا نشد")
     return JSONResponse(body, headers={"Cache-Control": "private, max-age=30", "X-Content-Type-Options": "nosniff"})
 
 @app.get("/download/latest.apk")
@@ -2163,6 +2317,32 @@ def public_apk(req: Request):
     headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
     return GuardedFileResponse(APK_PATH, filename="viranet.apk", media_type="application/vnd.android.package-archive",
                                headers=headers, on_done=download_gate.leave)
+
+def _serve_windows(req: Request, suffix: str):
+    if not download_limiter.allow(updateguard.client_ip(req)):
+        too_many(60)
+    asset = str(db.get("win_asset_name") or "")
+    if not asset.endswith("." + suffix):
+        raise HTTPException(404)
+    if not download_gate.try_enter():
+        too_many(30)
+    try:
+        windows_published_sha()
+    except HTTPException:
+        download_gate.leave()
+        raise
+    headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+    return GuardedFileResponse(WIN_PATH, filename=asset, media_type="application/octet-stream",
+                               headers=headers, on_done=download_gate.leave)
+
+@app.get("/download/latest-windows.exe")
+def public_windows_exe(req: Request):
+    """Windows installer. Separate from /download/latest.apk, which stays the Android file."""
+    return _serve_windows(req, "exe")
+
+@app.get("/download/latest-windows.zip")
+def public_windows_zip(req: Request):
+    return _serve_windows(req, "zip")
 
 @app.post("/admin/app/pull-template")
 def app_pull_template(req: Request):

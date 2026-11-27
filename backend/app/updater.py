@@ -21,7 +21,11 @@ TOKEN_FILE = TOKEN_FILES[0]
 LOG = db.DATA_DIR / "update.log"
 TEMPLATE_PATH = db.DATA_DIR / "template.apk"
 _WANTED = frozenset(set(TEMPLATE_ASSET_ALIASES) | {SUMS_ASSET})
+# Installed Android apps ask for this name only. Do not widen it: a Windows asset must not be
+# chosen as the phone APK.
 _APP_RE = re.compile(r"^viranet-\d+\.\d+\.\d+\.apk$")
+# GitHub release asset for the Windows client. The Android regex above does not match it.
+_WIN_RE = re.compile(r"^viranet-(\d+\.\d+\.\d+)-windows\.(exe|zip)$")
 _meta_lock = threading.Lock()
 _pull_lock = threading.Lock()
 _last_pull_attempt = 0.0
@@ -45,6 +49,45 @@ def _ver(v):
 
 def newer(a, b):
     return _ver(a) > _ver(b)
+
+
+def version_code_of(version):
+    """Same numbering as the Android app: 0.7.0 -> 700, 0.6.11 -> 611."""
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", version or "")
+    if not m:
+        return 0
+    major, minor, patch = (int(x) for x in m.groups())
+    if major > 99 or minor > 99 or patch > 99:
+        return 0
+    return major * 1000 + minor * 100 + patch
+
+
+def pick_app_asset(names):
+    """Newest full Android APK. Template and Windows names are ignored."""
+    matched = [n for n in names if isinstance(n, str) and _APP_RE.match(n)]
+    if not matched:
+        return ""
+    return sorted(matched, key=lambda n: _ver(n[len("viranet-"):-4]))[-1]
+
+
+def pick_windows_asset(names):
+    """Newest Windows installer or zip. An equal version prefers the .exe."""
+    matched = []
+    for n in names:
+        m = _WIN_RE.match(n) if isinstance(n, str) else None
+        if not m:
+            continue
+        matched.append((n, _ver(m.group(1)), n.endswith(".exe")))
+    if not matched:
+        return ""
+    matched.sort(key=lambda item: (item[1], item[2]))
+    return matched[-1][0]
+
+
+def windows_download_url(asset_name):
+    if isinstance(asset_name, str) and asset_name.endswith(".zip"):
+        return "/download/latest-windows.zip"
+    return "/download/latest-windows.exe"
 
 
 def _token_paths():
@@ -286,7 +329,8 @@ def _fetch_meta(repo, tok):
         if not isinstance(item, dict):
             continue
         name = item.get("name")
-        if not isinstance(name, str) or (name not in _WANTED and not _APP_RE.match(name)):
+        if not isinstance(name, str) or (
+                name not in _WANTED and not _APP_RE.match(name) and not _WIN_RE.match(name)):
             continue
         link = item.get("url")
         if not isinstance(link, str):
@@ -320,10 +364,9 @@ def ensure_app_release(dest):
     if info.get("error") or not info.get("version"):
         raise RuntimeError(info.get("error") or "نسخه‌ای در گیت‌هاب پیدا نشد")
     assets = info.get("assets") or {}
-    names = [n for n in assets if _APP_RE.match(n)]
-    if not names:
+    name = pick_app_asset(assets)
+    if not name:
         raise RuntimeError("فایل کامل APK در ریلیز گیت‌هاب نیست")
-    name = sorted(names, key=lambda n: _ver(n[len("viranet-"):-4]))[-1]
     tag = str(info.get("tag") or info.get("version"))
     if str(db.get("github_app_tag") or "") == tag and dest.is_file() and not dest.is_symlink():
         return False
@@ -358,6 +401,58 @@ def ensure_app_release(dest):
     db.put("app_sha256", digest)
     # The GitHub release text is not shown in the app. A note appears only after it is saved in the panel.
     db.put("app_notes", "")
+    return True
+
+
+def ensure_windows_release(dest):
+    """Cache the newest Windows asset (exe or zip) from GitHub. Never touches the Android APK.
+
+    Returns False when there is no token or the release has no Windows asset, so an
+    admin-uploaded file is left in place. Returns True when a new file was stored.
+    """
+    tok, problem = token_state()
+    if problem or not tok:
+        return False
+    info = latest(False)
+    if info.get("error") or not info.get("version"):
+        raise RuntimeError(info.get("error") or "نسخه‌ای در گیت‌هاب پیدا نشد")
+    assets = info.get("assets") or {}
+    name = pick_windows_asset(list(assets))
+    if not name:
+        return False
+    tag = str(info.get("tag") or info.get("version"))
+    if str(db.get("github_win_tag") or "") == tag and dest.is_file() and not dest.is_symlink():
+        return False
+    repo = info.get("repo") or _repo()
+    url = updateguard.validate_asset_api(assets[name], repo)
+    expected = ""
+    sums_url = assets.get(SUMS_ASSET)
+    if sums_url:
+        blob = _get_bytes(updateguard.validate_asset_api(sums_url, repo), repo, tok,
+                          "application/octet-stream", updateguard.MAX_SUMS_BYTES, 3)
+        try:
+            expected = updateguard.parse_sha256sums(blob.decode("utf-8"), name)
+        except (UnicodeError, ValueError, RuntimeError):
+            expected = ""
+    tmp, digest = _get_file(url, repo, tok, dest, updateguard.MAX_WIN_BYTES)
+    try:
+        if expected and not updateguard.same_digest(digest, expected):
+            raise RuntimeError("checksum فایل ویندوز گیت‌هاب نمی‌خواند")
+        m = _WIN_RE.match(name)
+        ver = m.group(1) if m else str(info.get("version") or "")
+        code = version_code_of(ver)
+        if code <= 0:
+            raise RuntimeError("نسخهٔ فایل ویندوز خوانده نشد")
+        os.replace(tmp, dest)
+    except Exception:
+        if tmp.exists() and not tmp.is_symlink():
+            tmp.unlink()
+        raise
+    db.put("github_win_tag", tag)
+    db.put("win_version_code", str(code))
+    db.put("win_version_name", ver[:64])
+    db.put("win_sha256", digest)
+    db.put("win_asset_name", name)
     return True
 
 

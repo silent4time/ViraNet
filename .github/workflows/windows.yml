@@ -1,0 +1,68 @@
+name: Windows client
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+      - "backend/app/updater.py"
+      - "backend/app/main.py"
+      - "backend/app/updateguard.py"
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+      - "backend/app/updater.py"
+      - "backend/app/main.py"
+      - "backend/app/updateguard.py"
+      - "backend/app/templates/app.html"
+      - "backend/test_update_security.py"
+      - "README-fa.md"
+      - "AGENTS.md"
+  workflow_dispatch:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          set -e
+          # Each module sets its own data directory at import, so they must not share a process.
+          for f in test_admin_panel.py test_login.py test_orders_remote.py test_shop.py test_update_security.py; do
+            python -m unittest "$f"
+          done
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Unit tests and compile
+        run: dotnet test windows/ViraNet.sln -c Release --nologo
+      - name: Publish self-contained app
+        run: dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o windows/artifacts/publish
+      - name: Download OpenVPN 2.6 and WinDivert
+        shell: pwsh
+        run: ./windows/scripts/fetch-vpn-bins.ps1 -Dest windows/artifacts/publish/vpn
+      - name: Stage template config and server packs
+        shell: pwsh
+        run: ./windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish
+      - name: Zip the client
+        shell: pwsh
+        run: Compress-Archive -Path windows/artifacts/publish/* -DestinationPath windows/artifacts/viranet-0.7.0-windows.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viranet-0.7.0-windows
+          path: windows/artifacts/viranet-0.7.0-windows.zip
+          if-no-files-found: error
