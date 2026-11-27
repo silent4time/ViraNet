@@ -101,8 +101,8 @@ jobs:
           }
           Get-ChildItem windows/artifacts/publish -Recurse -Include *.pdb | Remove-Item -Force
 
+      # Renders every screen off-screen: a smoke test of the UI code (fails the build) and the screenshots.
       - name: Screenshots of the new UI
-        continue-on-error: true
         shell: pwsh
         run: |
           $out = Join-Path $PWD "windows/artifacts/screens"
