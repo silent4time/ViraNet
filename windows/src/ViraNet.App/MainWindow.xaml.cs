@@ -270,8 +270,6 @@ public partial class MainWindow : Window
         var shown = new TextBox { Visibility = Visibility.Collapsed };
         System.Windows.Automation.AutomationProperties.SetName(pass, "رمز عبور");
         var passHost = new Grid();
-        passHost.Children.Add(pass);
-        passHost.Children.Add(shown);
         Button? eye = null;
         eye = UiKit.IconButton(UiKit.Icons.Eye, UiKit.Muted, "نمایش رمز", () =>
         {
@@ -290,7 +288,10 @@ public partial class MainWindow : Window
         }
         if (passBox.Child is Grid pg)
         {
+            // FieldBox styled the password box inside its own grid; move it next to its plain-text twin.
             pg.Children.Remove(pass);
+            passHost.Children.Add(pass);
+            passHost.Children.Add(shown);
             Grid.SetColumn(passHost, 1);
             pg.Children.Add(passHost);
         }
