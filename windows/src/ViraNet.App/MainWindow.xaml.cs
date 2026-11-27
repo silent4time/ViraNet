@@ -1684,36 +1684,43 @@ public partial class MainWindow : Window
     void Snap(string file)
     {
         const double width = 460;
-        // Full page height, so the screenshot shows what the user scrolls through.
-        var content = Root.Children.Count > 0 ? Root.Children[0] as FrameworkElement : null;
-        var inner = (content as ScrollViewer)?.Content as FrameworkElement ?? content;
-        double height = 760;
-        if (inner != null)
+        // Render a detached copy of the page tree: a window is clamped to the screen height, and a
+        // VisualBrush of a right-to-left element comes out mirrored. A left-to-right host around a
+        // right-to-left grid avoids both.
+        var kids = Root.Children.Cast<UIElement>().ToList();
+        Root.Children.Clear();
+        var page = new Grid { FlowDirection = FlowDirection.RightToLeft, Background = UiKit.Paper };
+        foreach (var k in kids) page.Children.Add(k);
+        var host = new Border { FlowDirection = FlowDirection.LeftToRight, Child = page, Width = width };
+        try
         {
-            inner.Measure(new Size(width, double.PositiveInfinity));
-            height = Math.Max(760, Math.Ceiling(inner.DesiredSize.Height));
+            // Full page height, so the screenshot shows what the user scrolls through.
+            var content = kids.Count > 0 ? kids[0] as FrameworkElement : null;
+            var inner = (content as ScrollViewer)?.Content as FrameworkElement ?? content;
+            double height = 760;
+            if (inner != null)
+            {
+                inner.Measure(new Size(width, double.PositiveInfinity));
+                height = Math.Max(760, Math.Ceiling(inner.DesiredSize.Height));
+            }
+            host.Height = height;
+            host.Measure(new Size(width, height));
+            host.Arrange(new Rect(0, 0, width, height));
+            host.UpdateLayout();
+            Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+            const double scale = 2;
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            rtb.Render(host);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(file);
+            enc.Save(fs);
         }
-        Width = width;
-        Height = height + 40;
-        Root.Width = width;
-        Root.Height = height;
-        Root.Measure(new Size(width, height));
-        Root.Arrange(new Rect(0, 0, width, height));
-        Root.UpdateLayout();
-        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
-        const double scale = 2;
-        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-        var dv = new DrawingVisual();
-        using (var dc = dv.RenderOpen())
+        finally
         {
-            var rect = new Rect(0, 0, width, height);
-            dc.DrawRectangle(UiKit.Paper, null, rect);
-            dc.DrawRectangle(new VisualBrush(Root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, rect);
+            host.Child = null;
+            page.Children.Clear();
+            foreach (var k in kids) Root.Children.Add(k);
         }
-        rtb.Render(dv);
-        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
-        using var fs = File.Create(file);
-        enc.Save(fs);
     }
 }
