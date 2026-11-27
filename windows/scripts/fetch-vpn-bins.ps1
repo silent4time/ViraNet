@@ -18,7 +18,8 @@ try {
     $ovpn = Get-ChildItem -Path $extracted -Recurse -Filter openvpn.exe | Select-Object -First 1
     if (-not $ovpn) { throw "openvpn.exe was not inside the installer" }
     Copy-Item -Force $ovpn.FullName (Join-Path $Dest "openvpn.exe")
-    Get-ChildItem $ovpn.DirectoryName -Filter *.dll | ForEach-Object { Copy-Item -Force $_.FullName $Dest }
+    # openvpnservmsg.dll only holds event-log strings for openvpnserv.exe, which viranet does not use (and it is unsigned).
+    Get-ChildItem $ovpn.DirectoryName -Filter *.dll | Where-Object { $_.Name -ne "openvpnservmsg.dll" } | ForEach-Object { Copy-Item -Force $_.FullName $Dest }
     $wintun = Get-ChildItem -Path $extracted -Recurse -Filter wintun.dll -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $wintun) {
         Write-Host "OpenVPN installer has no wintun.dll; downloading the official wintun build"
