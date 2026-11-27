@@ -1,0 +1,14 @@
+<Window x:Class="ViraNet.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="viranet"
+        Height="760"
+        Width="460"
+        MinHeight="620"
+        MinWidth="400"
+        FlowDirection="RightToLeft"
+        WindowStartupLocation="CenterScreen"
+        Background="#F1F4F8"
+        TextOptions.TextFormattingMode="Display">
+    <Grid x:Name="Root" />
+</Window>

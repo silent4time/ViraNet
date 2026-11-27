@@ -121,6 +121,48 @@ export GH_TOKEN=github_pat_xxx; bash <(curl -fsSL -H "Authorization: token $GH_T
 JDK 17، Android SDK (platforms;android-37.0، build-tools;36.0.0، ndk;30.0.14904198، cmake;3.31.6)، swig، و ساب‌ماژول‌ها (`git submodule update --init --recursive` در `android/`):
 `./gradlew :main:assembleSkeletonOvpn2Debug`
 
+## کلاینت ویندوز (۰.۷.۰)
+
+برنامهٔ ویندوز در `windows/` است و با اندروید ۰.۷.۰ هم‌نسخه است (کد ۷۰۰). رابط فارسی و راست‌به‌چپ است: ورود، انتخاب سرور و گروه، اتصال و قطع، وضعیت و سرعت، سینی و اعلان، به‌روزرسانی داخل برنامه، و سه حالت «برنامه‌های تونل». خود ویرانت همیشه از تونل می‌رود و عوض کردن فهرست تا «اتصال دوباره» روی تونل فعلی اثر ندارد.
+
+پروفایل‌ها مثل APK از بستهٔ سرور (`servers/mr.json` و `servers/s1s7.json`، قالب `viranet-servers-v1`) خوانده می‌شوند، نه از پاسخ ورود. `config.json` همان کلیدهای اندروید را دارد: `backend_url`، `app_name`، `server_group` (`auto` یا `mr` یا `s1s7`) و `key_passphrase`. نشانی واقعی و گذرواژهٔ کلید در git نیست. قالب خالی این است: `windows/config/config.template.json`.
+
+جست‌وجوی تنظیم: اول `%ProgramData%\ViraNet\config.json`، بعد فایل کنار `ViraNet.exe`. بستهٔ سرور هم به همین ترتیب از پوشهٔ `servers` خوانده می‌شود. نام کاربری و رمز با DPAPI مخصوص کاربر ویندوز ذخیره می‌شود.
+
+### ساخت
+روی ویندوز، با SDK دات‌نت ۸:
+
+```
+dotnet test windows/ViraNet.sln -c Release
+dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o windows/artifacts/publish
+pwsh windows/scripts/fetch-vpn-bins.ps1 -Dest windows/artifacts/publish/vpn
+pwsh windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish
+```
+
+`fetch-vpn-bins.ps1` نصب‌کنندهٔ رسمی OpenVPN 2.6.23 و WinDivert 2.2.2 را می‌گیرد و `openvpn.exe`، `wintun.dll`، `WinDivert.dll` و `WinDivert64.sys` را در `vpn\` می‌گذارد. این فایل‌ها را commit نکنید.
+
+`stage-config.ps1` بدون سوئیچ، قالب خالی را کپی می‌کند و اگر `backend/seed` موجود باشد بستهٔ سرور را از همان فایل‌های رمزدار می‌سازد، بدون نوشتن گذرواژه. برای بستهٔ قابل‌اتصال، در همان نشست محیط (نه در فایل و نه در git):
+
+```
+$env:VIRANET_BACKEND_URL = "https://…"
+$env:VIRANET_OVPN_KEY_PASSPHRASE = "…"
+pwsh windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish -Release
+```
+
+اسکریپت مقدار گذرواژه را چاپ نمی‌کند. اگر خالی بماند، اتصال با «کلید امنیتی سرور باز نشد» متوقف می‌شود، مثل اندروید.
+
+گردش‌کار گیت‌هاب `.github/workflows/windows.yml` روی `windows-latest` همین آزمون و انتشار را می‌سازد و `viranet-0.7.0-windows.zip` را artifact می‌کند. آن زیپ گذرواژه و نشانی واقعی ندارد.
+
+### به‌روزرسانی
+توکن گیت‌هاب همچنان فقط روی سرور است. برنامهٔ ویندوز `GET /app/version?platform=windows` را می‌خواند و فایل را از همان میزبان، زیر `/download/`، با بررسی SHA-256 می‌گیرد. پاسخ بدون `platform` (یا با `android`) همان JSON قبلی اندروید است و `url` آن `/download/latest.apk` می‌ماند. دارایی ریلیز ویندوز `viranet-X.Y.Z-windows.exe` یا `viranet-X.Y.Z-windows.zip` است و در انتخاب APK اندروید (`^viranet-\d+\.\d+\.\d+\.apk$`، به‌علاوهٔ `SHA256SUMS` و `viranet-template.apk`) دخالت نمی‌کند.
+
+### موتور و محدودیت تقسیم برنامه‌ها
+اتصال با OpenVPN ۲.۶ و درایور wintun است. رابط مدیریت روی `127.0.0.1` است و نام کاربری، رمز حساب و گذرواژهٔ کلید از همان رابط فرستاده می‌شوند، نه داخل فایل ovpn. حالت «همه از تونل» مسیر پیش‌فرض را به تونل می‌دهد و IPv6 را می‌بندد. حالت «فقط انتخاب‌شده‌ها» مسیر پیش‌فرض را دست نمی‌زند و جریان برنامه‌های تیک‌خورده را به تونل NAT می‌کند. حالت «همه به‌جز» برعکس است. این کار را WinDivert انجام می‌دهد و به اجازهٔ مدیر (UAC) نیاز دارد.
+
+این تقسیم روی یک رایانهٔ ویندوز واقعی در این محیط اجرا نشده است. محدودیت‌هایی که از طراحی می‌آید: ترافیکی که به یک فرایند نسبت داده نشود در حالت «فقط» بیرون تونل می‌ماند و در حالت «به‌جز» داخل آن؛ جریان‌های خیلی کوتاه (به‌خصوص DNS) ممکن است دیر به جدول ویندوز برسند؛ بخشی از سرویس‌های `svchost` قابل تفکیک نیست؛ IPv6 در حالت «فقط» تونل نمی‌شود؛ برنامه‌های محافظت‌شده و درایورهای هسته از این مسیر پیروی نمی‌کنند؛ اتصال‌های قبلی تا اتصال دوبارهٔ VPN جابه‌جا نمی‌شوند و بعضی برنامه‌ها را باید دوباره باز کرد. حالت «همه» به WinDivert نیاز ندارد و همان مسیر معمولی OpenVPN روی ویندوز است.
+
+بستن پنجره برنامه را در سینی نگه می‌دارد. خروج از منوی سینی تونل را هم می‌بندد.
+
 ## مجوز
 ics-openvpn تحت GPLv2 است؛ اپ نهایی هم باید متن‌باز (GPL) منتشر شود یا از نویسنده مجوز تجاری گرفته شود.
 

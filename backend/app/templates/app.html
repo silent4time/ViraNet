@@ -24,6 +24,18 @@
 <p class="hint">{% if info.has %}نسخه منتشرشده: <b dir="ltr">{{info.name}} ({{info.code}})</b> — {{info.size}} KB — {{info.when}}{% else %}هنوز APK منتشر نشده.{% endif %}</p>
 <p>لینک مشتری: <a href="/download/latest.apk" dir="ltr">{{s.backend_public_url}}/download/latest.apk</a></p>
 </section>
+<section class="card"><div class="hd"><h2>انتشار ویندوز</h2>
+{{ h("جدا از APK اندروید. نام فایل در ریلیز گیت‌هاب viranet-X.Y.Z-windows.exe یا viranet-X.Y.Z-windows.zip است. برنامهٔ اندروید همچنان فقط /download/latest.apk را می‌گیرد.") }}
+</div>
+<form method="post" action="/admin/app/upload-windows" enctype="multipart/form-data" class="fields">
+<label>فایل exe یا zip<input type="file" name="win" accept=".exe,.zip" required></label>
+<label>نسخه، اگر نام فایل الگوی viranet-X.Y.Z-windows را ندارد<input type="text" name="version" dir="ltr" placeholder="0.7.0"></label>
+<label>توضیح مخصوص ویندوز (خالی یعنی همان توضیح اندروید)<textarea name="notes" rows="2">{{ info.win_notes or '' }}</textarea></label>
+<div class="actions"><button>انتشار ویندوز</button></div>
+</form>
+<p class="hint">{% if info.win_has %}نسخه ویندوز: <b dir="ltr">{{info.win_name}} ({{info.win_code}})</b> — <span dir="ltr">{{info.win_asset}}</span>{% else %}هنوز فایل ویندوز منتشر نشده.{% endif %}</p>
+<p>لینک مشتری: <a href="/app/version?platform=windows" dir="ltr">{{s.backend_public_url}}/app/version?platform=windows</a></p>
+</section>
 <section class="card"><div class="hd"><h2>توضیح به‌روزرسانی</h2>
 {{ h("متنی که مشتری هنگام دیدن نسخهٔ تازه، زیر شمارهٔ نسخه می‌خواند. اگر خالی بماند، برنامه فقط می‌گوید نسخهٔ جدید آمادهٔ دریافت است.") }}
 </div>

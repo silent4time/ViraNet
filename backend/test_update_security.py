@@ -333,6 +333,8 @@ class EndpointTests(unittest.TestCase):
         db.put("gateway_token", "")
         if main.APK_PATH.exists() or main.APK_PATH.is_symlink():
             main.APK_PATH.unlink()
+        if main.WIN_PATH.exists() or main.WIN_PATH.is_symlink():
+            main.WIN_PATH.unlink()
 
     def _publish_bytes(self, data=b"published-apk-bytes", code="5", name="1.2.3"):
         main.APK_PATH.write_bytes(data)
@@ -475,12 +477,118 @@ class EndpointTests(unittest.TestCase):
         self.assertIn("chmod 600", text)
         self.assertEqual(__import__("subprocess").run(["bash", "-n", str(ROOT / "install.sh")]).returncode, 0)
 
+    def test_windows_version_is_separate_from_the_android_contract(self):
+        self._publish_bytes()
+        android = self.client.get("/app/version")
+        self.assertEqual(android.status_code, 200)
+        self.assertEqual(set(android.json()), {"version_code", "version_name", "notes", "sha256", "url"})
+        self.assertEqual(android.json()["url"], "/download/latest.apk")
+        self.assertEqual(self.client.get("/app/version?platform=android").json(), android.json())
+        self.assertEqual(self.client.get("/app/version?platform=windows").status_code, 404)
+        self.assertEqual(self.client.get("/app/version?platform=nope").status_code, 404)
+        payload = b"windows-bytes"
+        main.WIN_PATH.write_bytes(payload)
+        db.put("win_version_code", "700")
+        db.put("win_version_name", "0.7.0")
+        db.put("win_sha256", hashlib.sha256(payload).hexdigest())
+        db.put("win_asset_name", "viranet-0.7.0-windows.exe")
+        db.put("win_notes", "")
+        main.invalidate_publish_cache()
+        win = self.client.get("/app/version?platform=windows")
+        self.assertEqual(win.status_code, 200, win.text)
+        body = win.json()
+        self.assertEqual(body["platform"], "windows")
+        self.assertEqual(body["version_code"], 700)
+        self.assertEqual(body["version_name"], "0.7.0")
+        self.assertEqual(body["url"], "/download/latest-windows.exe")
+        self.assertEqual(body["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(body["notes"], "تغییرات")
+        self.assertNotIn("github", json.dumps(body).lower())
+        again = self.client.get("/app/version")
+        self.assertEqual(set(again.json()), {"version_code", "version_name", "notes", "sha256", "url"})
+        self.assertEqual(again.json()["url"], "/download/latest.apk")
+        got = self.client.get("/download/latest-windows.exe")
+        self.assertEqual(got.status_code, 200)
+        self.assertEqual(got.content, payload)
+        self.assertEqual(self.client.get("/download/latest.apk").content, b"published-apk-bytes")
+        self.assertEqual(self.client.get("/download/latest-windows.zip").status_code, 404)
+        main.WIN_PATH.write_bytes(b"tampered-windows")
+        main.invalidate_publish_cache()
+        self.assertEqual(self.client.get("/download/latest-windows.exe").status_code, 503)
+        self.assertEqual(self.client.get("/app/version").status_code, 200)
+        self.assertEqual(self.client.get("/download/latest.apk").content, b"published-apk-bytes")
+        anon = TestClient(main.app)
+        refused = anon.post("/admin/app/upload-windows", files={"win": ("viranet-0.8.0-windows.exe", b"nope")},
+                            follow_redirects=False)
+        self.assertEqual(refused.status_code, 303)
+        self.assertNotEqual(main.WIN_PATH.read_bytes(), b"nope")
+
     def test_docs_do_not_claim_verified_scopes(self):
         readme = (ROOT / "README-fa.md").read_text(encoding="utf-8")
         self.assertIn("Fine-grained", readme)
         self.assertIn("Contents: Read-only", readme)
         self.assertIn("اثبات", readme)
         self.assertIn("600", readme)
+
+
+class WindowsAssetTests(unittest.TestCase):
+    def test_android_regex_and_picker_ignore_windows_names(self):
+        self.assertTrue(updater._APP_RE.match("viranet-0.7.0.apk"))
+        self.assertFalse(updater._APP_RE.match("viranet-0.7.0-windows.exe"))
+        self.assertFalse(updater._APP_RE.match("viranet-0.7.0-windows.zip"))
+        self.assertFalse(updater._APP_RE.match("viranet-template.apk"))
+        self.assertFalse(updater._APP_RE.match("ViraVPN-template.apk"))
+        names = [
+            "viranet-template.apk", "SHA256SUMS", "viranet-0.6.11.apk",
+            "viranet-0.7.0.apk", "viranet-0.7.0-windows.exe", "viranet-0.7.0-windows.zip",
+        ]
+        self.assertEqual(updater.pick_app_asset(names), "viranet-0.7.0.apk")
+
+    def test_windows_picker_version_and_url(self):
+        self.assertTrue(updater._WIN_RE.match("viranet-0.7.0-windows.exe"))
+        self.assertTrue(updater._WIN_RE.match("viranet-0.7.0-windows.zip"))
+        self.assertFalse(updater._WIN_RE.match("viranet-0.7.0.apk"))
+        self.assertEqual(updater.pick_windows_asset([
+            "viranet-0.7.0.apk", "viranet-0.6.0-windows.exe", "viranet-0.7.0-windows.zip",
+        ]), "viranet-0.7.0-windows.zip")
+        self.assertEqual(updater.pick_windows_asset([
+            "viranet-0.7.0-windows.zip", "viranet-0.7.0-windows.exe",
+        ]), "viranet-0.7.0-windows.exe")
+        self.assertEqual(updater.pick_windows_asset(["viranet-0.7.0.apk", "SHA256SUMS"]), "")
+        self.assertEqual(updater.version_code_of("0.7.0"), 700)
+        self.assertEqual(updater.version_code_of("0.6.11"), 611)
+        self.assertEqual(updater.version_code_of("v0.6.9"), 609)
+        self.assertEqual(updater.windows_download_url("viranet-0.7.0-windows.zip"), "/download/latest-windows.zip")
+        self.assertEqual(updater.windows_download_url("viranet-0.7.0-windows.exe"), "/download/latest-windows.exe")
+        self.assertTrue(updater.windows_should_replace(0, 700, False))
+        self.assertTrue(updater.windows_should_replace(700, 701, True))
+        self.assertFalse(updater.windows_should_replace(800, 700, True))
+        self.assertFalse(updater.windows_should_replace(700, 700, True))
+
+    def test_release_metadata_keeps_both_assets(self):
+        db.put("_upd_cache", "")
+        db.put("github_token", "")
+        updater.TOKEN_FILE = pathlib.Path(tempfile.mkdtemp()) / "missing-token"
+        updater.RESOLVE = public_dns
+        body = release_body({
+            "viranet-0.7.0.apk": asset_url(11),
+            "viranet-0.7.0-windows.exe": asset_url(12),
+            "SHA256SUMS": asset_url(13),
+            "not-ours.txt": asset_url(14),
+        })
+        updater.TRANSPORT = httpx.MockTransport(
+            lambda request: httpx.Response(200, json=body) if str(request.url).endswith("/releases/latest") else httpx.Response(404))
+        try:
+            info = updater.latest(force=True)
+        finally:
+            updater.TRANSPORT = None
+            updater.RESOLVE = None
+        assets = info["assets"]
+        self.assertEqual(updater.pick_app_asset(assets), "viranet-0.7.0.apk")
+        self.assertEqual(updater.pick_windows_asset(assets), "viranet-0.7.0-windows.exe")
+        self.assertIn("SHA256SUMS", assets)
+        self.assertNotIn("not-ours.txt", assets)
+        self.assertNotIn("github_pat_", json.dumps(info))
 
 
 if __name__ == "__main__":
