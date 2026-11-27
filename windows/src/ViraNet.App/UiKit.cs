@@ -110,7 +110,7 @@ public static class UiKit
         return new StackPanel { Margin = new Thickness(18, 12, 18, 18) };
     }
 
-    public static Image? Logo(double height)
+    public static UIElement? Logo(double height)
     {
         try
         {

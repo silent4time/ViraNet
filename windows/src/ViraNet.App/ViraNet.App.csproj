@@ -15,7 +15,7 @@
     <Product>viranet</Product>
     <Company>viranet</Company>
     <Description>viranet Windows client</Description>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />
