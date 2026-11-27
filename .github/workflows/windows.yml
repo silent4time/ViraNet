@@ -271,6 +271,38 @@ jobs:
             "The setup was built, but the artifact upload failed (often the account Actions storage quota). Re-run later." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
 
+      # Artifact storage is shared by the whole account and is sometimes full. Then the output goes to a
+      # temporary branch instead, the setup encrypted with the signing password (it carries config.json).
+      # Delete the ci-out/* branch after downloading.
+      - name: Fallback when artifact storage is full
+        if: steps.upload.outcome == 'failure' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: pwsh
+        env:
+          SIGN_PASSWORD: ${{ secrets.VIRANET_WIN_SIGN_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if (-not $env:SIGN_PASSWORD) { throw "no password secret to encrypt with" }
+          $ver = "${{ steps.ver.outputs.name }}"
+          $branch = "ci-out/windows-$ver-${{ github.run_id }}"
+          $work = Join-Path $env:RUNNER_TEMP "ci-out"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $openssl = (Get-Command openssl -ErrorAction SilentlyContinue).Source
+          if (-not $openssl) { $openssl = "C:\Program Files\Git\usr\bin\openssl.exe" }
+          & $openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SIGN_PASSWORD -in "windows/artifacts/out/viranet-$ver-windows.exe" -out "$work/viranet-$ver-windows.exe.enc"
+          if ($LASTEXITCODE -ne 0) { throw "encrypt failed" }
+          Copy-Item windows/artifacts/out/SHA256SUMS-windows $work/
+          Get-ChildItem windows/artifacts/out -Filter *.png | Copy-Item -Destination $work
+          Push-Location $work
+          git init -q -b $branch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "CI output of run ${{ github.run_id }} (temporary, delete after download)"
+          git push -q "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$branch"
+          if ($LASTEXITCODE -ne 0) { throw "push failed" }
+          Pop-Location
+          "Artifact storage full: output pushed to branch $branch (setup encrypted). Delete the branch after download." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
       # Only by hand, after the owner approves a release: Actions → Windows client → Run workflow → tag.
       - name: Attach the setup to an existing release
         if: github.event_name == 'workflow_dispatch' && inputs.attach_to_release != '' && github.ref == 'refs/heads/main'
