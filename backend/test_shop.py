@@ -362,7 +362,12 @@ class ShopProfileTests(unittest.TestCase):
             self.assertNotIn("BEGIN ENCRYPTED PRIVATE KEY", body)
             served = self.c.get("/c/%s/%s.ovpn" % (token, f["slug"]), headers=self.headers)
             self.assertEqual(served.status_code, 200)
-            self.assertEqual(served.content, f["content"])
+            # Email attachments add an OpenVPN Connect friendly-name comment;
+            # the /c download is the same profile without that line.
+            name = f["filename"][:-5] if f["filename"].endswith(".ovpn") else f["filename"]
+            prefix = "# OVPN_ACCESS_SERVER_FRIENDLY_NAME=%s\n" % name
+            self.assertTrue(body.startswith(prefix), f["filename"])
+            self.assertEqual(served.content, body[len(prefix):].encode("utf-8"))
         self.assertIn("remote s7.example.test", files[6]["content"].decode())
         for p in self.prof.iterdir():
             disk = p.read_text(encoding="utf-8")
@@ -392,6 +397,41 @@ class ShopProfileTests(unittest.TestCase):
         self.assertEqual(f("s1", "u" * 100), "viranet-s1-%s.ovpn" % ("u" * 40))
         self.assertEqual(f("s9", "user12345"), "")
         self.assertEqual(f("../s1", "user12345"), "")
+
+
+    def test_with_friendly_name(self):
+        body = "client\nremote s1.example.test 1194\n"
+        self.assertEqual(
+            profiles.with_friendly_name(body, "viranet-s1-user12345"),
+            "# OVPN_ACCESS_SERVER_FRIENDLY_NAME=viranet-s1-user12345\n" + body,
+        )
+        already = "# OVPN_ACCESS_SERVER_FRIENDLY_NAME=keep-me\n" + body
+        self.assertEqual(profiles.with_friendly_name(already, "viranet-s1-other"), already)
+        self.assertEqual(
+            profiles.with_friendly_name(body, "viranet-s1-a/b c"),
+            "# OVPN_ACCESS_SERVER_FRIENDLY_NAME=viranet-s1-abc\n" + body,
+        )
+        self.assertEqual(profiles.with_friendly_name(body, ""), body)
+        self.assertEqual(profiles.with_friendly_name(body, None), body)
+        self.assertEqual(profiles.with_friendly_name("", "viranet-s1-user12345"), "")
+        self.assertEqual(profiles.with_friendly_name(None, "viranet-s1-user12345"), None)
+
+    def test_attachments_include_connect_friendly_name(self):
+        oid, _ = _insert_order("19")
+        files = profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        self.assertEqual(len(files), 2)
+        for f in files:
+            body = f["content"].decode("utf-8")
+            name = f["filename"][:-5]
+            self.assertEqual(name, "viranet-%s-user12345" % f["slug"])
+            self.assertTrue(body.startswith("# OVPN_ACCESS_SERVER_FRIENDLY_NAME=%s\n" % name))
+        oid, _ = _insert_order("19", username="کاربر")
+        files = profiles.order_attachments(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+        for f in files:
+            body = f["content"].decode("utf-8")
+            name = f["filename"][:-5]
+            self.assertEqual(name, "viranet-%s" % f["slug"])
+            self.assertTrue(body.startswith("# OVPN_ACCESS_SERVER_FRIENDLY_NAME=%s\n" % name))
 
     def test_non_ascii_username_falls_back_everywhere(self):
         oid, token = _insert_order("19", username="کاربر")
