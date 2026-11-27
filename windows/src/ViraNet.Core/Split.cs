@@ -184,6 +184,19 @@ public static class SplitRules
 }
 
 /// <summary>WinDivert 2.2 WINDIVERT_ADDRESS layout (80 bytes, MSVC bitfields). Offsets are unit tested.</summary>
+/// <summary>
+/// Layout of the IP Helper owner-PID tables. The buffer starts with a 4-byte row count,
+/// then packed MIB_TCPROW_OWNER_PID (24) or MIB_UDPROW_OWNER_PID (12) rows.
+/// </summary>
+public static class IpHelperLayout
+{
+    public const int CountBytes = 4;
+    public const int TcpRowBytes = 24;
+    public const int UdpRowBytes = 12;
+
+    public static int RowStart(int index, int rowBytes) => CountBytes + index * rowBytes;
+}
+
 public static class DivertAddress
 {
     public const int Size = 80;

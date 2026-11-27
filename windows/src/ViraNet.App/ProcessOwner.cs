@@ -39,11 +39,9 @@ public static class ProcessOwner
         try
         {
             var count = Marshal.ReadInt32(mem);
-            var row = 24;
-            var stride = 24;
             for (var i = 0; i < count; i++)
             {
-                var at = mem + row + i * stride;
+                var at = mem + IpHelperLayout.RowStart(i, IpHelperLayout.TcpRowBytes);
                 var addr = unchecked((uint)Marshal.ReadInt32(at, 4));
                 var rawPort = unchecked((uint)Marshal.ReadInt32(at, 8));
                 var pid = Marshal.ReadInt32(at, 20);
@@ -61,11 +59,9 @@ public static class ProcessOwner
         try
         {
             var count = Marshal.ReadInt32(mem);
-            var row = 8;
-            var stride = 12;
             for (var i = 0; i < count; i++)
             {
-                var at = mem + row + i * stride;
+                var at = mem + IpHelperLayout.RowStart(i, IpHelperLayout.UdpRowBytes);
                 var addr = unchecked((uint)Marshal.ReadInt32(at, 0));
                 var rawPort = unchecked((uint)Marshal.ReadInt32(at, 4));
                 var pid = Marshal.ReadInt32(at, 8);

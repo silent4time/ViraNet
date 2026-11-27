@@ -560,6 +560,10 @@ class WindowsAssetTests(unittest.TestCase):
         self.assertEqual(updater.version_code_of("v0.6.9"), 609)
         self.assertEqual(updater.windows_download_url("viranet-0.7.0-windows.zip"), "/download/latest-windows.zip")
         self.assertEqual(updater.windows_download_url("viranet-0.7.0-windows.exe"), "/download/latest-windows.exe")
+        self.assertTrue(updater.windows_should_replace(0, 700, False))
+        self.assertTrue(updater.windows_should_replace(700, 701, True))
+        self.assertFalse(updater.windows_should_replace(800, 700, True))
+        self.assertFalse(updater.windows_should_replace(700, 700, True))
 
     def test_release_metadata_keeps_both_assets(self):
         db.put("_upd_cache", "")

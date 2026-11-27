@@ -17,6 +17,19 @@ public sealed class WinDivertSplit : IDisposable
     volatile bool _stop;
     readonly FlowTable _flows = new();
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadLibrary(string path);
+
+    static void EnsureLoaded()
+    {
+        var path = Path.Combine(AppPaths.VpnDir, "WinDivert.dll");
+        var sys = Path.Combine(AppPaths.VpnDir, "WinDivert64.sys");
+        if (!File.Exists(path) || !File.Exists(sys))
+            throw new InvalidOperationException("فایل‌های WinDivert در پوشهٔ vpn کنار برنامه نیستند.");
+        if (LoadLibrary(path) == IntPtr.Zero)
+            throw new InvalidOperationException("WinDivert.dll بار نشد (کد " + Marshal.GetLastWin32Error() + ").");
+    }
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi, SetLastError = true)]
     static extern IntPtr WinDivertOpen(string filter, uint layer, short priority, ulong flags);
 
@@ -38,6 +51,7 @@ public sealed class WinDivertSplit : IDisposable
         var filter = mode == SplitMode.Only
             ? "ip and ((outbound and ifIdx == " + physical.IfIndex + ") or (inbound and ifIdx == " + tunnel.IfIndex + "))"
             : "ip and ((outbound and ifIdx == " + tunnel.IfIndex + ") or (inbound and ifIdx == " + physical.IfIndex + "))";
+        EnsureLoaded();
         var handle = WinDivertOpen(filter, 0, 0, 0);
         if (handle == IntPtr.Zero || handle == new IntPtr(-1))
             throw new InvalidOperationException("WinDivert باز نشد (کد " + Marshal.GetLastWin32Error() + "). فایل‌های vpn\\WinDivert.dll و WinDivert64.sys باید کنار برنامه باشند و اجازهٔ مدیر داده شده باشد.");

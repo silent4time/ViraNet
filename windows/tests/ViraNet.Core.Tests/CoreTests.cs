@@ -380,6 +380,15 @@ public class PacketTests
     }
 
     [Fact]
+    public void Owner_pid_rows_start_after_the_count()
+    {
+        Assert.Equal(4, IpHelperLayout.RowStart(0, IpHelperLayout.TcpRowBytes));
+        Assert.Equal(28, IpHelperLayout.RowStart(1, IpHelperLayout.TcpRowBytes));
+        Assert.Equal(4, IpHelperLayout.RowStart(0, IpHelperLayout.UdpRowBytes));
+        Assert.Equal(16, IpHelperLayout.RowStart(1, IpHelperLayout.UdpRowBytes));
+    }
+
+    [Fact]
     public void Divert_address_bits_round_trip()
     {
         var addr = new byte[DivertAddress.Size];

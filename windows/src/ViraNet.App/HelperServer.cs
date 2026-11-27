@@ -93,6 +93,12 @@ public static class HelperServer
                     };
                     session.Bytes += (inn, outb) => Emit(new TunnelEvent { Ev = "bytes", In = inn, Out = outb });
                     session.LogLine += text => Emit(new TunnelEvent { Ev = "log", Line = text });
+                    session.Exited += () =>
+                    {
+                        split?.Dispose();
+                        split = null;
+                        Emit(new TunnelEvent { Ev = "state", State = "EXITING", Detail = "process exited" });
+                    };
                     if (profileNeedsKey(cmd.Profile) && cmd.KeyPass.Length == 0)
                         throw new ProfileException(FailKind.Key);
                     session.Start(cmd.Profile, cmd.User, cmd.Pass, cmd.KeyPass);

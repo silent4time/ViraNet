@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     double _rateIn, _rateOut;
     int _serverId;
     bool _reallyExit;
+    bool _userStop;
     bool _updateBusy;
     bool _installReady;
     UpdateInfo? _update;
@@ -490,8 +491,30 @@ public partial class MainWindow : Window
             if (Directory.Exists(unpacked)) Directory.Delete(unpacked, true);
             System.IO.Compression.ZipFile.ExtractToDirectory(dest, unpacked);
             var script = Path.Combine(AppPaths.LocalData, "updates", "apply.cmd");
-            File.WriteAllText(script, "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nxcopy /e /y /i \"" + unpacked + "\\*\" \"" + AppPaths.ExeDir + "\\\"\r\nstart \"\" \"" + Path.Combine(AppPaths.ExeDir, "ViraNet.exe") + "\"\r\n");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(script) { UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden });
+            var dst = AppPaths.ExeDir;
+            var exe = Path.Combine(dst, "ViraNet.exe");
+            // Wait until this process has released the exe, then copy the new build
+            // without replacing the operator's config.json or servers directory.
+            File.WriteAllText(script,
+                "@echo off\r\n" +
+                "set /a n=0\r\n" +
+                ":wait\r\n" +
+                "ren \"" + exe + "\" ViraNet.exe.old >nul 2>&1\r\n" +
+                "if errorlevel 1 (\r\n" +
+                "  set /a n+=1\r\n" +
+                "  if %n% GEQ 40 exit /b 1\r\n" +
+                "  timeout /t 1 /nobreak >nul\r\n" +
+                "  goto wait\r\n" +
+                ")\r\n" +
+                "del \"" + Path.Combine(dst, "ViraNet.exe.old") + "\" >nul 2>&1\r\n" +
+                "robocopy \"" + unpacked + "\" \"" + dst + "\" /E /XF config.json /XD servers\r\n" +
+                "if exist \"" + exe + "\" start \"\" \"" + exe + "\"\r\n");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + script + "\"")
+            {
+                UseShellExecute = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                WorkingDirectory = dst
+            });
             ExitApp();
             return;
         }
@@ -541,6 +564,7 @@ public partial class MainWindow : Window
         var portText = remote.Contains(':') ? remote.Split(':')[1].Split('/')[0] : "";
         int.TryParse(portText, out port);
         _phase = "connecting";
+        _userStop = false;
         _fail = null;
         _detail = null;
         _exitLine = null;
@@ -592,14 +616,26 @@ public partial class MainWindow : Window
             if (kind != null && _phase == "connecting")
             {
                 var hints = LoginLogic.ReadHints(_account);
-                Fail(ConnectText.RefineAuth(kind.Value, true, hints.Expired, hints.Inactive), ev.Line);
-                _helper?.Disconnect();
+                var refined = ConnectText.RefineAuth(kind.Value, true, hints.Expired, hints.Inactive);
+                DropTunnel();
+                Fail(refined, ev.Line);
+            }
+            return;
+        }
+        if (ev.Ev == "closed")
+        {
+            if (!_userStop && _phase is "connecting" or "connected")
+            {
+                _userStop = true;
+                Fail(_fail ?? FailKind.Exited, _detail);
             }
             return;
         }
         if (ev.Ev == "error")
         {
+            if (_userStop) return;
             var kind = Enum.TryParse<FailKind>(ev.Kind, out var parsed) ? parsed : FailKind.Service;
+            DropTunnel();
             Fail(kind, ev.Message);
             return;
         }
@@ -616,12 +652,16 @@ public partial class MainWindow : Window
                 ShowHome();
                 _ = LoadExitAsync();
             }
-            else if (ev.State.Equals("EXITING", StringComparison.OrdinalIgnoreCase) && _phase == "connecting")
-                Fail(_fail ?? FailKind.Exited, _detail);
+            else if (ev.State.Equals("EXITING", StringComparison.OrdinalIgnoreCase) && !_userStop && _phase is "connecting" or "connected")
+            {
+                var detail = string.IsNullOrEmpty(_detail) ? ev.Detail : _detail;
+                DropTunnel();
+                Fail(_fail ?? FailKind.Exited, detail);
+            }
             else if (DateTime.UtcNow - started > TimeSpan.FromSeconds(60) && _phase == "connecting")
             {
+                DropTunnel();
                 Fail(FailKind.Timeout, _detail);
-                _helper?.Disconnect();
             }
         }
     }
@@ -648,11 +688,17 @@ public partial class MainWindow : Window
         if (_phase == "connected" && _exitBlock != null) _exitBlock.Text = _exitLine;
     }
 
+    void DropTunnel()
+    {
+        _userStop = true;
+        try { _helper?.Disconnect(); } catch (Exception) { }
+        _helper = null;
+    }
+
     void Disconnect()
     {
         _phase = "stopping";
-        _helper?.Disconnect();
-        _helper = null;
+        DropTunnel();
         _phase = "idle";
         _tunnelIp = null;
         _exitLine = null;

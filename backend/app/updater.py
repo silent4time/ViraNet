@@ -84,6 +84,18 @@ def pick_windows_asset(names):
     return matched[-1][0]
 
 
+def windows_should_replace(local_code, remote_code, file_exists):
+    """True when the GitHub Windows asset should replace the file on disk."""
+    if not file_exists:
+        return remote_code > 0
+    try:
+        local_code = int(local_code or 0)
+        remote_code = int(remote_code or 0)
+    except (TypeError, ValueError):
+        return False
+    return remote_code > local_code
+
+
 def windows_download_url(asset_name):
     if isinstance(asset_name, str) and asset_name.endswith(".zip"):
         return "/download/latest-windows.zip"
@@ -421,7 +433,18 @@ def ensure_windows_release(dest):
     if not name:
         return False
     tag = str(info.get("tag") or info.get("version"))
-    if str(db.get("github_win_tag") or "") == tag and dest.is_file() and not dest.is_symlink():
+    matched = _WIN_RE.match(name)
+    ver = matched.group(1) if matched else str(info.get("version") or "")
+    code = version_code_of(ver)
+    present = dest.is_file() and not dest.is_symlink()
+    if present and str(db.get("github_win_tag") or "") == tag:
+        return False
+    try:
+        local_code = int(db.get("win_version_code") or 0)
+    except (TypeError, ValueError):
+        local_code = 0
+    # An admin upload can be newer than the GitHub asset. Never replace it with an older file.
+    if not windows_should_replace(local_code, code, present):
         return False
     repo = info.get("repo") or _repo()
     url = updateguard.validate_asset_api(assets[name], repo)
@@ -438,9 +461,6 @@ def ensure_windows_release(dest):
     try:
         if expected and not updateguard.same_digest(digest, expected):
             raise RuntimeError("checksum فایل ویندوز گیت‌هاب نمی‌خواند")
-        m = _WIN_RE.match(name)
-        ver = m.group(1) if m else str(info.get("version") or "")
-        code = version_code_of(ver)
         if code <= 0:
             raise RuntimeError("نسخهٔ فایل ویندوز خوانده نشد")
         os.replace(tmp, dest)

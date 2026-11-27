@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 
 namespace ViraNet.Desktop;
@@ -12,6 +14,7 @@ public sealed class OpenVpnSession : IDisposable
     public event Action<string, string>? StateChanged;
     public event Action<long, long>? Bytes;
     public event Action<string>? LogLine;
+    public event Action? Exited;
 
     Process? _process;
     IntPtr _job;
@@ -28,12 +31,16 @@ public sealed class OpenVpnSession : IDisposable
         var exe = AppPaths.OpenVpnExe;
         if (!File.Exists(exe))
             throw new ProfileException(FailKind.Service, "openvpn.exe در پوشهٔ vpn کنار برنامه نیست");
-        Directory.CreateDirectory(AppPaths.ProgramData);
-        _profilePath = Path.Combine(AppPaths.ProgramData, "session.ovpn");
-        _passPath = Path.Combine(AppPaths.ProgramData, "mgmt.pass");
-        File.WriteAllText(_profilePath, profile);
+        var dir = Path.Combine(AppPaths.ProgramData, "run");
+        Directory.CreateDirectory(dir);
+        TryDelete(Path.Combine(dir, "session.ovpn"));
+        TryDelete(Path.Combine(dir, "mgmt.pass"));
+        _profilePath = Path.Combine(dir, "session.ovpn");
+        _passPath = Path.Combine(dir, "mgmt.pass");
         var mgmt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        File.WriteAllText(_passPath, mgmt);
+        WritePrivate(_profilePath, profile);
+        WritePrivate(_passPath, mgmt);
+        ProtectDirectory(dir);
         _port = FreePort();
         var psi = new ProcessStartInfo(exe)
         {
@@ -134,6 +141,7 @@ public sealed class OpenVpnSession : IDisposable
         {
             LogLine?.Invoke(ex.Message);
         }
+        if (!_stopping) Exited?.Invoke();
     }
 
     public void Stop()
@@ -165,6 +173,40 @@ public sealed class OpenVpnSession : IDisposable
         try { _tcp?.Dispose(); } catch (Exception) { }
         TryDelete(_profilePath);
         TryDelete(_passPath);
+    }
+
+    static void WritePrivate(string path, string text)
+    {
+        File.WriteAllText(path, text);
+        try
+        {
+            var sec = new FileSecurity();
+            sec.SetAccessRuleProtection(true, false);
+            void Allow(SecurityIdentifier sid) =>
+                sec.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+            Allow(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+            Allow(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            if (WindowsIdentity.GetCurrent().User is { } user) Allow(user);
+            new FileInfo(path).SetAccessControl(sec);
+        }
+        catch (Exception) { }
+    }
+
+    static void ProtectDirectory(string dir)
+    {
+        try
+        {
+            var sec = new DirectorySecurity();
+            sec.SetAccessRuleProtection(true, false);
+            void Allow(SecurityIdentifier sid) =>
+                sec.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            Allow(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+            Allow(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            if (WindowsIdentity.GetCurrent().User is { } user) Allow(user);
+            new DirectoryInfo(dir).SetAccessControl(sec);
+        }
+        catch (Exception) { }
     }
 
     static void TryDelete(string? path)
