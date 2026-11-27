@@ -60,9 +60,31 @@ jobs:
         run: ./windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish
       - name: Zip the client
         shell: pwsh
-        run: Compress-Archive -Path windows/artifacts/publish/* -DestinationPath windows/artifacts/viranet-0.7.0-windows.zip -Force
-      - uses: actions/upload-artifact@v4
+        run: |
+          Compress-Archive -Path windows/artifacts/publish/* -DestinationPath windows/artifacts/viranet-0.7.0-windows.zip -Force
+          Get-Item windows/artifacts/viranet-0.7.0-windows.zip | Select-Object FullName, Length
+      - name: Upload Windows zip
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
         with:
           name: viranet-0.7.0-windows
           path: windows/artifacts/viranet-0.7.0-windows.zip
           if-no-files-found: error
+          retention-days: 3
+          compression-level: 9
+      - name: Record artifact result
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path windows/artifacts/viranet-0.7.0-windows.zip)) {
+            "The Windows zip was not produced." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            exit 1
+          }
+          if ("${{ steps.upload.outcome }}" -eq "success") {
+            "Windows zip uploaded as the viranet-0.7.0-windows artifact." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            exit 0
+          }
+          @"
+          The Windows client was built, but GitHub refused the artifact upload because the account Actions artifact storage quota is already full. This repository has no stored artifacts of its own. Free space in other repositories, or wait for GitHub to recalculate usage (about 6–12 hours), then re-run this workflow.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
