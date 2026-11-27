@@ -198,6 +198,14 @@ def attachment_filename(slug, username=None):
     return "viranet-%s.ovpn" % slug
 
 
+
+def with_friendly_name(text, name):
+    """OpenVPN Connect uses this comment as the profile name, not the remote host."""
+    name = filename_username(name)
+    if not text or not name or "OVPN_ACCESS_SERVER_FRIENDLY_NAME" in text:
+        return text
+    return "# OVPN_ACCESS_SERVER_FRIENDLY_NAME=%s\n%s" % (name, text)
+
 def order_attachments(order):
     """Per-server .ovpn files for the payment email, credentials embedded at send time.
 
@@ -221,10 +229,12 @@ def order_attachments(order):
         body = embed_auth_user_pass(body, creds[0], creds[1])
         if not body:
             continue
+        fname = attachment_filename(slug, creds[0])
+        body = with_friendly_name(body, fname[:-5] if fname.endswith(".ovpn") else fname)
         out.append({
             "slug": slug,
             "label": server_label(slug),
-            "filename": attachment_filename(slug, creds[0]),
+            "filename": fname,
             "content": body.encode("utf-8"),
             "content_type": ATTACHMENT_TYPE,
         })
@@ -315,7 +325,6 @@ def handle_request(req: Request, token: str, name: str):
             headers={
                 "Content-Disposition": 'attachment; filename="%s"' % filename,
                 "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
             },
         )
     from . import main
