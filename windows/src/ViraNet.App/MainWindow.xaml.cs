@@ -493,39 +493,45 @@ public partial class MainWindow : Window
             System.IO.Compression.ZipFile.ExtractToDirectory(dest, unpacked);
             var script = Path.Combine(AppPaths.LocalData, "updates", "apply.cmd");
             var dst = AppPaths.ExeDir;
-            var exe = Path.Combine(dst, "ViraNet.exe");
-            // Wait until this process has released the exe, then copy the new build
-            // without replacing the operator's config.json or servers directory.
-            var staged = exe + ".new";
-            var backup = exe + ".old";
+            var installed = Path.Combine(dst, "ViraNet.exe");
+            // Stage the new exe first. Replace it only after this process has exited,
+            // because Windows can rename a running image while the single-instance mutex is still held.
+            var staged = installed + ".new";
+            var backup = installed + ".old";
             File.WriteAllText(script,
                 "@echo off\r\n" +
+                "setlocal EnableDelayedExpansion\r\n" +
                 "copy /y \"" + Path.Combine(unpacked, "ViraNet.exe") + "\" \"" + staged + "\" >nul\r\n" +
                 "if errorlevel 1 exit /b 1\r\n" +
                 "set /a n=0\r\n" +
                 ":wait\r\n" +
-                "ren \"" + exe + "\" ViraNet.exe.old >nul 2>&1\r\n" +
-                "if errorlevel 1 (\r\n" +
+                "tasklist /FI \"IMAGENAME eq ViraNet.exe\" /NH | find /I \"ViraNet.exe\" >nul\r\n" +
+                "if not errorlevel 1 (\r\n" +
                 "  set /a n+=1\r\n" +
-                "  if %n% GEQ 40 (\r\n" +
+                "  if !n! GEQ 40 (\r\n" +
                 "    del \"" + staged + "\" >nul 2>&1\r\n" +
                 "    exit /b 1\r\n" +
                 "  )\r\n" +
                 "  timeout /t 1 /nobreak >nul\r\n" +
                 "  goto wait\r\n" +
                 ")\r\n" +
-                "move /y \"" + staged + "\" \"" + exe + "\" >nul\r\n" +
+                "move /y \"" + installed + "\" \"" + backup + "\" >nul\r\n" +
                 "if errorlevel 1 (\r\n" +
-                "  ren \"" + backup + "\" ViraNet.exe >nul 2>&1\r\n" +
+                "  del \"" + staged + "\" >nul 2>&1\r\n" +
+                "  exit /b 1\r\n" +
+                ")\r\n" +
+                "move /y \"" + staged + "\" \"" + installed + "\" >nul\r\n" +
+                "if errorlevel 1 (\r\n" +
+                "  move /y \"" + backup + "\" \"" + installed + "\" >nul\r\n" +
                 "  exit /b 1\r\n" +
                 ")\r\n" +
                 "robocopy \"" + unpacked + "\" \"" + dst + "\" /E /XF ViraNet.exe config.json /XD servers >nul\r\n" +
-                "if not exist \"" + exe + "\" (\r\n" +
-                "  ren \"" + backup + "\" ViraNet.exe >nul 2>&1\r\n" +
+                "if not exist \"" + installed + "\" (\r\n" +
+                "  move /y \"" + backup + "\" \"" + installed + "\" >nul\r\n" +
                 "  exit /b 1\r\n" +
                 ")\r\n" +
                 "del \"" + backup + "\" >nul 2>&1\r\n" +
-                "start \"\" \"" + exe + "\"\r\n");
+                "start \"\" \"" + installed + "\"\r\n");
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + script + "\"")
             {
                 UseShellExecute = true,
@@ -535,9 +541,9 @@ public partial class MainWindow : Window
             ExitApp();
             return;
         }
-        var exe = Path.Combine(AppPaths.LocalData, "updates", "viranet-setup.exe");
-        File.Copy(dest, exe, true);
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
+        var setup = Path.Combine(AppPaths.LocalData, "updates", "viranet-setup.exe");
+        File.Copy(dest, setup, true);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(setup) { UseShellExecute = true });
         if (_aboutStatus != null) _aboutStatus.Text = "نصب‌کننده باز شد. بعد از پایان، برنامه را دوباره اجرا کنید.";
     }
 
