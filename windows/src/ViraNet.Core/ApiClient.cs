@@ -35,6 +35,25 @@ public sealed class ApiClient : IDisposable
     public async Task<string> VersionAsync(CancellationToken ct = default) =>
         await SendAsync(HttpMethod.Get, "app/version?platform=windows", null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
 
+    /// <summary>Sell offers, payment methods and the card to pay to (public; no account needed).</summary>
+    public async Task<string> ConfigAsync(CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Get, "api/config", null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+
+    /// <summary>Registers a payment with the viranet backend (same body as Android Api.order).</summary>
+    public async Task<string> OrderAsync(string kind, int planId, string tracking, string last4, string user, string pass,
+        string method, long amount, CancellationToken ct = default)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["kind"] = kind, ["plan_id"] = planId, ["tracking"] = tracking, ["card_last4"] = last4,
+            ["username"] = user, ["password"] = pass, ["method"] = method, ["amount"] = amount
+        });
+        return await SendAsync(HttpMethod.Post, "api/orders", body, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> OrderStatusAsync(int id, string token, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Get, "api/orders/" + id + "?token=" + Uri.EscapeDataString(token), null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+
     async Task<string> SendAsync(HttpMethod method, string path, string? json, TimeSpan read, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);

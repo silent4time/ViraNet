@@ -202,16 +202,466 @@ public partial class MainWindow : Window
 
     string VersionLabel() => "نسخهٔ " + Fmt.Fa(AppVersion.Name);
 
-    void OpenShop()
+    // ---------------------------------------------------------------- Purchase and renewal (same flow as Android)
+
+    /// <summary>The account of this session, for the renewal offers; null before login.</summary>
+    JsonElement? AccountElement()
     {
-        if (!_config.HasBackend) return;
-        // The viranet shop of this backend. Purchase and renewal never call the panel from the app.
+        if (string.IsNullOrEmpty(_account)) return null;
+        try { using var d = JsonDocument.Parse(_account); return d.RootElement.Clone(); }
+        catch (JsonException) { return null; }
+    }
+
+    void BackFromShop() { if (_user != null) ShowHome(); else ShowLogin(null); }
+
+    static Border NoticeCard(string message, Brush fg, Brush bg, Brush line, string icon)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var i = UiKit.Icon(icon, fg, 20);
+        i.VerticalAlignment = VerticalAlignment.Top;
+        i.Margin = new Thickness(0, 2, 0, 0);
+        g.Children.Add(i);
+        var t = UiKit.Text(message, 14.5, false, UiKit.Ink);
+        t.Margin = new Thickness(10, 0, 0, 0);
+        Grid.SetColumn(t, 1);
+        g.Children.Add(t);
+        return new Border { Background = bg, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(16, 14, 16, 14), Child = g };
+    }
+
+    /// <summary>Copies text and confirms on the button itself for two seconds.</summary>
+    void CopyWithFeedback(Button b, string text, string done)
+    {
+        try { Clipboard.SetText(text); }
+        catch (Exception) { return; }
+        var label = b.Content;
+        b.Content = done;
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        t.Tick += (_, _) => { t.Stop(); b.Content = label; };
+        t.Start();
+    }
+
+    /// <summary>Card-row radio choices styled like the tunnel-apps mode rows. Returns a getter for the picked key.</summary>
+    static Func<T?> Choices<T>(Panel host, IEnumerable<(T Key, string Title, string? Detail)> items, T? initial) where T : struct
+    {
+        var rows = new List<(T Key, Button Row, System.Windows.Shapes.Ellipse Dot)>();
+        T? picked = initial;
+        void Paint()
+        {
+            foreach (var (k, row, dot) in rows)
+            {
+                var on = picked.HasValue && EqualityComparer<T>.Default.Equals(k, picked.Value);
+                row.Background = on ? UiKit.TealSoft : UiKit.Card;
+                row.BorderBrush = on ? UiKit.Teal : UiKit.Line;
+                row.BorderThickness = new Thickness(on ? 2 : 1);
+                dot.Fill = on ? UiKit.Teal : Brushes.Transparent;
+                dot.Stroke = on ? UiKit.Teal : UiKit.Faint;
+            }
+        }
+        foreach (var (key, title, detail) in items)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var dot = new System.Windows.Shapes.Ellipse { Width = 18, Height = 18, StrokeThickness = 2, VerticalAlignment = VerticalAlignment.Center };
+            g.Children.Add(dot);
+            var tc = new StackPanel { Margin = new Thickness(10, 0, 0, 0) };
+            tc.Children.Add(UiKit.Text(title, 15, true, UiKit.Ink));
+            if (!string.IsNullOrEmpty(detail))
+            {
+                var d = UiKit.Text(detail, 13.5, false, UiKit.Teal);
+                d.Margin = new Thickness(0, 2, 0, 0);
+                tc.Children.Add(d);
+            }
+            Grid.SetColumn(tc, 1);
+            g.Children.Add(tc);
+            var row = new Button
+            {
+                Content = g,
+                Padding = new Thickness(12),
+                Tag = new CornerRadius(14),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Style = (Style)Application.Current.Resources["VnCardButton"],
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(row, title);
+            var k = key;
+            row.Click += (_, _) => { picked = k; Paint(); };
+            rows.Add((key, row, dot));
+            host.Children.Add(row);
+        }
+        Paint();
+        return () => picked;
+    }
+
+    (StackPanel Wrap, TextBox Edit) SimpleField(string label)
+    {
+        var wrap = new StackPanel();
+        var l = UiKit.Text(label, 13.5, true, UiKit.Navy);
+        l.Margin = new Thickness(2, 8, 2, 6);
+        wrap.Children.Add(l);
+        var edit = new TextBox
+        {
+            FontSize = 16, Foreground = UiKit.Ink, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+            Padding = new Thickness(14, 12, 14, 12), FlowDirection = FlowDirection.LeftToRight,
+            HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        System.Windows.Input.InputMethod.SetIsInputMethodEnabled(edit, false);
+        System.Windows.Automation.AutomationProperties.SetName(edit, label);
+        wrap.Children.Add(new Border { Background = UiKit.Card, BorderBrush = UiKit.FieldLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), MinHeight = 52, Child = edit });
+        return (wrap, edit);
+    }
+
+    async void ShowBuy(string kind)
+    {
+        var col = SubPage(kind == Shop.New ? "خرید اشتراک" : "تمدید اشتراک", BackFromShop);
+        var page = UiKit.Scroller(col);
+        var wait = UiKit.Text("در حال دریافت اطلاعات…", 14.5, false, UiKit.Muted);
+        col.Children.Add(wait);
+        SetScreen(page);
+        string? cfg = null;
+        string? error = null;
+        var notConfigured = false;
+        if (_preview) cfg = PreviewShopConfig;
+        else
+        {
+            try
+            {
+                cfg = await Task.Run(async () =>
+                {
+                    using var api = new ApiClient(_config.BackendUrl);
+                    return await api.ConfigAsync();
+                });
+            }
+            catch (ApiException ex) { error = ex.Message; notConfigured = ex.Code == ApiException.NotConfigured; }
+            catch (Exception) { error = ApiException.MsgUnreachable; }
+        }
+        if (!Root.Children.Contains(page)) return;
+        col.Children.Remove(wait);
+        if (cfg == null)
+        {
+            col.Children.Add(NoticeCard(error ?? ApiException.MsgUnreachable, UiKit.Danger, UiKit.DangerSoft, UiKit.DangerLine, UiKit.Icons.Alert));
+            if (!notConfigured)
+            {
+                col.Children.Add(UiKit.Gap(12));
+                col.Children.Add(UiKit.Secondary("تلاش دوباره", () => ShowBuy(kind)));
+            }
+            col.Children.Add(UiKit.Gap(12));
+            col.Children.Add(UiKit.Link("بازگشت", BackFromShop, UiKit.Navy));
+            return;
+        }
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_config.BackendUrl.TrimEnd('/') + "/shop") { UseShellExecute = true });
+            using var doc = JsonDocument.Parse(cfg);
+            BuyForm(col, kind, doc.RootElement.Clone());
         }
-        catch (Exception) { }
+        catch (JsonException)
+        {
+            col.Children.Add(NoticeCard(ApiException.MsgUnreachable, UiKit.Danger, UiKit.DangerSoft, UiKit.DangerLine, UiKit.Icons.Alert));
+        }
     }
+
+    void BuyForm(StackPanel c, string kind, JsonElement cfg)
+    {
+        var plans = cfg.TryGetProperty("plans", out var pl) ? pl : default;
+        var methods = cfg.TryGetProperty("methods", out var m) && m.ValueKind == JsonValueKind.Object ? m : (JsonElement?)null;
+        var cardOn = methods == null || JsonOpt.Bool(methods.Value, "card", true);
+        var baleOn = methods != null && JsonOpt.Bool(methods.Value, "bale");
+        var bankOn = methods != null && JsonOpt.Bool(methods.Value, "bank");
+        var shown = Shop.Visible(plans, kind, AccountElement());
+        var prices = new Dictionary<int, long>();
+
+        var plansCol = new StackPanel();
+        plansCol.Children.Add(UiKit.Text(kind == Shop.Renew ? "پلن این حساب" : "انتخاب پلن", 15, true, UiKit.Navy));
+        var items = new List<(int, string, string?)>();
+        foreach (var p in shown)
+        {
+            var id = (int)JsonOpt.Long(p, "id");
+            var price = Shop.Price(p, kind);
+            prices[id] = price;
+            items.Add((id, JsonOpt.Str(p, "title"), Fmt.Money(price) + " تومان"));
+        }
+        if (items.Count == 0)
+        {
+            var none = UiKit.Text(kind == Shop.Renew ? "پلنی برای تمدید این حساب پیدا نشد." : "فعلاً پلنی برای این بخش تعریف نشده است.", 14, false, UiKit.Muted);
+            none.Margin = new Thickness(0, 6, 0, 0);
+            plansCol.Children.Add(none);
+        }
+        var plan = Choices<int>(plansCol, items, items.Count == 1 ? items[0].Item1 : null);
+        if (cardOn && items.Count > 0)
+        {
+            var note = UiKit.Text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5, false, UiKit.Muted);
+            note.Margin = new Thickness(0, 10, 0, 0);
+            plansCol.Children.Add(note);
+        }
+        c.Children.Add(UiKit.CardBox(plansCol, 20, 16));
+        c.Children.Add(UiKit.Gap(12));
+
+        var cards = new List<(string Number, string Sub)>();
+        if (cfg.TryGetProperty("cards", out var cs) && cs.ValueKind == JsonValueKind.Array)
+            foreach (var cd in cs.EnumerateArray())
+            {
+                var number = JsonOpt.Str(cd, "number");
+                if (number.Trim().Length == 0) continue;
+                cards.Add((number, string.Join(" · ", new[] { JsonOpt.Str(cd, "holder"), JsonOpt.Str(cd, "bank") }.Where(s => s.Trim().Length > 0))));
+            }
+        if (cards.Count == 0 && JsonOpt.Str(cfg, "card_number").Trim().Length > 0)
+            cards.Add((JsonOpt.Str(cfg, "card_number"), string.Join(" · ", new[] { JsonOpt.Str(cfg, "card_holder"), JsonOpt.Str(cfg, "card_bank") }.Where(s => s.Trim().Length > 0))));
+        if (cardOn && cards.Count > 0)
+        {
+            var pay = new StackPanel();
+            pay.Children.Add(UiKit.Text("واریز به این کارت", 15, true, UiKit.Navy));
+            foreach (var (number, sub) in cards)
+            {
+                var grouped = string.Join(" ", Enumerable.Range(0, (number.Length + 3) / 4).Select(i => number.Substring(i * 4, Math.Min(4, number.Length - i * 4))));
+                var n = UiKit.Ltr(Fmt.Fa(grouped), 21, true, UiKit.Ink);
+                n.Margin = new Thickness(0, 8, 0, 2);
+                pay.Children.Add(n);
+                if (sub.Length > 0) pay.Children.Add(UiKit.Text(sub, 14, false, UiKit.Muted));
+                pay.Children.Add(UiKit.Gap(10));
+                Button copy = null!;
+                var num = number;
+                copy = UiKit.Secondary("کپی شماره کارت", () => CopyWithFeedback(copy, num, "شماره کارت کپی شد"));
+                pay.Children.Add(copy);
+            }
+            c.Children.Add(UiKit.CardBox(pay, 20, 16));
+            c.Children.Add(UiKit.Gap(12));
+        }
+
+        var methodItems = new List<(int, string, string?)>();
+        if (cardOn) methodItems.Add((1, "کارت به کارت", null));
+        if (baleOn) methodItems.Add((2, "پرداخت بله", null));
+        if (bankOn) methodItems.Add((3, "درگاه بانک", null));
+        Func<int?> method = () => methodItems.Count > 0 ? methodItems[0].Item1 : null;
+        if (methodItems.Count > 1)
+        {
+            var mc = new StackPanel();
+            mc.Children.Add(UiKit.Text("روش پرداخت", 15, true, UiKit.Navy));
+            method = Choices<int>(mc, methodItems, methodItems[0].Item1);
+            c.Children.Add(UiKit.CardBox(mc, 20, 16));
+            c.Children.Add(UiKit.Gap(12));
+        }
+
+        var (trackBox, track) = SimpleField("کد پیگیری، اگر بانک داده");
+        var (lastBox, last4) = SimpleField("۴ رقم آخر کارت پرداخت‌کننده");
+        last4.MaxLength = 4;
+        var err = UiKit.Text("", 14, false, UiKit.Danger);
+        err.Margin = new Thickness(0, 8, 0, 0);
+        err.Visibility = Visibility.Collapsed;
+        Button send = null!;
+        async void Submit()
+        {
+            if (plan() is not int planId) { err.Text = "یک پلن انتخاب کنید."; err.Visibility = Visibility.Visible; return; }
+            var how = method() switch { 2 => "bale", 3 => "bank", _ => "card" };
+            var amount = prices.TryGetValue(planId, out var a) ? a : 0L;
+            err.Visibility = Visibility.Collapsed;
+            send.IsEnabled = false;
+            send.Content = "در حال ثبت…";
+            if (_preview) return;
+            string? reply = null, problem = null;
+            var u = _user ?? "";
+            var pw = _pass ?? "";
+            var tr = track.Text;
+            var l4 = last4.Text;
+            try
+            {
+                reply = await Task.Run(async () =>
+                {
+                    using var api = new ApiClient(_config.BackendUrl);
+                    return await api.OrderAsync(kind, planId, tr, l4, u, pw, how, amount);
+                });
+            }
+            catch (ApiException ex) { problem = ex.Message; }
+            catch (Exception) { problem = ApiException.MsgUnreachable; }
+            if (reply != null)
+            {
+                try
+                {
+                    using var d = JsonDocument.Parse(reply);
+                    _settings.OrderId = (int)JsonOpt.Long(d.RootElement, "id");
+                    _settings.OrderToken = JsonOpt.Str(d.RootElement, "token");
+                    _settings.Save();
+                    ShowOrder();
+                    return;
+                }
+                catch (JsonException) { problem = ApiException.MsgUnreachable; }
+            }
+            err.Text = problem ?? ApiException.MsgUnreachable;
+            err.Visibility = Visibility.Visible;
+            send.IsEnabled = true;
+            send.Content = "ثبت پرداخت";
+        }
+        send = UiKit.Primary("ثبت پرداخت", Submit);
+        var form = new StackPanel();
+        form.Children.Add(trackBox);
+        form.Children.Add(lastBox);
+        form.Children.Add(err);
+        form.Children.Add(UiKit.Gap(14));
+        form.Children.Add(send);
+        c.Children.Add(UiKit.CardBox(form, 20, 16));
+        var support = JsonOpt.Str(cfg, "support_text");
+        if (support.Trim().Length > 0)
+        {
+            c.Children.Add(UiKit.Gap(12));
+            c.Children.Add(UiKit.Text(support, 14, false, UiKit.Muted));
+        }
+        if (_settings.OrderId != null)
+        {
+            c.Children.Add(UiKit.Gap(8));
+            c.Children.Add(UiKit.Link("پیگیری آخرین سفارش", ShowOrder, UiKit.Navy));
+        }
+    }
+
+    void ShowOrder()
+    {
+        var col = SubPage("پیگیری سفارش", BackFromShop);
+        var box = new StackPanel();
+        var st = UiKit.Text("در حال بررسی سفارش…", 17, true, UiKit.Ink);
+        var info = UiKit.Text("", 15, false, UiKit.Ink);
+        info.Margin = new Thickness(0, 6, 0, 0);
+        box.Children.Add(st);
+        box.Children.Add(info);
+        var actions = new StackPanel();
+        box.Children.Add(actions);
+        col.Children.Add(UiKit.CardBox(box, 20, 18));
+        var page = UiKit.Scroller(col);
+        SetScreen(page);
+        var id = _settings.OrderId ?? 0;
+        var tok = _settings.OrderToken ?? "";
+        Button? copyAmount = null;
+
+        async void Poll()
+        {
+            if (!Root.Children.Contains(page)) return;
+            string? reply = null, problem = null;
+            if (_preview) reply = PreviewOrder;
+            else
+            {
+                try
+                {
+                    reply = await Task.Run(async () =>
+                    {
+                        using var api = new ApiClient(_config.BackendUrl);
+                        return await api.OrderStatusAsync(id, tok);
+                    });
+                }
+                catch (ApiException ex) { problem = ex.Message; }
+                catch (Exception) { problem = ApiException.MsgUnreachable; }
+            }
+            if (!Root.Children.Contains(page)) return;
+            JsonElement o = default;
+            if (reply != null)
+            {
+                try { using var d = JsonDocument.Parse(reply); o = d.RootElement.Clone(); }
+                catch (JsonException) { problem = ApiException.MsgUnreachable; }
+            }
+            if (o.ValueKind != JsonValueKind.Object)
+            {
+                info.Text = problem ?? ApiException.MsgUnreachable;
+                info.Foreground = UiKit.Danger;
+                Later(8);
+                return;
+            }
+            info.Foreground = UiKit.Ink;
+            st.Text = "سفارش " + Fmt.Fa(id) + ": " + JsonOpt.Str(o, "status_fa");
+            switch (JsonOpt.Str(o, "status"))
+            {
+                case "done":
+                    var hasPassword = o.TryGetProperty("password", out var pv) && pv.ValueKind == JsonValueKind.String;
+                    var newUser = JsonOpt.Str(o, "username");
+                    var newPass = hasPassword ? pv.GetString() ?? "" : "";
+                    if (hasPassword)
+                        info.Text = "نام کاربری: " + newUser + "\nرمز عبور: " + newPass + "\nانقضا: " + Fmt.JalaliDate(JsonOpt.Str(o, "expire_at_jalali"));
+                    else
+                        info.Text = "تمدید انجام شد. انقضای جدید: " + Fmt.JalaliDate(JsonOpt.Str(o, "expire_at_jalali"));
+                    _settings.OrderId = null;
+                    _settings.OrderToken = null;
+                    if (!_preview) _settings.Save();
+                    actions.Children.Clear();
+                    actions.Children.Add(UiKit.Gap(12));
+                    actions.Children.Add(UiKit.Primary("ورود به حساب", () =>
+                    {
+                        if (hasPassword) SignInWith(newUser, newPass);
+                        else if (_user != null) { ShowHome(); _ = RecheckAsync(); }
+                        else ShowLogin(null);
+                    }));
+                    break;
+                case "rejected":
+                    info.Text = "پرداخت تأیید نشد.";
+                    info.Foreground = UiKit.Danger;
+                    break;
+                case "expired":
+                    info.Text = "مهلت این سفارش تمام شد. دوباره ثبت کنید و مبلغ تازه را واریز کنید.";
+                    info.Foreground = UiKit.Danger;
+                    break;
+                default:
+                    var payable = JsonOpt.Long(o, "amount");
+                    var how = JsonOpt.Str(o, "method");
+                    info.Text = payable > 0 && (how.Length == 0 || how == "card")
+                        ? "دقیقاً " + Fmt.Money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
+                        : "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود.";
+                    if (payable > 0 && copyAmount == null)
+                    {
+                        actions.Children.Add(UiKit.Gap(10));
+                        Button b = null!;
+                        b = UiKit.Secondary("کپی مبلغ", () => CopyWithFeedback(b, payable.ToString(System.Globalization.CultureInfo.InvariantCulture), "مبلغ کپی شد"));
+                        copyAmount = b;
+                        actions.Children.Add(b);
+                    }
+                    var payRef = JsonOpt.Str(o, "pay_ref");
+                    if (payRef.Trim().Length > 0) info.Text += "\nشناسه پرداخت: " + payRef;
+                    Later(5);
+                    break;
+            }
+        }
+        void Later(int seconds)
+        {
+            if (_preview) return;
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+            t.Tick += (_, _) => { t.Stop(); Poll(); };
+            t.Start();
+        }
+        Poll();
+    }
+
+    /// <summary>Signs in with the credentials of a finished purchase (Android remember + refresh).</summary>
+    async void SignInWith(string user, string pass)
+    {
+        var outcome = await Task.Run(() => LoginLogic.Attempt(user, pass, _config.HasBackend, (u, p) =>
+        {
+            using var api = new ApiClient(_config.BackendUrl);
+            return api.LoginAsync(u, p).GetAwaiter().GetResult();
+        }));
+        if (outcome is LoginLogic.Outcome.Ok ok)
+        {
+            Accept(user, pass, ok.AccountJson);
+            return;
+        }
+        _settings.SessionUser = LoginLogic.NormalizeUser(user);
+        _settings.Save();
+        ShowLogin(((LoginLogic.Outcome.Rejected)outcome).Message);
+    }
+
+    /// <summary>A confirmed login: keep the session (password under DPAPI) and open the dashboard.</summary>
+    void Accept(string typedUser, string typedPass, string accountJson)
+    {
+        _user = LoginLogic.NormalizeUser(typedUser);
+        _pass = LoginLogic.NormalizePass(typedPass);
+        _account = accountJson;
+        _rejected = null;
+        _settings.SessionUser = _user;
+        _settings.SaveSecret(_pass);
+        _settings.SessionAccount = _account;
+        _settings.SessionCredKey = LoginLogic.CredKey(typedUser, typedPass);
+        _settings.SessionGroup = GroupOf(_account);
+        _settings.Save();
+        ShowHome();
+        _ = CheckUpdateAsync(false);
+    }
+
+    const string PreviewShopConfig = """{"plans":[{"id":11,"title":"یکماهه نامحدود، تک کاربره","price_toman":500000,"renew_toman":400000,"kind":"both","product_id":"11"},{"id":12,"title":"سه ماهه نامحدود، تک کاربره","price_toman":1350000,"kind":"new","product_id":"12"}],"methods":{"card":true,"bale":false,"bank":false},"cards":[{"number":"6037000000000000","holder":"نمونه","bank":"نمونه"}],"support_text":"پشتیبانی روزانه از ساعت ۸ تا ۲۰"}""";
+    const string PreviewOrder = """{"status":"pending","status_fa":"در انتظار واریز","amount":500137,"method":"card"}""";
 
     void ShowLogin(string? error)
     {
@@ -350,19 +800,7 @@ public partial class MainWindow : Window
                 go.Content = "ورود";
                 return;
             }
-            var ok = (LoginLogic.Outcome.Ok)outcome;
-            _user = LoginLogic.NormalizeUser(typedUser);
-            _pass = LoginLogic.NormalizePass(typedPass);
-            _account = ok.AccountJson;
-            _rejected = null;
-            _settings.SessionUser = _user;
-            _settings.SaveSecret(_pass);
-            _settings.SessionAccount = _account;
-            _settings.SessionCredKey = LoginLogic.CredKey(typedUser, typedPass);
-            _settings.SessionGroup = GroupOf(_account);
-            _settings.Save();
-            ShowHome();
-            _ = CheckUpdateAsync(false);
+            Accept(typedUser, typedPass, ((LoginLogic.Outcome.Ok)outcome).AccountJson);
         }
         go = UiKit.Primary("ورود", Submit);
         go.IsDefault = true;
@@ -380,7 +818,7 @@ public partial class MainWindow : Window
             var q = UiKit.Text("حساب ندارید؟", 14, false, UiKit.Muted);
             q.VerticalAlignment = VerticalAlignment.Center;
             buy.Children.Add(q);
-            buy.Children.Add(UiKit.Link("خرید اشتراک", OpenShop));
+            buy.Children.Add(UiKit.Link("خرید اشتراک", () => ShowBuy(Shop.New)));
             root.Children.Add(buy);
         }
         var ver = UiKit.Text(VersionLabel(), 12, false, UiKit.Faint);
@@ -747,7 +1185,7 @@ public partial class MainWindow : Window
             var logout = UiKit.IconLabelButton(UiKit.Icons.Logout, LoginLogic.Logout, UiKit.Danger, ConfirmLogout);
             if (_config.HasBackend)
             {
-                actions.Children.Add(UiKit.Secondary("تمدید اشتراک", OpenShop));
+                actions.Children.Add(UiKit.Secondary("تمدید اشتراک", () => ShowBuy(Shop.Renew)));
                 Grid.SetColumn(logout, 2);
             }
             else Grid.SetColumnSpan(logout, 3);
@@ -1678,6 +2116,10 @@ public partial class MainWindow : Window
         ShowHome();
         ConfirmLogout();
         Snap(Path.Combine(folder, "7-logout.png"));
+        ShowBuy(Shop.Renew);
+        Snap(Path.Combine(folder, "8-renew.png"));
+        ShowOrder();
+        Snap(Path.Combine(folder, "9-order.png"));
         _ = rows;
     }
 

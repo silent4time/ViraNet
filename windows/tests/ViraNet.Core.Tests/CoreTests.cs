@@ -601,3 +601,44 @@ public class ManagementAndExitTests
         Assert.Equal("۱۴۰۵/۰۸/۱۱", Fmt.JalaliDate("1405/8/11 23:10"));
     }
 }
+
+public class ShopTests
+{
+    static JsonElement J(string s) { using var d = JsonDocument.Parse(s); return d.RootElement.Clone(); }
+
+    const string Plans = """
+        [{"id":1,"title":"a","price_toman":500000,"renew_toman":400000,"kind":"both","product_id":"11"},
+         {"id":2,"title":"b","price_toman":900000,"kind":"new","product_id":"12"},
+         {"id":3,"title":"c","price_toman":300000,"kind":"renew","product_id":"19"},
+         {"id":4,"title":"d","price_toman":100000}]
+        """;
+
+    [Fact]
+    public void Purchase_lists_every_offer_of_its_kind()
+    {
+        var ids = Shop.Visible(J(Plans), Shop.New, null).Select(p => JsonOpt.Long(p, "id")).ToArray();
+        Assert.Equal(new long[] { 1, 2, 4 }, ids);
+    }
+
+    [Fact]
+    public void Renewal_shows_only_the_account_offer()
+    {
+        var exact = Shop.Visible(J(Plans), Shop.Renew, J("""{"account_product_id":"19","account_group":"mr"}"""));
+        Assert.Equal(3, JsonOpt.Long(Assert.Single(exact), "id"));
+        var byGroup = Shop.Visible(J(Plans), Shop.Renew, J("""{"account_group":"s1s7"}""")).Select(p => JsonOpt.Long(p, "id")).ToArray();
+        Assert.Equal(new long[] { 1 }, byGroup);
+        Assert.Empty(Shop.Visible(J(Plans), Shop.Renew, J("""{"product_id":""}""")));
+        Assert.Empty(Shop.Visible(J(Plans), Shop.Renew, null));
+    }
+
+    [Fact]
+    public void Renewal_price_and_money_format()
+    {
+        var p = J(Plans)[0];
+        Assert.Equal(400000, Shop.Price(p, Shop.Renew));
+        Assert.Equal(500000, Shop.Price(p, Shop.New));
+        Assert.Equal(900000, Shop.Price(J(Plans)[1], Shop.Renew));
+        Assert.Equal("۵۰۰٬۰۰۰", Fmt.Money(500000));
+        Assert.Equal(7, JsonOpt.Long(J("""{"n":"7"}"""), "n"));
+    }
+}
