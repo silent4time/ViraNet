@@ -1,5 +1,8 @@
 name: Windows client
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [main]
@@ -88,3 +91,21 @@ jobs:
           @"
           The Windows client was built, but GitHub refused the artifact upload because the account Actions artifact storage quota is already full. This repository has no stored artifacts of its own. Free space in other repositories, or wait for GitHub to recalculate usage (about 6–12 hours), then re-run this workflow.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - name: Attach zip to the existing v0.7.0 release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $zip = "windows/artifacts/viranet-0.7.0-windows.zip"
+          if (-not (Test-Path $zip)) { throw "Windows zip is missing" }
+          $names = @(gh api "repos/${{ github.repository }}/releases/tags/v0.7.0" --jq ".assets[].name")
+          foreach ($keep in @("viranet-0.7.0.apk", "viranet-template.apk", "SHA256SUMS")) {
+            if ($names -notcontains $keep) { throw "Release v0.7.0 is missing $keep; refusing to upload" }
+          }
+          if ($names -contains "viranet-0.7.0-windows.zip") {
+            "viranet-0.7.0-windows.zip is already on v0.7.0. Android assets were not changed." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            exit 0
+          }
+          gh release upload v0.7.0 $zip --repo "${{ github.repository }}"
+          "Added viranet-0.7.0-windows.zip to https://github.com/${{ github.repository }}/releases/tag/v0.7.0" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
