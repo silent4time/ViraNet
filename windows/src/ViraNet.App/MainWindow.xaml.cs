@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     int _serverId;
     bool _reallyExit;
     bool _userStop;
+    int _generation;
     bool _updateBusy;
     bool _installReady;
     UpdateInfo? _update;
@@ -495,20 +496,36 @@ public partial class MainWindow : Window
             var exe = Path.Combine(dst, "ViraNet.exe");
             // Wait until this process has released the exe, then copy the new build
             // without replacing the operator's config.json or servers directory.
+            var staged = exe + ".new";
+            var backup = exe + ".old";
             File.WriteAllText(script,
                 "@echo off\r\n" +
+                "copy /y \"" + Path.Combine(unpacked, "ViraNet.exe") + "\" \"" + staged + "\" >nul\r\n" +
+                "if errorlevel 1 exit /b 1\r\n" +
                 "set /a n=0\r\n" +
                 ":wait\r\n" +
                 "ren \"" + exe + "\" ViraNet.exe.old >nul 2>&1\r\n" +
                 "if errorlevel 1 (\r\n" +
                 "  set /a n+=1\r\n" +
-                "  if %n% GEQ 40 exit /b 1\r\n" +
+                "  if %n% GEQ 40 (\r\n" +
+                "    del \"" + staged + "\" >nul 2>&1\r\n" +
+                "    exit /b 1\r\n" +
+                "  )\r\n" +
                 "  timeout /t 1 /nobreak >nul\r\n" +
                 "  goto wait\r\n" +
                 ")\r\n" +
-                "del \"" + Path.Combine(dst, "ViraNet.exe.old") + "\" >nul 2>&1\r\n" +
-                "robocopy \"" + unpacked + "\" \"" + dst + "\" /E /XF config.json /XD servers\r\n" +
-                "if exist \"" + exe + "\" start \"\" \"" + exe + "\"\r\n");
+                "move /y \"" + staged + "\" \"" + exe + "\" >nul\r\n" +
+                "if errorlevel 1 (\r\n" +
+                "  ren \"" + backup + "\" ViraNet.exe >nul 2>&1\r\n" +
+                "  exit /b 1\r\n" +
+                ")\r\n" +
+                "robocopy \"" + unpacked + "\" \"" + dst + "\" /E /XF ViraNet.exe config.json /XD servers >nul\r\n" +
+                "if not exist \"" + exe + "\" (\r\n" +
+                "  ren \"" + backup + "\" ViraNet.exe >nul 2>&1\r\n" +
+                "  exit /b 1\r\n" +
+                ")\r\n" +
+                "del \"" + backup + "\" >nul 2>&1\r\n" +
+                "start \"\" \"" + exe + "\"\r\n");
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + script + "\"")
             {
                 UseShellExecute = true,
@@ -565,6 +582,7 @@ public partial class MainWindow : Window
         int.TryParse(portText, out port);
         _phase = "connecting";
         _userStop = false;
+        var generation = ++_generation;
         _fail = null;
         _detail = null;
         _exitLine = null;
@@ -591,18 +609,19 @@ public partial class MainWindow : Window
         _helper?.Dispose();
         _helper = new HelperClient();
         var started = DateTime.UtcNow;
-        _helper.Event += ev => Dispatcher.BeginInvoke(() => OnTunnel(ev, started));
+        _helper.Event += ev => Dispatcher.BeginInvoke(() => OnTunnel(ev, started, generation));
         var helper = _helper;
         _ = Task.Run(() =>
         {
             try { helper.Start(cmd); }
-            catch (ProfileException ex) { Dispatcher.BeginInvoke(() => Fail(ex.Kind, ex.Message)); }
-            catch (Exception ex) { Dispatcher.BeginInvoke(() => Fail(FailKind.Service, ex.Message)); }
+            catch (ProfileException ex) { Dispatcher.BeginInvoke(() => { if (generation == _generation) Fail(ex.Kind, ex.Message); }); }
+            catch (Exception ex) { Dispatcher.BeginInvoke(() => { if (generation == _generation) Fail(FailKind.Service, ex.Message); }); }
         });
     }
 
-    void OnTunnel(TunnelEvent ev, DateTime started)
+    void OnTunnel(TunnelEvent ev, DateTime started, int generation)
     {
+        if (generation != _generation) return;
         if (ev.Ev == "bytes")
         {
             _bytesIn = ev.In;
