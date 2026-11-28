@@ -16,6 +16,8 @@ public sealed class OpenVpnSession : IDisposable
     public event Action<long, long>? Bytes;
     public event Action<string>? LogLine;
     public event Action? Exited;
+    /// <summary>Every management line as received (diagnostics; OpenVPN never echoes secrets there).</summary>
+    public event Action<string>? Raw;
 
     Process? _process;
     IntPtr _job;
@@ -141,8 +143,10 @@ public sealed class OpenVpnSession : IDisposable
         try
         {
             string? line;
+            Raw?.Invoke("management reader started");
             while ((line = reader.ReadLine()) != null && !_stopping)
             {
+                if (!line.StartsWith(">BYTECOUNT:", StringComparison.Ordinal)) Raw?.Invoke("mgmt< " + line);
                 if (Management.TryState(line, out var name, out var detail))
                     StateChanged?.Invoke(name, detail);
                 else if (Management.TryByteCount(line, out var inn, out var outb))
@@ -180,6 +184,7 @@ public sealed class OpenVpnSession : IDisposable
         {
             LogLine?.Invoke("management reader: " + ex.Message);
         }
+        Raw?.Invoke("management reader ended");
         if (!_stopping) Exited?.Invoke();
     }
 

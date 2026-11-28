@@ -109,6 +109,7 @@ public static class TunnelHost
                                 if (session == current) StopAll();
                             }
                         };
+                        session.Raw += text => trace("[" + mySeq + "] " + text);
                         session.Bytes += (inn, outb) => E(new TunnelEvent { Ev = "bytes", In = inn, Out = outb });
                         session.LogLine += text => E(new TunnelEvent { Ev = "log", Line = text });
                         session.Exited += () =>

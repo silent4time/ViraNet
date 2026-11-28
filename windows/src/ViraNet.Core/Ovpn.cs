@@ -205,6 +205,9 @@ public static class ProfileBuilder
                 "pull-filter ignore \"ifconfig-ipv6\"",
                 "pull-filter ignore \"route-ipv6\"",
                 "redirect-gateway def1 bypass-dhcp",
+                // The servers now push DNS 8.8.8.8/1.1.1.1 too; on Windows OpenVPN then runs "netsh add dns" for an
+                // address already set, netsh fails and OpenVPN exits fatally. Keep only our own pair.
+                "pull-filter ignore \"dhcp-option DNS\"",
                 "block-outside-dns",
                 "dhcp-option DNS " + TunnelDns[0],
                 "dhcp-option DNS " + TunnelDns[1],
