@@ -230,6 +230,24 @@ jobs:
           & sc.exe sdshow ViraNetTunnel
           "Tunnel service after install and upgrade: $($svc.State) as $($svc.StartName), $($svc.StartMode) start" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
+      # The self-signed cert was imported only so signtool verify /pa could see a chain. A user's PC will
+      # not have it in any trust store, so drop it before the app talks to the service.
+      - name: Remove the signing certificate from the trust stores
+        shell: pwsh
+        run: |
+          $thumb = "${{ steps.cert.outputs.thumb }}"
+          $removed = 0
+          Get-ChildItem Cert:\LocalMachine, Cert:\CurrentUser -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Thumbprint -eq $thumb } |
+            ForEach-Object {
+              Write-Host "Removing $($_.PSParentPath)"
+              Remove-Item $_.PSPath -ErrorAction SilentlyContinue
+              $removed++
+            }
+          $still = @(Get-ChildItem Cert:\LocalMachine, Cert:\CurrentUser -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $thumb })
+          if ($still.Count -gt 0) { throw "signing cert still in $($still.Count) store entries; identity test would not match a real PC" }
+          "Removed $removed trust-store copies of the self-signed cert; none remain" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
       # Real connection through the installed service, with the owner's test account (repository secrets only).
       - name: Live connect test
         id: live
