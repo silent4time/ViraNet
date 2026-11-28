@@ -7,13 +7,25 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        if (e.Args.Length >= 2 && e.Args[0] == "--helper")
+        if (e.Args.Length >= 1 && e.Args[0] == "--service")
         {
+            // Started by the service control manager (LocalSystem). No window.
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            var args = e.Args;
             Task.Run(() =>
             {
-                var code = HelperServer.Run(args);
+                System.ServiceProcess.ServiceBase.Run(new TunnelService());
+                Dispatcher.Invoke(() => Shutdown(0));
+            });
+            return;
+        }
+
+        if (e.Args.Length >= 2 && e.Args[0] == "--selftest")
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var report = e.Args[1];
+            Task.Run(() =>
+            {
+                var code = SelfTest.Run(report);
                 Dispatcher.Invoke(() => Shutdown(code));
             });
             return;

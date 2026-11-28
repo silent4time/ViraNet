@@ -47,7 +47,12 @@ public sealed class OpenVpnSession : IDisposable
         {
             WorkingDirectory = AppPaths.VpnDir,
             UseShellExecute = false,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            // Option errors and early failures are only printed to stdout, before the management interface exists.
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false)
         };
         psi.ArgumentList.Add("--config");
         psi.ArgumentList.Add(_profilePath);
@@ -69,6 +74,10 @@ public sealed class OpenVpnSession : IDisposable
         psi.ArgumentList.Add("3");
         _process = Process.Start(psi) ?? throw new ProfileException(FailKind.Service);
         BindJob(_process);
+        _process.OutputDataReceived += (_, e) => Output(e.Data);
+        _process.ErrorDataReceived += (_, e) => Output(e.Data);
+        _process.BeginOutputReadLine();
+        _process.BeginErrorReadLine();
         _tcp = new TcpClient();
         var connected = false;
         for (var i = 0; i < 50 && !_stopping; i++)
@@ -81,7 +90,11 @@ public sealed class OpenVpnSession : IDisposable
             }
             catch (SocketException)
             {
-                if (_process.HasExited) throw new ProfileException(FailKind.Service, "OpenVPN بلافاصله بسته شد");
+                if (_process.HasExited)
+                {
+                    _process.WaitForExit();
+                    throw new ProfileException(FailKind.Service, "OpenVPN بلافاصله بسته شد: " + LastLines());
+                }
                 Thread.Sleep(100);
             }
         }
@@ -93,12 +106,31 @@ public sealed class OpenVpnSession : IDisposable
         {
             _writer.WriteLine("state on");
             _writer.WriteLine("bytecount 1");
-            _writer.WriteLine("log on all");
             _writer.WriteLine("hold release");
         }
         var reader = new StreamReader(stream, Encoding.UTF8);
         var thread = new Thread(() => Read(reader, user, pass, keyPass)) { IsBackground = true, Name = "viranet-mgmt" };
         thread.Start();
+    }
+
+    readonly Queue<string> _tail = new();
+
+    void Output(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        // openvpn prefixes a timestamp; the app adds its own.
+        var text = System.Text.RegularExpressions.Regex.Replace(line, @"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", "");
+        lock (_tail)
+        {
+            _tail.Enqueue(text);
+            while (_tail.Count > 8) _tail.Dequeue();
+        }
+        LogLine?.Invoke(text);
+    }
+
+    public string LastLines()
+    {
+        lock (_tail) return string.Join(" | ", _tail.Where(l => !l.StartsWith("MANAGEMENT:", StringComparison.Ordinal)).TakeLast(4));
     }
 
     void Read(StreamReader reader, string user, string pass, string keyPass)

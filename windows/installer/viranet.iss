@@ -2,12 +2,12 @@
 ; the self-contained .NET app, OpenVPN 2.6 + wintun, WinDivert, the Vazirmatn font (embedded in the app),
 ; config.json and the server packs. Built by .github/workflows/windows.yml.
 ;
-;   iscc /DAppVersion=0.7.1 /DSourceDir=..\artifacts\publish /DOutputDir=..\artifacts [/DSign] viranet.iss
+;   iscc /DAppVersion=0.7.2 /DSourceDir=..\artifacts\publish /DOutputDir=..\artifacts [/DSign] viranet.iss
 ;
 ; With /DSign, ISCC must also get /Svnsign=... (the sign command); setup and uninstaller are then signed.
 
 #ifndef AppVersion
-  #define AppVersion "0.7.1"
+  #define AppVersion "0.7.2"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\artifacts\publish"
@@ -89,7 +89,8 @@ Name: "{autodesktop}\ViraNet"; Filename: "{app}\ViraNet.exe"; Comment: "ViraNet"
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ViraNet"; ValueData: """{app}\ViraNet.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-; The client runs without admin rights. It asks for elevation only when the tunnel starts.
+; The client runs without admin rights. The ViraNetTunnel service (LocalSystem, created below) owns the tunnel,
+; so connecting and switching servers never shows a UAC prompt.
 Filename: "{app}\ViraNet.exe"; Description: "{cm:RunNow}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
@@ -113,14 +114,63 @@ begin
   Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+const
+  TunnelService = 'ViraNetTunnel';
+
+procedure Sc(Params: String);
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\sc.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+// net stop waits until the service has stopped, so its files are no longer in use.
+procedure StopTunnelService();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\net.exe'), 'stop ' + TunnelService, '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+// The tunnel service: LocalSystem, automatic start, restarts after a crash. The signed-in user may start it
+// and query it (IU: RP), but not stop, reconfigure or delete it.
+procedure InstallTunnelService();
+var
+  Bin: String;
+begin
+  Bin := '"\"' + ExpandConstant('{app}\ViraNet.exe') + '\" --service"';
+  Sc('create ' + TunnelService + ' binPath= ' + Bin + ' start= auto obj= LocalSystem DisplayName= "ViraNet Tunnel"');
+  Sc('config ' + TunnelService + ' binPath= ' + Bin + ' start= auto obj= LocalSystem DisplayName= "ViraNet Tunnel"');
+  Sc('description ' + TunnelService + ' "ViraNet VPN tunnel: runs OpenVPN, the Wintun adapter and per-app split for the ViraNet app."');
+  Sc('failure ' + TunnelService + ' reset= 86400 actions= restart/5000/restart/5000/restart/30000');
+  Sc('sdset ' + TunnelService + ' D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)');
+  Sc('start ' + TunnelService);
+end;
+
+// Before Restart Manager looks for files in use: the running service would otherwise hold ViraNet.exe.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopTunnelService();
+  Result := '';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
+  begin
+    StopTunnelService();
     StopOwnWinDivert();
+  end;
+  if CurStep = ssPostInstall then
+    InstallTunnelService();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
+    StopTunnelService();
+    Sc('delete ' + TunnelService);
     StopOwnWinDivert();
+  end;
 end;

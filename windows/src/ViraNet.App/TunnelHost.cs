@@ -1,0 +1,144 @@
+using System.IO.Pipes;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+
+namespace ViraNet.Desktop;
+
+/// <summary>
+/// Runs inside the ViraNet tunnel service (LocalSystem): one connected app at a time sends connect/disconnect
+/// commands as JSON lines and gets tunnel events back. A new connect replaces the running tunnel, so switching
+/// servers needs no new elevation.
+/// </summary>
+public static class TunnelHost
+{
+    static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    public static void Serve(Stream pipe, Action<string> trace)
+    {
+        using var reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, leaveOpen: true);
+        using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true };
+        var writeLock = new object();
+        var seq = 0;
+        void Emit(TunnelEvent ev)
+        {
+            if (ev.Seq == 0) ev.Seq = seq;
+            var line = JsonSerializer.Serialize(ev, Json);
+            try
+            {
+                lock (writeLock) writer.WriteLine(line);
+            }
+            catch (Exception) { }
+        }
+        OpenVpnSession? session = null;
+        WinDivertSplit? split = null;
+        void StopAll()
+        {
+            split?.Dispose();
+            split = null;
+            session?.Stop();
+            session = null;
+        }
+        try
+        {
+            Emit(new TunnelEvent { Ev = "ready" });
+                string? line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    TunnelCommand? cmd;
+                    try { cmd = JsonSerializer.Deserialize<TunnelCommand>(line, Json); }
+                    catch (JsonException) { continue; }
+                    if (cmd == null) continue;
+                    if (cmd.Cmd == "disconnect")
+                    {
+                        StopAll();
+                        Emit(new TunnelEvent { Ev = "stopped", Seq = cmd.Seq });
+                        continue;
+                    }
+                    if (cmd.Cmd != "connect") continue;
+                    seq = cmd.Seq;
+                    var mySeq = cmd.Seq;
+                    void E(TunnelEvent ev) { ev.Seq = mySeq; Emit(ev); }
+                    StopAll();
+                    try
+                    {
+                        var physical = NetInfo.DefaultIpv4();
+                        session = new OpenVpnSession();
+                        var current = session;
+                        var connected = false;
+                        var mode = SplitRules.ModeOf(cmd.Mode);
+                        var exes = cmd.Exes.ToList();
+                        var self = cmd.SelfExe;
+                        var host = cmd.ServerHost;
+                        var serverPort = cmd.ServerPort;
+                        session.StateChanged += (name, detail) =>
+                        {
+                            E(new TunnelEvent { Ev = "state", State = name, Detail = detail });
+                            if (!name.Equals("CONNECTED", StringComparison.OrdinalIgnoreCase) || connected) return;
+                            connected = true;
+                            if (mode == SplitMode.All) return;
+                            try
+                            {
+                                NicAddress? tunnel = null;
+                                for (var i = 0; i < 40 && tunnel == null; i++)
+                                {
+                                    tunnel = NetInfo.Named("ViraNet");
+                                    if (tunnel == null) Thread.Sleep(100);
+                                }
+                                var phys = physical ?? throw new InvalidOperationException("کارت شبکه برای تقسیم برنامه‌ها پیدا نشد");
+                                var tun = tunnel ?? throw new InvalidOperationException("کارت شبکه برای تقسیم برنامه‌ها پیدا نشد");
+                                IPAddress? server = null;
+                                if (!string.IsNullOrWhiteSpace(host))
+                                {
+                                    var ips = Dns.GetHostAddresses(host);
+                                    server = ips.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+                                }
+                                split = new WinDivertSplit();
+                                split.Start(mode, new SplitRules.Selection(mode, new HashSet<string>(exes, StringComparer.OrdinalIgnoreCase)),
+                                    self, AppPaths.OpenVpnExe, phys, tun, server, serverPort);
+                                E(new TunnelEvent { Ev = "split", Message = "تقسیم برنامه‌ها روشن شد" });
+                            }
+                            catch (Exception ex)
+                            {
+                                E(new TunnelEvent { Ev = "error", Kind = FailKind.Service.ToString(), Message = ex.Message });
+                                if (session == current) StopAll();
+                            }
+                        };
+                        session.Bytes += (inn, outb) => E(new TunnelEvent { Ev = "bytes", In = inn, Out = outb });
+                        session.LogLine += text => E(new TunnelEvent { Ev = "log", Line = text });
+                        session.Exited += () =>
+                        {
+                            split?.Dispose();
+                            split = null;
+                            var why = current.LastLines();
+                            E(new TunnelEvent { Ev = "state", State = "EXITING", Detail = why.Length > 0 ? why : "process exited" });
+                        };
+                        if (ProfileGuard.Problem(cmd.Profile) is { } problem)
+                            throw new ProfileException(FailKind.Parse, "این پروفایل گزینه‌ای دارد که سرویس اجرا نمی‌کند (" + problem + ")");
+                        if (profileNeedsKey(cmd.Profile) && cmd.KeyPass.Length == 0)
+                            throw new ProfileException(FailKind.Key);
+                        Wintun.Ensure(text => E(new TunnelEvent { Ev = "log", Line = text }));
+                        session.Start(cmd.Profile, cmd.User, cmd.Pass, cmd.KeyPass);
+                    }
+                    catch (ProfileException ex)
+                    {
+                        E(new TunnelEvent { Ev = "error", Kind = ex.Kind.ToString(), Message = ex.Message });
+                        StopAll();
+                    }
+                    catch (Exception ex)
+                    {
+                        E(new TunnelEvent { Ev = "error", Kind = FailKind.Service.ToString(), Message = ex.Message });
+                        StopAll();
+                    }
+                }
+        }
+        catch (IOException) { }
+        finally
+        {
+            StopAll();
+        }
+    }
+
+    static bool profileNeedsKey(string profile) =>
+        profile.Contains("ENCRYPTED PRIVATE KEY", StringComparison.Ordinal);
+}

@@ -20,7 +20,9 @@ public partial class MainWindow : Window
     readonly DispatcherTimer _timer;
     readonly string _self;
     readonly List<string> _log = new();
-    HelperClient? _helper;
+    readonly ServiceClient _service = new();
+    Task _sendChain = Task.CompletedTask;
+    DateTime _connectStarted;
     string? _user;
     string? _pass;
     string? _account;
@@ -80,6 +82,7 @@ public partial class MainWindow : Window
         _packs = Servers.LoadPacks(AppPaths.ServerDir());
         _tray = new TrayHost(!preview);
         _tray.OpenRequested += () => Dispatcher.Invoke(ShowFromTray);
+        _service.Event += ev => Dispatcher.BeginInvoke(() => OnTunnel(ev));
         _tray.ConnectRequested += () => Dispatcher.Invoke(() => { if (_user != null) Connect(); });
         _tray.DisconnectRequested += () => Dispatcher.Invoke(Disconnect);
         _tray.ExitRequested += () => Dispatcher.Invoke(ExitApp);
@@ -146,7 +149,8 @@ public partial class MainWindow : Window
     {
         if (_reallyExit || _preview)
         {
-            _helper?.Disconnect();
+            if (_phase is "connecting" or "connected") _service.Disconnect(_generation);
+            _service.Dispose();
             _tray.Dispose();
             if (_mutexOwned)
             {
@@ -1895,22 +1899,35 @@ public partial class MainWindow : Window
             ServerPort = port,
             SelfExe = _self
         };
-        _helper?.Dispose();
-        _helper = new HelperClient();
-        var started = DateTime.UtcNow;
-        _helper.Event += ev => Dispatcher.BeginInvoke(() => OnTunnel(ev, started, generation));
-        var helper = _helper;
-        _ = Task.Run(() =>
-        {
-            try { helper.Start(cmd); }
-            catch (ProfileException ex) { Dispatcher.BeginInvoke(() => { if (generation == _generation) Fail(ex.Kind, ex.Message); }); }
-            catch (Exception ex) { Dispatcher.BeginInvoke(() => { if (generation == _generation) Fail(FailKind.Service, ex.Message); }); }
-        });
+        cmd.Seq = generation;
+        _connectStarted = DateTime.UtcNow;
+        AddLog("connect " + ServerName(row) + " (" + string.Join(", ", built.Remotes) + ")");
+        Post(cmd);
     }
 
-    void OnTunnel(TunnelEvent ev, DateTime started, int generation)
+    /// <summary>Commands go to the service one after another, in order, off the UI thread.</summary>
+    void Post(TunnelCommand cmd)
     {
-        if (generation != _generation) return;
+        _sendChain = _sendChain.ContinueWith(_ =>
+        {
+            try { _service.Send(cmd); }
+            catch (Exception ex)
+            {
+                var kind = ex is ProfileException pe ? pe.Kind : FailKind.Service;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    AddLog(ex.Message);
+                    if (cmd.Cmd == "connect" && cmd.Seq == _generation && _phase == "connecting") Fail(kind, ex.Message);
+                });
+            }
+        }, TaskScheduler.Default);
+    }
+
+    void OnTunnel(TunnelEvent ev)
+    {
+        // Events of a tunnel that was already replaced (server switch) carry an older number.
+        if (ev.Seq != 0 && ev.Seq != _generation) return;
+        var started = _connectStarted;
         if (ev.Ev == "bytes")
         {
             _bytesIn = ev.In;
@@ -2000,8 +2017,7 @@ public partial class MainWindow : Window
     void DropTunnel()
     {
         _userStop = true;
-        try { _helper?.Disconnect(); } catch (Exception) { }
-        _helper = null;
+        Post(new TunnelCommand { Cmd = "disconnect", Seq = _generation });
     }
 
     void Disconnect()

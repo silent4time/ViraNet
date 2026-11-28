@@ -455,11 +455,11 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":702,"version_name":"0.7.2","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":703,"version_name":"0.7.3","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(702, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("702", "701"), AppVersion.Code));
+        Assert.Equal(703, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("703", "702"), AppVersion.Code));
         var now = 1_000_000L;
         Assert.True(UpdateLogic.Snoozed(now, 702, 702, now + 10));
         Assert.False(UpdateLogic.Snoozed(now, 703, 702, now + 10));
@@ -584,9 +584,9 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // Windows-only 0.7.1 on top of the Android 0.7.0 feature level.
-        Assert.Equal(701, AppVersion.Code);
-        Assert.Equal("0.7.1", AppVersion.Name);
+        // Windows-only 0.7.2 on top of the Android 0.7.0 feature level.
+        Assert.Equal(702, AppVersion.Code);
+        Assert.Equal("0.7.2", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
@@ -640,5 +640,36 @@ public class ShopTests
         Assert.Equal(900000, Shop.Price(J(Plans)[1], Shop.Renew));
         Assert.Equal("۵۰۰٬۰۰۰", Fmt.Money(500000));
         Assert.Equal(7, JsonOpt.Long(J("""{"n":"7"}"""), "n"));
+    }
+}
+
+public class ProfileGuardTests
+{
+    [Fact]
+    public void Built_seed_profiles_are_accepted()
+    {
+        var seed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../../backend/seed"));
+        var files = Directory.Exists(seed) ? Directory.GetFiles(seed, "*.ovpn") : Array.Empty<string>();
+        foreach (var f in files)
+            foreach (var mode in new[] { SplitMode.All, SplitMode.Only, SplitMode.Except })
+                Assert.Null(ProfileGuard.Problem(ProfileBuilder.Build(File.ReadAllText(f), mode).Text));
+        var sample = "client\nremote a.example 1194 tcp\ncipher AES-128-CBC\nauth SHA1\nauth-user-pass\n<ca>\nX\n</ca>\n<key>\nY\n</key>\n";
+        Assert.Null(ProfileGuard.Problem(ProfileBuilder.Build(sample, SplitMode.All).Text));
+    }
+
+    [Theory]
+    [InlineData("up C:\\x.bat")]
+    [InlineData("script-security 2")]
+    [InlineData("plugin x.dll")]
+    [InlineData("log C:\\Windows\\x.txt")]
+    [InlineData("auth-user-pass C:\\secret.txt")]
+    [InlineData("ca C:\\ca.crt")]
+    [InlineData("management 0.0.0.0 1")]
+    [InlineData("setenv PATH x")]
+    [InlineData("ignore-unknown-option up")]
+    [InlineData("<connection>")]
+    public void Dangerous_options_are_refused(string line)
+    {
+        Assert.NotNull(ProfileGuard.Problem("client\nremote a 1\n" + line + "\n"));
     }
 }
