@@ -45,7 +45,11 @@ public sealed class TunnelService : ServiceBase
     static PipeSecurity Acl()
     {
         var sec = new PipeSecurity();
-        sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+        // LocalSystem's default owner is Administrators, which made the client's "owner is SYSTEM"
+        // check fail even for our own service. Set the owner explicitly.
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        sec.SetOwner(system);
+        sec.AddAccessRule(new PipeAccessRule(system, PipeAccessRights.FullControl, AccessControlType.Allow));
         sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
         // The signed-in desktop user (INTERACTIVE). Remote and network logons get no access.
         sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
