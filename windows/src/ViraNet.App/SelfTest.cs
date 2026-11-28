@@ -74,7 +74,7 @@ public static class SelfTest
                     if (ev.Seq != 0 && ev.Seq != seq) continue;
                     var text = ev.Ev switch
                     {
-                        "log" => ev.Line,
+                        "log" or "note" => ev.Line,
                         "state" => "STATE " + ev.State + " " + ev.Detail,
                         "error" => "ERROR " + ev.Kind + " " + ev.Message,
                         "bytes" => null,

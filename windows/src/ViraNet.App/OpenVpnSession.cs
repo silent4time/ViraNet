@@ -157,19 +157,33 @@ public sealed class OpenVpnSession : IDisposable
         }
     }
 
-    string? _authPending;
-    int _authGen;
-    System.Threading.Timer? _authTimer;
+    PromptDriver? _prompts;
+    System.Threading.Timer? _promptTimer;
 
-    void SendAuthPassword(int gen)
+    /// <summary>Our own status text (answers sent, prompts seen). Never an OpenVPN error: the window must not classify it.</summary>
+    public event Action<string>? Note;
+
+    void Apply(List<PromptDriver.Step> steps)
     {
-        lock (_write)
+        foreach (var step in steps)
         {
-            if (gen != _authGen || _authPending == null || _writer == null) return;
-            var pass = _authPending;
-            _authPending = null;
-            try { _writer.WriteLine(Management.PasswordAuth(pass)); }
-            catch (Exception) { }
+            if (step.Note != null) Note?.Invoke(step.Note);
+            if (step.Error != null) LogLine?.Invoke(step.Error);
+            if (step.Send == null) continue;
+            lock (_write)
+            {
+                if (_writer == null) return;
+                try { _writer.WriteLine(step.Send); }
+                catch (Exception) { return; }
+            }
+            var id = step.Id;
+            _promptTimer?.Dispose();
+            _promptTimer = new System.Threading.Timer(_ =>
+            {
+                List<PromptDriver.Step> more;
+                lock (_prompts) more = _prompts.OnTimeout(id);
+                Apply(more);
+            }, null, 5000, Timeout.Infinite);
         }
     }
 
@@ -177,80 +191,40 @@ public sealed class OpenVpnSession : IDisposable
     {
         try
         {
-            string? line;
             Raw?.Invoke("management reader started");
-            var first = FirstOutput(reader);
+            _prompts = new PromptDriver(user, pass, keyPass);
+            var splitter = new LineSplitter();
             var setup = false;
             var authFailed = false;
+            var first = true;
             void Setup()
             {
                 if (setup) return;
                 setup = true;
                 Send("state on", "bytecount 1");
             }
-            if (first == "ENTER PASSWORD:")
-                Send(mgmt);
-            else
+            var buffer = new char[2048];
+            while (!_stopping)
             {
-                Raw?.Invoke("mgmt< " + first + " (no password prompt)");
-                Setup();
-                if (first.StartsWith(">HOLD:", StringComparison.Ordinal)) Send("hold release");
-            }
-            while ((line = reader.ReadLine()) != null && !_stopping)
-            {
-                if (!line.StartsWith(">BYTECOUNT:", StringComparison.Ordinal)) Raw?.Invoke("mgmt< " + line);
-                if (line.StartsWith("SUCCESS: password is correct", StringComparison.Ordinal) || line.StartsWith(">INFO:", StringComparison.Ordinal))
-                    Setup();
-                if (line.StartsWith("SUCCESS: 'Auth' username entered", StringComparison.Ordinal))
-                    SendAuthPassword(_authGen);
-                if (line.StartsWith("ERROR: bad password", StringComparison.Ordinal))
-                    LogLine?.Invoke("management password refused");
-                if (line.StartsWith(">PASSWORD:Verification Failed", StringComparison.Ordinal))
-                    authFailed = true;
-                if (line.StartsWith(">HOLD:", StringComparison.Ordinal))
+                var n = reader.Read(buffer, 0, buffer.Length);
+                if (n <= 0) break;
+                // Several lines can arrive in one read and one line can be split over two reads.
+                var lines = splitter.Feed(buffer.AsSpan(0, n));
+                if (first && lines.Count == 0 && splitter.TakePendingIf("ENTER PASSWORD:")) lines.Add("ENTER PASSWORD:");
+                foreach (var line in lines)
                 {
-                    Setup();
-                    // OpenVPN holds again before every restart (ping-restart, network change). Release those so the
-                    // tunnel reconnects by itself, but not after the server refused the account: the app shows that.
-                    if (!authFailed) Send("hold release");
-                    continue;
-                }
-                if (Management.TryState(line, out var name, out var detail))
-                    StateChanged?.Invoke(name, detail);
-                else if (Management.TryByteCount(line, out var inn, out var outb))
-                    Bytes?.Invoke(inn, outb);
-                else if (Management.PasswordNeed(line) is { } which)
-                {
-                    LogLine?.Invoke("OpenVPN asked for " + (which == "Auth" ? "username/password" : "the private key password") + "; answered");
-                    lock (_write)
+                    if (_stopping) break;
+                    if (first)
                     {
-                        if (_writer == null) return;
-                        if (which == "Private Key")
-                        {
-                            if (keyPass.Length == 0)
-                            {
-                                LogLine?.Invoke("private key password missing");
-                                continue;
-                            }
-                            _writer.WriteLine(Management.PasswordKey(keyPass));
-                        }
-                        else
-                        {
-                            // Username first, password only after OpenVPN confirms it (or after 3 s). Writing both
-                            // lines at once sometimes left OpenVPN waiting for the password forever after a
-                            // server switch (seen in CI: CMD 'username' logged, 'password' never).
-                            _writer.WriteLine(Management.Username(user));
-                            var gen = ++_authGen;
-                            _authPending = pass;
-                            _authTimer?.Dispose();
-                            _authTimer = new System.Threading.Timer(_ => SendAuthPassword(gen), null, 3000, Timeout.Infinite);
-                        }
+                        first = false;
+                        if (line == "ENTER PASSWORD:") { Send(mgmt); continue; }
+                        Raw?.Invoke("mgmt< " + line + " (no password prompt)");
+                        Setup();
+                        if (line.StartsWith(">HOLD:", StringComparison.Ordinal)) Send("hold release");
+                        continue;
                     }
+                    HandleLine(line, Setup, ref authFailed);
                 }
-                else if (Management.LogText(line) is { } text)
-                    LogLine?.Invoke(text);
-                else if (line.StartsWith(">", StringComparison.Ordinal) || line.StartsWith("ERROR", StringComparison.Ordinal))
-                    LogLine?.Invoke("mgmt " + line);
             }
         }
         catch (IOException) { }
@@ -262,9 +236,41 @@ public sealed class OpenVpnSession : IDisposable
         if (!_stopping) Exited?.Invoke();
     }
 
+    void HandleLine(string line, Action setup, ref bool authFailed)
+    {
+        if (!line.StartsWith(">BYTECOUNT:", StringComparison.Ordinal)) Raw?.Invoke("mgmt< " + line);
+        if (line.StartsWith("SUCCESS: password is correct", StringComparison.Ordinal) || line.StartsWith(">INFO:", StringComparison.Ordinal))
+            setup();
+        if (line.StartsWith("ERROR: bad password", StringComparison.Ordinal))
+            LogLine?.Invoke("management password refused");
+        if (line.StartsWith(">PASSWORD:Verification Failed", StringComparison.Ordinal))
+            authFailed = true;
+        if (line.StartsWith(">HOLD:", StringComparison.Ordinal))
+        {
+            setup();
+            // OpenVPN holds again before every restart (ping-restart, network change). Release those so the
+            // tunnel reconnects by itself, but not after the server refused the account: the app shows that.
+            if (!authFailed) Send("hold release");
+            return;
+        }
+        List<PromptDriver.Step> steps;
+        lock (_prompts!) steps = _prompts.OnLine(line);
+        Apply(steps);
+        if (Management.PasswordNeed(line) != null) return;
+        if (Management.TryState(line, out var name, out var detail))
+            StateChanged?.Invoke(name, detail);
+        else if (Management.TryByteCount(line, out var inn, out var outb))
+            Bytes?.Invoke(inn, outb);
+        else if (Management.LogText(line) is { } text)
+            LogLine?.Invoke(text);
+        else if (line.StartsWith(">", StringComparison.Ordinal) || line.StartsWith("ERROR", StringComparison.Ordinal))
+            LogLine?.Invoke("mgmt " + line);
+    }
+
     public void Stop()
     {
         _stopping = true;
+        try { _promptTimer?.Dispose(); } catch (Exception) { }
         try
         {
             lock (_write) _writer?.WriteLine("signal SIGTERM");

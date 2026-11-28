@@ -25,7 +25,7 @@ public static class TunnelHost
             if (ev.Seq == 0) ev.Seq = seq;
             var line = JsonSerializer.Serialize(ev, Json);
             // service.log doubles as the connection log a user can send to support (no passwords ever reach events).
-            if (ev.Ev is "log") trace("[" + ev.Seq + "] " + ev.Line);
+            if (ev.Ev is "log" or "note") trace("[" + ev.Seq + "] " + ev.Line);
             else if (ev.Ev is "state" or "error") trace("[" + ev.Seq + "] " + ev.Ev + " " + ev.State + ev.Kind + " " + (ev.Detail ?? ev.Message));
             var watch = System.Diagnostics.Stopwatch.StartNew();
             try
@@ -118,6 +118,7 @@ public static class TunnelHost
                         session.Raw += text => trace("[" + mySeq + "] " + text);
                         session.Bytes += (inn, outb) => E(new TunnelEvent { Ev = "bytes", In = inn, Out = outb });
                         session.LogLine += text => E(new TunnelEvent { Ev = "log", Line = text });
+                        session.Note += text => E(new TunnelEvent { Ev = "note", Line = text });
                         session.Exited += () =>
                         {
                             TunnelRoutes.Remove(trace);

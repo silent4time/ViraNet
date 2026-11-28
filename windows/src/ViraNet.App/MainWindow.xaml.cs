@@ -2096,6 +2096,12 @@ public partial class MainWindow : Window
             _bytesOut = ev.Out;
             return;
         }
+        // Status notes from the service (answers sent, prompts seen). Shown in the log, never classified as an error.
+        if (ev.Ev == "note")
+        {
+            if (!string.IsNullOrWhiteSpace(ev.Line)) AddLog(ev.Line);
+            return;
+        }
         if (ev.Ev == "log" && !string.IsNullOrWhiteSpace(ev.Line))
         {
             AddLog(ev.Line);
