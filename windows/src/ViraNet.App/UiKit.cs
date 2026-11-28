@@ -306,25 +306,30 @@ public static class UiKit
 
         public static Layout For(double paneHeight, int extraCards = 0)
         {
-            var budget = Math.Max(460, paneHeight - extraCards * 88);
-            var t = Math.Clamp((budget - 520) / 180.0, 0, 1);
-            double L(double tight, double full) => Math.Round(tight + (full - tight) * t);
-            double F(double tight, double full) => Math.Round((tight + (full - tight) * t) * 2) / 2;
+            // Failed/rejected banners are ~180 DIP; a short work area or a tight
+            // leftover after that uses the compact end (and a further shrink if needed).
+            var budget = paneHeight - extraCards * 180;
+            var raw = (budget - 580) / 140.0;
+            var t = Math.Clamp(raw, 0, 1);
+            var s = raw < 0 ? Math.Clamp(-raw, 0, 0.5) : 0;
+            double Mix(double tight, double full) => (tight + (full - tight) * t) * (1 - 0.2 * s);
+            double L(double tight, double full) => Math.Round(Mix(tight, full));
+            double F(double tight, double full) => Math.Round(Mix(tight, full) * 2) / 2;
             return new Layout
             {
-                PadH = L(10, 14), PadTop = L(0, 2), PadBottom = L(4, 8),
-                Bar = L(32, 44), Mark = L(22, 30), Brand = F(15, 19),
-                Gap = L(3, 6), Section = L(3, 6),
-                HeroPad = L(6, 10), HeroRadius = L(16, 22), ChipFont = F(12, 14),
-                Frame = L(96, 140), Ring = L(92, 136), Core = L(76, 108),
-                Power = L(22, 30), CoreLabel = F(11, 15),
+                PadH = L(8, 14), PadTop = L(0, 2), PadBottom = L(2, 8),
+                Bar = L(28, 44), Mark = L(20, 30), Brand = F(14.5, 19),
+                Gap = L(2, 6), Section = L(2, 6),
+                HeroPad = L(4, 10), HeroRadius = L(14, 22), ChipFont = F(11.5, 14),
+                Frame = L(80, 140), Ring = L(76, 136), Core = L(64, 108),
+                Power = L(20, 30), CoreLabel = F(11, 15),
                 NameFont = F(13, 16), StatusFont = F(11, 13),
-                CardPad = L(8, 12), CardRadius = L(14, 20), CardPadSm = L(6, 8),
-                Title = F(13, 16), Body = F(12, 14), Small = F(11, 12.5),
-                Icon = L(18, 22), ButtonH = L(36, 48), ButtonFont = F(13, 15),
-                FieldH = L(44, 54),
-                LoginMark = L(52, 84), LoginBrand = F(22, 30), LoginHeroBottom = L(36, 64),
-                LoginCardPad = L(14, 22), TileValue = F(16, 21), TilePad = L(6, 12)
+                CardPad = L(6, 12), CardRadius = L(12, 20), CardPadSm = L(5, 8),
+                Title = F(13, 16), Body = F(11.5, 14), Small = F(10.5, 12.5),
+                Icon = L(16, 22), ButtonH = L(32, 48), ButtonFont = F(12.5, 15),
+                FieldH = L(40, 54),
+                LoginMark = L(44, 84), LoginBrand = F(20, 30), LoginHeroBottom = L(20, 64),
+                LoginCardPad = L(12, 22), TileValue = F(15, 21), TilePad = L(4, 12)
             };
         }
     }

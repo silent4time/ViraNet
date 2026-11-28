@@ -46,6 +46,7 @@ public partial class MainWindow : Window
     ProgressBar? _aboutBar;
     Button? _aboutButton;
     ComboBox? _serverMenu;
+    double _layoutSqueeze;
 
     public MainWindow() : this(false) { }
 
@@ -192,9 +193,30 @@ public partial class MainWindow : Window
     /// <summary>Client area in DIPs, used to pick compact vs comfortable metrics.</summary>
     double PaneHeight()
     {
-        if (Root.ActualHeight > 1) return Root.ActualHeight;
         var chrome = SystemParameters.WindowCaptionHeight + 2;
-        return Math.Max(460, (ActualHeight > 1 ? ActualHeight : Height) - chrome);
+        var fromHeight = Math.Max(400, Height - chrome);
+        // Root.ActualHeight can lag a layout pass after Height is set (preview / FitToWorkArea).
+        if (ActualHeight > 1 && Math.Abs(ActualHeight - Height) < 2 && Root.ActualHeight > 1)
+            return Root.ActualHeight;
+        return fromHeight;
+    }
+
+    /// <summary>
+    /// If the built tree is taller than the pane, tighten Layout.For on a rebuild.
+    /// Returns true when the caller should construct the page again.
+    /// </summary>
+    bool NeedsSqueeze(FrameworkElement tree)
+    {
+        tree.Width = ContentWidth;
+        tree.Measure(new Size(ContentWidth, double.PositiveInfinity));
+        var overflow = tree.DesiredSize.Height - PaneHeight();
+        if (overflow <= 2 || _layoutSqueeze >= 280)
+        {
+            _layoutSqueeze = 0;
+            return false;
+        }
+        _layoutSqueeze += overflow + 8;
+        return true;
     }
 
     UIElement PageHost(FrameworkElement content)
@@ -708,7 +730,7 @@ public partial class MainWindow : Window
 
     void ShowLogin(string? error)
     {
-        var u = UiKit.Layout.For(PaneHeight());
+        var u = UiKit.Layout.For(PaneHeight() - _layoutSqueeze);
         var root = new StackPanel { Background = UiKit.Paper, UseLayoutRounding = true, SnapsToDevicePixels = true };
 
         var hero = new Border
@@ -868,6 +890,7 @@ public partial class MainWindow : Window
         ver.Margin = new Thickness(0, 22, 0, 18);
         root.Children.Add(ver);
 
+        if (NeedsSqueeze(root)) { ShowLogin(error); return; }
         SetScreen(PageHost(root));
         if (!_preview)
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (string.IsNullOrEmpty(user.Text)) user.Focus(); else pass.Focus(); }));
@@ -903,7 +926,7 @@ public partial class MainWindow : Window
         try
         {
             var extra = (string.IsNullOrWhiteSpace(_rejected) ? 0 : 1) + (_phase == "failed" ? 1 : 0);
-            var u = UiKit.Layout.For(PaneHeight(), extra);
+            var u = UiKit.Layout.For(PaneHeight() - _layoutSqueeze, extra);
             var col = UiKit.Column(u.PadH, u.PadTop, u.PadBottom);
 
             // Top bar: brand + about
@@ -1248,6 +1271,7 @@ public partial class MainWindow : Window
             foot.Children.Add(UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5));
             col.Children.Add(foot);
 
+            if (NeedsSqueeze(col)) { ShowHome(); return; }
             SetScreen(PageHost(col));
             PaintRates();
         }
