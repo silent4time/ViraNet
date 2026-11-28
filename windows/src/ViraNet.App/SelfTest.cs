@@ -81,6 +81,15 @@ public static class SelfTest
                         _ => ev.Ev
                     };
                     if (text != null) Say("  " + Clean(text));
+                    // The window classifies every log line the same way (ConnectText.Classify) and tears the tunnel
+                    // down on a hit. Mirror that here, otherwise a status line that merely sounds like an error
+                    // passes CI and breaks on a real PC.
+                    if (ev.Ev == "log" && !string.IsNullOrWhiteSpace(ev.Line) && ConnectText.Classify(ev.Line) is { } kind)
+                    {
+                        Say("  APP WOULD FAIL (" + kind + ") and disconnect because of this log line: " + Clean(ev.Line));
+                        try { client.Send(new TunnelCommand { Cmd = "disconnect", Seq = seq }); } catch (Exception) { }
+                        break;
+                    }
                     if (ev.Ev == "state" && ev.State == "CONNECTED") connected = true;
                     if (ev.Ev == "log" && (ev.Line ?? "").Contains("Verification Failed", StringComparison.Ordinal))
                     {
