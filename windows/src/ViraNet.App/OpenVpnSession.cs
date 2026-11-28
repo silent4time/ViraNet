@@ -106,15 +106,11 @@ public sealed class OpenVpnSession : IDisposable
         if (!connected) throw new ProfileException(FailKind.Service, "رابط مدیریت OpenVPN باز نشد");
         var stream = _tcp.GetStream();
         _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-        lock (_write) _writer.WriteLine(mgmt);
-        lock (_write)
-        {
-            _writer.WriteLine("state on");
-            _writer.WriteLine("bytecount 1");
-            _writer.WriteLine("hold release");
-        }
         var reader = new StreamReader(stream, Encoding.UTF8);
-        var thread = new Thread(() => Read(reader, user, pass, keyPass)) { IsBackground = true, Name = "viranet-mgmt" };
+        // Everything after connecting follows OpenVPN's prompts, in the order the OpenVPN GUI uses: answer
+        // "ENTER PASSWORD:", then turn on state/bytecount, and release the hold only once ">HOLD:" has been
+        // printed. A "hold release" sent earlier is consumed before OpenVPN starts waiting and it then waits forever.
+        var thread = new Thread(() => Read(reader, mgmt, user, pass, keyPass)) { IsBackground = true, Name = "viranet-mgmt" };
         thread.Start();
     }
 
@@ -138,15 +134,65 @@ public sealed class OpenVpnSession : IDisposable
         lock (_tail) return string.Join(" | ", _tail.Where(l => !l.StartsWith("MANAGEMENT:", StringComparison.Ordinal)).TakeLast(4));
     }
 
-    void Read(StreamReader reader, string user, string pass, string keyPass)
+    /// <summary>Reads the first management output up to the password prompt (which has no newline) or a full line.</summary>
+    static string FirstOutput(StreamReader reader)
+    {
+        var sb = new StringBuilder();
+        int c;
+        while ((c = reader.Read()) >= 0)
+        {
+            if (c == '\n') break;
+            if (c != '\r') sb.Append((char)c);
+            if (sb.ToString() == "ENTER PASSWORD:") break;
+        }
+        return sb.ToString();
+    }
+
+    void Send(params string[] lines)
+    {
+        lock (_write)
+        {
+            if (_writer == null) return;
+            foreach (var l in lines) _writer.WriteLine(l);
+        }
+    }
+
+    void Read(StreamReader reader, string mgmt, string user, string pass, string keyPass)
     {
         try
         {
             string? line;
             Raw?.Invoke("management reader started");
+            var first = FirstOutput(reader);
+            var setup = false;
+            var released = false;
+            void Setup()
+            {
+                if (setup) return;
+                setup = true;
+                Send("state on", "bytecount 1");
+            }
+            if (first == "ENTER PASSWORD:")
+                Send(mgmt);
+            else
+            {
+                Raw?.Invoke("mgmt< " + first + " (no password prompt)");
+                Setup();
+                if (first.StartsWith(">HOLD:", StringComparison.Ordinal)) { released = true; Send("hold release"); }
+            }
             while ((line = reader.ReadLine()) != null && !_stopping)
             {
                 if (!line.StartsWith(">BYTECOUNT:", StringComparison.Ordinal)) Raw?.Invoke("mgmt< " + line);
+                if (line.StartsWith("SUCCESS: password is correct", StringComparison.Ordinal) || line.StartsWith(">INFO:", StringComparison.Ordinal))
+                    Setup();
+                if (line.StartsWith("ERROR: bad password", StringComparison.Ordinal))
+                    LogLine?.Invoke("management password refused");
+                if (line.StartsWith(">HOLD:", StringComparison.Ordinal))
+                {
+                    Setup();
+                    if (!released) { released = true; Send("hold release"); }
+                    continue;
+                }
                 if (Management.TryState(line, out var name, out var detail))
                     StateChanged?.Invoke(name, detail);
                 else if (Management.TryByteCount(line, out var inn, out var outb))
