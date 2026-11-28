@@ -107,6 +107,7 @@ public static class SelfTest
         catch (Exception ex)
         {
             Say("exception " + ex.GetType().Name + ": " + Clean(ex.Message));
+            if (!string.IsNullOrEmpty(PipePeer.LastReason)) Say("identity: " + Clean(PipePeer.LastReason));
             return 2;
         }
     }
