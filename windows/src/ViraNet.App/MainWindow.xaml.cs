@@ -939,6 +939,11 @@ public partial class MainWindow : Window
         why.MaxHeight = Math.Ceiling(u.Body * 1.75 * 2);
         why.TextTrimming = TextTrimming.CharacterEllipsis;
         box.Children.Add(why);
+        // One row: technical detail (one line, full text in the tooltip and on the log page) + links.
+        var links = new Grid { Margin = new Thickness(0, 4, 0, 0) };
+        links.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        links.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        links.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var detail = LoginLogic.Redact(_detail ?? "", _pass ?? "").Trim();
         if (detail.Length > 0)
         {
@@ -946,18 +951,21 @@ public partial class MainWindow : Window
             var dt = BidiText(first, u.Small, UiKit.Muted);
             dt.TextWrapping = TextWrapping.NoWrap;
             dt.TextTrimming = TextTrimming.CharacterEllipsis;
-            dt.Margin = new Thickness(0, 4, 0, 0);
+            dt.VerticalAlignment = VerticalAlignment.Center;
+            dt.Margin = new Thickness(0, 0, 8, 0);
             dt.ToolTip = ConnectText.Clip(detail);
-            box.Children.Add(dt);
+            links.Children.Add(dt);
         }
-        var links = new Grid { Margin = new Thickness(0, 6, 0, 0) };
-        links.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        links.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        links.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        links.Children.Add(UiKit.Link("جزئیات و گزارش کامل", ShowLog, UiKit.Danger, u.Small + 0.5));
+        var more = UiKit.Link("جزئیات", ShowLog, UiKit.Danger, u.Small + 0.5);
+        more.VerticalAlignment = VerticalAlignment.Center;
+        more.MinHeight = 30;
+        Grid.SetColumn(more, 1);
+        links.Children.Add(more);
         if (ConnectText.SuggestsOtherServer(_fail.Value))
         {
-            var other = UiKit.Link("انتخاب سرور دیگر", () => { if (_serverMenu != null) { _serverMenu.Focus(); _serverMenu.IsDropDownOpen = true; } }, UiKit.Teal, u.Small + 0.5);
+            var other = UiKit.Link("سرور دیگر", () => { if (_serverMenu != null) { _serverMenu.Focus(); _serverMenu.IsDropDownOpen = true; } }, UiKit.Teal, u.Small + 0.5);
+            other.VerticalAlignment = VerticalAlignment.Center;
+            other.MinHeight = 30;
             Grid.SetColumn(other, 2);
             links.Children.Add(other);
         }

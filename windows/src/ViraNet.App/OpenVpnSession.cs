@@ -157,6 +157,22 @@ public sealed class OpenVpnSession : IDisposable
         }
     }
 
+    string? _authPending;
+    int _authGen;
+    System.Threading.Timer? _authTimer;
+
+    void SendAuthPassword(int gen)
+    {
+        lock (_write)
+        {
+            if (gen != _authGen || _authPending == null || _writer == null) return;
+            var pass = _authPending;
+            _authPending = null;
+            try { _writer.WriteLine(Management.PasswordAuth(pass)); }
+            catch (Exception) { }
+        }
+    }
+
     void Read(StreamReader reader, string mgmt, string user, string pass, string keyPass)
     {
         try
@@ -185,6 +201,8 @@ public sealed class OpenVpnSession : IDisposable
                 if (!line.StartsWith(">BYTECOUNT:", StringComparison.Ordinal)) Raw?.Invoke("mgmt< " + line);
                 if (line.StartsWith("SUCCESS: password is correct", StringComparison.Ordinal) || line.StartsWith(">INFO:", StringComparison.Ordinal))
                     Setup();
+                if (line.StartsWith("SUCCESS: 'Auth' username entered", StringComparison.Ordinal))
+                    SendAuthPassword(_authGen);
                 if (line.StartsWith("ERROR: bad password", StringComparison.Ordinal))
                     LogLine?.Invoke("management password refused");
                 if (line.StartsWith(">PASSWORD:Verification Failed", StringComparison.Ordinal))
@@ -218,8 +236,14 @@ public sealed class OpenVpnSession : IDisposable
                         }
                         else
                         {
+                            // Username first, password only after OpenVPN confirms it (or after 3 s). Writing both
+                            // lines at once sometimes left OpenVPN waiting for the password forever after a
+                            // server switch (seen in CI: CMD 'username' logged, 'password' never).
                             _writer.WriteLine(Management.Username(user));
-                            _writer.WriteLine(Management.PasswordAuth(pass));
+                            var gen = ++_authGen;
+                            _authPending = pass;
+                            _authTimer?.Dispose();
+                            _authTimer = new System.Threading.Timer(_ => SendAuthPassword(gen), null, 3000, Timeout.Infinite);
                         }
                     }
                 }
