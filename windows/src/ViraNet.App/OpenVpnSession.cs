@@ -49,6 +49,8 @@ public sealed class OpenVpnSession : IDisposable
             UseShellExecute = false,
             CreateNoWindow = true,
             // Option errors and early failures are only printed to stdout, before the management interface exists.
+            // No console input: a prompt that slipped past the management interface must fail, not hang silently.
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = new UTF8Encoding(false),
@@ -74,6 +76,7 @@ public sealed class OpenVpnSession : IDisposable
         psi.ArgumentList.Add("3");
         _process = Process.Start(psi) ?? throw new ProfileException(FailKind.Service);
         BindJob(_process);
+        try { _process.StandardInput.Close(); } catch (Exception) { }
         _process.OutputDataReceived += (_, e) => Output(e.Data);
         _process.ErrorDataReceived += (_, e) => Output(e.Data);
         _process.BeginOutputReadLine();
@@ -146,6 +149,7 @@ public sealed class OpenVpnSession : IDisposable
                     Bytes?.Invoke(inn, outb);
                 else if (Management.PasswordNeed(line) is { } which)
                 {
+                    LogLine?.Invoke("OpenVPN asked for " + (which == "Auth" ? "username/password" : "the private key password") + "; answered");
                     lock (_write)
                     {
                         if (_writer == null) return;
@@ -167,12 +171,14 @@ public sealed class OpenVpnSession : IDisposable
                 }
                 else if (Management.LogText(line) is { } text)
                     LogLine?.Invoke(text);
+                else if (line.StartsWith(">", StringComparison.Ordinal) || line.StartsWith("ERROR", StringComparison.Ordinal))
+                    LogLine?.Invoke("mgmt " + line);
             }
         }
         catch (IOException) { }
-        catch (ProfileException ex)
+        catch (Exception ex)
         {
-            LogLine?.Invoke(ex.Message);
+            LogLine?.Invoke("management reader: " + ex.Message);
         }
         if (!_stopping) Exited?.Invoke();
     }

@@ -24,11 +24,16 @@ public static class TunnelHost
         {
             if (ev.Seq == 0) ev.Seq = seq;
             var line = JsonSerializer.Serialize(ev, Json);
+            // service.log doubles as the connection log a user can send to support (no passwords ever reach events).
+            if (ev.Ev is "log") trace("[" + ev.Seq + "] " + ev.Line);
+            else if (ev.Ev is "state" or "error") trace("[" + ev.Seq + "] " + ev.Ev + " " + ev.State + ev.Kind + " " + (ev.Detail ?? ev.Message));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 lock (writeLock) writer.WriteLine(line);
             }
-            catch (Exception) { }
+            catch (Exception ex) { trace("pipe write failed: " + ex.Message); }
+            if (watch.ElapsedMilliseconds > 2000) trace("pipe write took " + watch.ElapsedMilliseconds + " ms (" + ev.Ev + ")");
         }
         OpenVpnSession? session = null;
         WinDivertSplit? split = null;

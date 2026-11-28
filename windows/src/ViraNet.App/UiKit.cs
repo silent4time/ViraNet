@@ -286,6 +286,23 @@ public static class UiKit
         return img;
     }
 
+    /// <summary>
+    /// A page at its design width that shrinks as a whole when the window is shorter (small screens, 125–150 %
+    /// scaling), so it never needs a scroll bar.
+    /// </summary>
+    public static Viewbox Fit(FrameworkElement content, double width)
+    {
+        content.Width = width;
+        return new Viewbox
+        {
+            Stretch = Stretch.Uniform,
+            StretchDirection = StretchDirection.DownOnly,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = content
+        };
+    }
+
     public static ScrollViewer Scroller(UIElement content) => new()
     {
         Content = content,

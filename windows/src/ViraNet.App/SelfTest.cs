@@ -56,7 +56,7 @@ public static class SelfTest
                 var connected = false;
                 while (DateTime.UtcNow < deadline && !connected)
                 {
-                    if (!events.TryTake(out var ev, 1000)) continue;
+                    if (!events.TryTake(out var ev, 15000)) { Say("  (no event for 15 s)"); continue; }
                     if (ev.Seq != 0 && ev.Seq != seq) continue;
                     var text = ev.Ev switch
                     {
