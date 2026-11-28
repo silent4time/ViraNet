@@ -248,25 +248,45 @@ jobs:
           if ($still.Count -gt 0) { throw "signing cert still in $($still.Count) store entries; identity test would not match a real PC" }
           "Removed $removed trust-store copies of the self-signed cert; none remain" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
-      # Real connection through the installed service, with the owner's test account (repository secrets only).
+      # The app-side pipe identity check as a genuinely standard user (only in Users, medium integrity,
+      # interactive logon), after a fresh install and with the signing cert in no trust store. 0.7.2/0.7.3
+      # passed CI as the elevated runner but failed on real PCs; this step must fail if that happens again.
+      - name: Identity probe as the runner admin and as a standard user
+        shell: powershell
+        run: |
+          $dir = "C:\Users\Public\vn-ci"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = Join-Path $env:ProgramFiles "ViraNet\ViraNet.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--identity-probe", "`"$dir\probe-admin.txt`"") -Wait -PassThru
+          "--- probe as runner admin (exit $($p.ExitCode))"; Get-Content "$dir\probe-admin.txt"
+          & ./windows/scripts/run-as-standard-user.ps1 -Mode whoami -Report "$dir\whoami-std.txt"
+          & ./windows/scripts/run-as-standard-user.ps1 -Mode probe -Report "$dir\probe-std.txt"
+          $code = $LASTEXITCODE
+          "Identity probe as runner admin: exit $($p.ExitCode); as standard user vnstd: exit $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Get-Content "$dir\probe-std.txt" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $log = Join-Path $env:ProgramData "ViraNet\logs\service.log"
+          if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 10 }
+          if ($code -ne 0) { throw "standard-user identity probe failed" }
+
+      # Real connection through the installed service as the same standard user, with the owner's test account
+      # (repository secrets only, handed over in a file only that user can read, deleted right after).
       - name: Live connect test
         id: live
         continue-on-error: true
-        shell: pwsh
+        shell: powershell
         env:
           VIRANET_TEST_USER: ${{ secrets.VIRANET_TEST_USER }}
           VIRANET_TEST_PASS: ${{ secrets.VIRANET_TEST_PASS }}
         run: |
           if (-not $env:VIRANET_TEST_USER) { "No test account secret; live test skipped" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append; exit 0 }
-          $dir = Join-Path $env:ProgramFiles "ViraNet"
-          $report = Join-Path $env:RUNNER_TEMP "selftest.txt"
-          $p = Start-Process -FilePath (Join-Path $dir "ViraNet.exe") -ArgumentList @("--selftest", "`"$report`"") -Wait -PassThru
-          if (Test-Path $report) { Get-Content $report | Write-Host }
+          $report = "C:\Users\Public\vn-ci\selftest-std.txt"
+          & ./windows/scripts/run-as-standard-user.ps1 -Mode selftest -Report $report
+          $code = $LASTEXITCODE
           Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match "Wintun|ViraNet" -or $_.Name -match "ViraNet" } | Format-Table Name, InterfaceDescription, Status | Out-String | Write-Host
           $log = Join-Path $env:ProgramData "ViraNet\logs\service.log"
           if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 40 }
-          if (Test-Path $report) { Select-String -Path $report -Pattern "RESULT|CONNECTED|NOT connected|exception|login" | ForEach-Object { $_.Line } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append }
-          if ($p.ExitCode -ne 0) { throw "live connect test exit $($p.ExitCode)" }
+          if (Test-Path $report) { Select-String -Path $report -Pattern "RESULT|CONNECTED|NOT connected|exception|login|identity|windows account" | ForEach-Object { $_.Line } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append }
+          if ($code -ne 0) { throw "live connect test (standard user) exit $code" }
 
       - name: Uninstall
         if: always() && steps.ver.outcome == 'success'
