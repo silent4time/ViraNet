@@ -457,11 +457,11 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":703,"version_name":"0.7.3","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":704,"version_name":"0.7.4","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(703, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("703", "702"), AppVersion.Code));
+        Assert.Equal(704, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("704", "703"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
@@ -589,11 +589,23 @@ public class ManagementAndExitTests
     }
 
     [Fact]
+    public void Peer_path_normalizes_and_parses_a_service_binpath()
+    {
+        Assert.Equal(@"C:\Program Files\ViraNet\ViraNet.exe", PeerPath.Normalize(@"\\?\C:\Program Files\ViraNet\ViraNet.exe"));
+        Assert.True(PeerPath.SameFile(@"C:\Program Files\ViraNet\\ViraNet.exe", @"c:/program files/viranet/viranet.exe"));
+        Assert.True(PeerPath.Under(@"C:\Program Files\ViraNet\ViraNet.exe", @"C:\Program Files\ViraNet"));
+        Assert.False(PeerPath.Under(@"C:\Program Files\ViraNetEvil\ViraNet.exe", @"C:\Program Files\ViraNet"));
+        Assert.Equal(@"C:\Program Files\ViraNet\ViraNet.exe", PeerPath.ExeFromBinPath(@"""C:\Program Files\ViraNet\ViraNet.exe"" --service"));
+        Assert.True(PeerPath.ThumbprintEquals("d5f79091772cc74299bf6f2ccfbf9cb07f52aa97", PeerPath.SignedThumbprint));
+        Assert.False(PeerPath.ThumbprintEquals("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", PeerPath.SignedThumbprint));
+    }
+
+    [Fact]
     public void Version_code_matches_android()
     {
-        // Windows-only 0.7.2 on top of the Android 0.7.0 feature level.
-        Assert.Equal(702, AppVersion.Code);
-        Assert.Equal("0.7.2", AppVersion.Name);
+        // Windows-only 0.7.3 on top of the Android 0.7.0 feature level.
+        Assert.Equal(703, AppVersion.Code);
+        Assert.Equal("0.7.3", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));

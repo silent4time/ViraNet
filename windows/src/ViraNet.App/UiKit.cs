@@ -79,7 +79,8 @@ public static class UiKit
             Foreground = color ?? Ink,
             TextWrapping = TextWrapping.Wrap,
             LineHeight = size * 1.5,
-            LineStackingStrategy = LineStackingStrategy.BlockLineHeight
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            UseLayoutRounding = true
         };
     }
 
@@ -119,29 +120,32 @@ public static class UiKit
             CornerRadius = new CornerRadius(radius),
             Padding = new Thickness(pad),
             Child = child,
-            Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 1, Direction = 270, Opacity = 0.10, Color = Color.FromRgb(0x16, 0x32, 0x4F) }
+            BorderBrush = Line,
+            BorderThickness = new Thickness(1),
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true
         };
     }
 
     /// <summary>Vertical stack with a fixed gap between items, like the Android LinearLayout + u.gap pattern.</summary>
     public static StackPanel Column(double padH = 16, double top = 6, double bottom = 24)
     {
-        return new StackPanel { Margin = new Thickness(padH, top, padH, bottom) };
+        return new StackPanel { Margin = new Thickness(padH, top, padH, bottom), UseLayoutRounding = true, SnapsToDevicePixels = true };
     }
 
     public static UIElement Gap(double h) => new Border { Height = h };
 
-    public static Button Primary(string label, Action click, Brush? color = null)
+    public static Button Primary(string label, Action click, Brush? color = null, double size = 16, double height = 52)
     {
-        var b = MakeButton(label, color ?? Teal, Brushes.White, null, 16, 52);
+        var b = MakeButton(label, color ?? Teal, Brushes.White, null, size, height);
         b.Click += (_, _) => click();
         return b;
     }
 
-    public static Button Secondary(string label, Action click, Brush? color = null)
+    public static Button Secondary(string label, Action click, Brush? color = null, double size = 15, double height = 48)
     {
         var c = color ?? Teal;
-        var b = MakeButton(label, Card, c, c, 15, 48);
+        var b = MakeButton(label, Card, c, c, size, height);
         b.Click += (_, _) => click();
         return b;
     }
@@ -164,13 +168,13 @@ public static class UiKit
         return b;
     }
 
-    public static Button IconButton(string data, Brush tint, string desc, Action click, double size = 22)
+    public static Button IconButton(string data, Brush tint, string desc, Action click, double size = 22, double box = 44)
     {
         var b = new Button
         {
             Content = Icon(data, tint, size),
-            Width = 44,
-            Height = 44,
+            Width = box,
+            Height = box,
             ToolTip = desc,
             Cursor = Cursors.Hand,
             Style = (Style)Application.Current.Resources["VnLink"]
@@ -181,15 +185,15 @@ public static class UiKit
     }
 
     /// <summary>Button with an icon before the label (for example «خروج» with the logout arrow).</summary>
-    public static Button IconLabelButton(string data, string label, Brush color, Action click)
+    public static Button IconLabelButton(string data, string label, Brush color, Action click, double font = 15, double height = 48)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        row.Children.Add(Icon(data, color, 20));
-        var t = Text(label, 15, true, color);
+        row.Children.Add(Icon(data, color, Math.Max(16, font + 5)));
+        var t = Text(label, font, true, color);
         t.Margin = new Thickness(8, 0, 0, 0);
         t.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(t);
-        var b = MakeButton("", Card, color, color, 15, 48);
+        var b = MakeButton("", Card, color, color, font, height);
         b.Content = row;
         b.Click += (_, _) => click();
         return b;
@@ -215,13 +219,13 @@ public static class UiKit
     }
 
     /// <summary>Rounded field with a leading icon. Focus paints a 2px teal border, as on Android.</summary>
-    public static Border FieldBox(string iconData, Control input, UIElement? trailing = null)
+    public static Border FieldBox(string iconData, Control input, UIElement? trailing = null, double minHeight = 54, double iconSize = 22)
     {
-        var grid = new Grid { MinHeight = 54 };
+        var grid = new Grid { MinHeight = minHeight };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var icon = Icon(iconData, Muted, 22);
+        var icon = Icon(iconData, Muted, iconSize);
         icon.Margin = new Thickness(14, 0, 4, 0);
         grid.Children.Add(icon);
         Grid.SetColumn(input, 1);
@@ -280,27 +284,49 @@ public static class UiKit
             FlowDirection = FlowDirection.LeftToRight,
             Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/Images/vn_mark.png"))
         };
-        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Fant);
+        img.UseLayoutRounding = true;
+        img.SnapsToDevicePixels = true;
         img.Clip = new RectangleGeometry(new Rect(0, 0, size, size), size * 0.22, size * 0.22);
         System.Windows.Automation.AutomationProperties.SetName(img, "viranet");
         return img;
     }
 
     /// <summary>
-    /// A page at its design width that shrinks as a whole when the window is shorter (small screens, 125–150 %
-    /// scaling), so it never needs a scroll bar.
+    /// Font, padding and control sizes chosen from the actual window height so the home and login
+    /// screens fit without a ScrollViewer and without a Viewbox (scaling a rendered tree made text fuzzy).
     /// </summary>
-    public static Viewbox Fit(FrameworkElement content, double width)
+    public record struct Layout
     {
-        content.Width = width;
-        return new Viewbox
+        public double PadH, PadTop, PadBottom, Bar, Mark, Brand, Gap, Section,
+            HeroPad, HeroRadius, ChipFont, Frame, Ring, Core, Power, CoreLabel,
+            NameFont, StatusFont, CardPad, CardRadius, CardPadSm,
+            Title, Body, Small, Icon, ButtonH, ButtonFont, FieldH,
+            LoginMark, LoginBrand, LoginHeroBottom, LoginCardPad, TileValue, TilePad;
+
+        public static Layout For(double paneHeight, int extraCards = 0)
         {
-            Stretch = Stretch.Uniform,
-            StretchDirection = StretchDirection.DownOnly,
-            VerticalAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = content
-        };
+            var budget = Math.Max(460, paneHeight - extraCards * 88);
+            var t = Math.Clamp((budget - 520) / 180.0, 0, 1);
+            double L(double tight, double full) => Math.Round(tight + (full - tight) * t);
+            double F(double tight, double full) => Math.Round((tight + (full - tight) * t) * 2) / 2;
+            return new Layout
+            {
+                PadH = L(10, 14), PadTop = L(0, 2), PadBottom = L(4, 8),
+                Bar = L(32, 44), Mark = L(22, 30), Brand = F(15, 19),
+                Gap = L(3, 6), Section = L(3, 6),
+                HeroPad = L(6, 10), HeroRadius = L(16, 22), ChipFont = F(12, 14),
+                Frame = L(96, 140), Ring = L(92, 136), Core = L(76, 108),
+                Power = L(22, 30), CoreLabel = F(11, 15),
+                NameFont = F(13, 16), StatusFont = F(11, 13),
+                CardPad = L(8, 12), CardRadius = L(14, 20), CardPadSm = L(6, 8),
+                Title = F(13, 16), Body = F(12, 14), Small = F(11, 12.5),
+                Icon = L(18, 22), ButtonH = L(36, 48), ButtonFont = F(13, 15),
+                FieldH = L(44, 54),
+                LoginMark = L(52, 84), LoginBrand = F(22, 30), LoginHeroBottom = L(36, 64),
+                LoginCardPad = L(14, 22), TileValue = F(16, 21), TilePad = L(6, 12)
+            };
+        }
     }
 
     public static ScrollViewer Scroller(UIElement content) => new()

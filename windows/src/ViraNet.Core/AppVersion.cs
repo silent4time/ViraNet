@@ -1,14 +1,13 @@
 namespace ViraNet;
 
 /// <summary>
-/// Windows client version. 0.7.1 (701): new look, installer, signature. 0.7.2 (702): tunnel service (no UAC per
-/// connect), Wintun adapter, no-scroll home screen. Both are Windows-only on top of the Android 0.7.0 feature level.
-/// Feature level is the same as Android 0.7.0 (versionCode 700). The repository VERSION file is the server version and stays 0.7.0.
+/// Windows client version. 0.7.3 (code 703) is Windows-only on top of the Android 0.7.0 feature level.
+/// The repository VERSION file is the server version and stays 0.7.0.
 /// </summary>
 public static class AppVersion
 {
-    public const string Name = "0.7.2";
-    public const long Code = 702;
+    public const string Name = "0.7.3";
+    public const long Code = 703;
 
     /// <summary>Same numbering as the Android app and the backend: 0.7.0 → 700, 0.6.11 → 611.</summary>
     public static long CodeOf(string? version)

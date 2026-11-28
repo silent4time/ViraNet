@@ -8,6 +8,9 @@
         FlowDirection="RightToLeft"
         WindowStartupLocation="CenterScreen"
         Background="#F1F4F8"
-        TextOptions.TextFormattingMode="Display">
-    <Grid x:Name="Root" />
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType">
+    <Grid x:Name="Root" UseLayoutRounding="True" SnapsToDevicePixels="True" />
 </Window>

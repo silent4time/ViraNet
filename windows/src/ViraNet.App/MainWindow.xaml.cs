@@ -69,9 +69,13 @@ public partial class MainWindow : Window
             }
         }
         InitializeComponent();
-        // Fixed size like a phone screen; on a short work area (1366×768, or 1080p at 150 %) the window gets
-        // shorter and the page shrinks to fit (UiKit.Fit) instead of scrolling.
-        if (!preview) Height = Math.Min(760, Math.Max(480, SystemParameters.WorkArea.Height - 8));
+        // Fixed size like a phone screen. On a short work area the window is shorter and the layout
+        // picks tighter fonts and gaps (no Viewbox — scaling the tree made the text fuzzy).
+        if (!preview)
+        {
+            FitToWorkArea();
+            DpiChanged += (_, _) => Dispatcher.BeginInvoke(FitToWorkArea);
+        }
         try
         {
             UiKit.Font = new FontFamily(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Vazirmatn");
@@ -180,8 +184,42 @@ public partial class MainWindow : Window
     // ---------------------------------------------------------------- Screens
     // Layout, sizes and wording follow MainActivity.kt / AppsPage.kt of the Android app.
 
+    void FitToWorkArea()
+    {
+        Height = Math.Min(760, Math.Max(520, SystemParameters.WorkArea.Height - 8));
+    }
+
+    /// <summary>Client area in DIPs, used to pick compact vs comfortable metrics.</summary>
+    double PaneHeight()
+    {
+        if (Root.ActualHeight > 1) return Root.ActualHeight;
+        var chrome = SystemParameters.WindowCaptionHeight + 2;
+        return Math.Max(460, (ActualHeight > 1 ? ActualHeight : Height) - chrome);
+    }
+
+    UIElement PageHost(FrameworkElement content)
+    {
+        content.Width = ContentWidth;
+        content.HorizontalAlignment = HorizontalAlignment.Center;
+        content.VerticalAlignment = VerticalAlignment.Top;
+        content.UseLayoutRounding = true;
+        content.SnapsToDevicePixels = true;
+        return new Border
+        {
+            Child = content,
+            Background = UiKit.Paper,
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true
+        };
+    }
+
     void SetScreen(UIElement content)
     {
+        if (content is FrameworkElement fe)
+        {
+            fe.UseLayoutRounding = true;
+            fe.SnapsToDevicePixels = true;
+        }
         Root.Children.Clear();
         Root.Children.Add(content);
     }
@@ -670,7 +708,8 @@ public partial class MainWindow : Window
 
     void ShowLogin(string? error)
     {
-        var root = new StackPanel { Background = UiKit.Paper };
+        var u = UiKit.Layout.For(PaneHeight());
+        var root = new StackPanel { Background = UiKit.Paper, UseLayoutRounding = true, SnapsToDevicePixels = true };
 
         var hero = new Border
         {
@@ -681,7 +720,7 @@ public partial class MainWindow : Window
                     new GradientStop(UiKit.Navy.Color, 0.55),
                     new GradientStop(Color.FromRgb(0x12, 0x4E, 0x5A), 1)
                 }, new Point(0, 0), new Point(1, 1)),
-            Padding = new Thickness(16, 8, 16, 64)
+            Padding = new Thickness(16, 8, 16, u.LoginHeroBottom)
         };
         var heroCol = new StackPanel();
         var top = new Grid();
@@ -689,12 +728,11 @@ public partial class MainWindow : Window
         info.HorizontalAlignment = HorizontalAlignment.Right;
         top.Children.Add(info);
         heroCol.Children.Add(top);
-        var mark = UiKit.Mark(84);
+        var mark = UiKit.Mark(u.LoginMark);
         mark.HorizontalAlignment = HorizontalAlignment.Center;
-        mark.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.35 };
         heroCol.Children.Add(mark);
         heroCol.Children.Add(UiKit.Gap(14));
-        var brand = UiKit.Text("viranet", 30, true, Brushes.White);
+        var brand = UiKit.Text("viranet", u.LoginBrand, true, Brushes.White);
         brand.TextAlignment = TextAlignment.Center;
         heroCol.Children.Add(brand);
         var tag = UiKit.Text("اتصال امن، ساده و پایدار", 14.5, false, UiKit.Alpha(215, Colors.White));
@@ -715,7 +753,7 @@ public partial class MainWindow : Window
         card.Children.Add(userLabel);
         var user = new TextBox { Text = _settings.SessionUser ?? "" };
         System.Windows.Automation.AutomationProperties.SetName(user, "نام کاربری");
-        card.Children.Add(UiKit.FieldBox(UiKit.Icons.User, user));
+        card.Children.Add(UiKit.FieldBox(UiKit.Icons.User, user, null, u.FieldH, u.Icon));
         card.Children.Add(UiKit.Gap(14));
 
         var passLabel = UiKit.Text("رمز عبور", 13.5, true, UiKit.Navy);
@@ -734,7 +772,7 @@ public partial class MainWindow : Window
             eye!.Content = UiKit.Icon(hidden ? UiKit.Icons.EyeOff : UiKit.Icons.Eye, UiKit.Muted, 22);
             eye.ToolTip = hidden ? "پنهان کردن رمز" : "نمایش رمز";
         });
-        var passBox = UiKit.FieldBox(UiKit.Icons.Lock, pass, eye);
+        var passBox = UiKit.FieldBox(UiKit.Icons.Lock, pass, eye, u.FieldH, u.Icon);
         // The plain-text twin shares the same cell and styling as the password box.
         foreach (var c in new Control[] { shown })
         {
@@ -807,13 +845,12 @@ public partial class MainWindow : Window
             }
             Accept(typedUser, typedPass, ((LoginLogic.Outcome.Ok)outcome).AccountJson);
         }
-        go = UiKit.Primary("ورود", Submit);
+        go = UiKit.Primary("ورود", Submit, null, u.ButtonFont + 1, u.ButtonH + 4);
         go.IsDefault = true;
         card.Children.Add(go);
         card.Children.Add(checking);
 
-        var cardBox = UiKit.CardBox(card, 22, 22);
-        cardBox.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Direction = 270, Opacity = 0.14, Color = UiKit.NavyDeep.Color };
+        var cardBox = UiKit.CardBox(card, 22, u.LoginCardPad);
         cardBox.Margin = new Thickness(18, -44, 18, 0);
         root.Children.Add(cardBox);
 
@@ -831,7 +868,7 @@ public partial class MainWindow : Window
         ver.Margin = new Thickness(0, 22, 0, 18);
         root.Children.Add(ver);
 
-        SetScreen(UiKit.Fit(root, ContentWidth));
+        SetScreen(PageHost(root));
         if (!_preview)
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (string.IsNullOrEmpty(user.Text)) user.Focus(); else pass.Focus(); }));
     }
@@ -865,21 +902,23 @@ public partial class MainWindow : Window
         }
         try
         {
-            var col = UiKit.Column(14, 2, 8);
+            var extra = (string.IsNullOrWhiteSpace(_rejected) ? 0 : 1) + (_phase == "failed" ? 1 : 0);
+            var u = UiKit.Layout.For(PaneHeight(), extra);
+            var col = UiKit.Column(u.PadH, u.PadTop, u.PadBottom);
 
             // Top bar: brand + about
-            var bar = new Grid { MinHeight = 44 };
+            var bar = new Grid { MinHeight = u.Bar };
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var brandRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            brandRow.Children.Add(UiKit.Mark(30));
-            var brand = UiKit.Text(_config.AppName, 19, true, UiKit.Navy);
+            brandRow.Children.Add(UiKit.Mark(u.Mark));
+            var brand = UiKit.Text(_config.AppName, u.Brand, true, UiKit.Navy);
             brand.VerticalAlignment = VerticalAlignment.Center;
             brand.Margin = new Thickness(10, 0, 10, 0);
             brandRow.Children.Add(brand);
             bar.Children.Add(brandRow);
-            var info = UiKit.IconButton(UiKit.Icons.Info, UiKit.Muted, "درباره و به‌روزرسانی", ShowAbout);
+            var info = UiKit.IconButton(UiKit.Icons.Info, UiKit.Muted, "درباره و به‌روزرسانی", ShowAbout, u.Icon, u.Bar);
             Grid.SetColumn(info, 2);
             bar.Children.Add(info);
             col.Children.Add(bar);
@@ -892,13 +931,13 @@ public partial class MainWindow : Window
                 var why = UiKit.Text(_rejected, 14, false, UiKit.Ink);
                 why.Margin = new Thickness(0, 6, 0, 10);
                 warn.Children.Add(why);
-                warn.Children.Add(UiKit.Primary(LoginLogic.Relogin, Relogin, UiKit.Danger));
-                var warnBox = UiKit.CardBox(warn, 18, 14);
+                warn.Children.Add(UiKit.Primary(LoginLogic.Relogin, Relogin, UiKit.Danger, u.ButtonFont, u.ButtonH));
+                var warnBox = UiKit.CardBox(warn, u.HeroRadius, u.CardPad);
                 warnBox.Background = UiKit.DangerSoft;
                 warnBox.Margin = new Thickness(0, 0, 0, 10);
                 col.Children.Add(warnBox);
             }
-            col.Children.Add(UiKit.Gap(2));
+            col.Children.Add(UiKit.Gap(Math.Max(0, u.Gap - 4)));
 
             // Status chip + big round button
             var chosen = rows.FirstOrDefault(r => r.Id == PreferredServer(rows));
@@ -908,7 +947,7 @@ public partial class MainWindow : Window
             var (chipText, chipFg, chipBg) = StatusChip();
             var chipRow = new StackPanel { Orientation = Orientation.Horizontal };
             chipRow.Children.Add(UiKit.Dot(chipFg, 8));
-            var chipLabel = UiKit.Text(chipText, 14, true, chipFg);
+            var chipLabel = UiKit.Text(chipText, u.ChipFont, true, chipFg);
             chipLabel.Margin = new Thickness(8, 0, 0, 0);
             chipLabel.VerticalAlignment = VerticalAlignment.Center;
             chipRow.Children.Add(chipLabel);
@@ -920,25 +959,25 @@ public partial class MainWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Child = chipRow
             });
-            hero.Children.Add(UiKit.Gap(10));
+            hero.Children.Add(UiKit.Gap(u.Gap + 2));
 
             Brush ringColor = _phase switch { "connected" => UiKit.TealSoft, "connecting" => UiKit.AmberSoft, "failed" => UiKit.DangerSoft, _ => UiKit.IdleSoft };
             Brush coreColor = _phase switch { "connected" => UiKit.Teal, "connecting" => UiKit.Amber, "stopping" => UiKit.Faint, _ => UiKit.Navy };
-            var frame = new Grid { Width = 152, Height = 152, HorizontalAlignment = HorizontalAlignment.Center };
-            var ring = new System.Windows.Shapes.Ellipse { Width = 148, Height = 148, Fill = ringColor, RenderTransformOrigin = new Point(0.5, 0.5) };
+            var frame = new Grid { Width = u.Frame, Height = u.Frame, HorizontalAlignment = HorizontalAlignment.Center };
+            var ring = new System.Windows.Shapes.Ellipse { Width = u.Ring, Height = u.Ring, Fill = ringColor, RenderTransformOrigin = new Point(0.5, 0.5) };
             frame.Children.Add(ring);
             var coreContent = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            var power = UiKit.Icon(UiKit.Icons.Power, Brushes.White, 34);
+            var power = UiKit.Icon(UiKit.Icons.Power, Brushes.White, u.Power);
             power.HorizontalAlignment = HorizontalAlignment.Center;
             coreContent.Children.Add(power);
-            var coreLabel = UiKit.Text(ConnectLabel(), 15, true, Brushes.White);
+            var coreLabel = UiKit.Text(ConnectLabel(), u.CoreLabel, true, Brushes.White);
             coreLabel.TextAlignment = TextAlignment.Center;
             coreLabel.Margin = new Thickness(0, 4, 0, 0);
             coreContent.Children.Add(coreLabel);
             var core = new Button
             {
-                Width = 118,
-                Height = 118,
+                Width = u.Core,
+                Height = u.Core,
                 Background = coreColor,
                 Content = coreContent,
                 Cursor = System.Windows.Input.Cursors.Hand,
@@ -962,32 +1001,32 @@ public partial class MainWindow : Window
                 scale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
             }
-            hero.Children.Add(UiKit.Gap(8));
-            var name = UiKit.Text(chosen == null ? "" : ServerName(chosen), 16, true, UiKit.Ink);
+            hero.Children.Add(UiKit.Gap(u.Gap));
+            var name = UiKit.Text(chosen == null ? "" : ServerName(chosen), u.NameFont, true, UiKit.Ink);
             name.TextAlignment = TextAlignment.Center;
             hero.Children.Add(name);
-            _statusLine = UiKit.Text(DetailText(), 13, false, UiKit.Muted);
+            _statusLine = UiKit.Text(DetailText(), u.StatusFont, false, UiKit.Muted);
             _statusLine.TextAlignment = TextAlignment.Center;
             _statusLine.Margin = new Thickness(0, 2, 0, 0);
             hero.Children.Add(_statusLine);
             if (chosen != null && !chosen.Connectable)
             {
-                var np = UiKit.Text(ConnectText.Failure(FailKind.NoProfile), 13, false, UiKit.Danger);
+                var np = UiKit.Text(ConnectText.Failure(FailKind.NoProfile), u.StatusFont, false, UiKit.Danger);
                 np.TextAlignment = TextAlignment.Center;
                 hero.Children.Add(np);
             }
-            col.Children.Add(UiKit.CardBox(hero, 22, 12));
+            col.Children.Add(UiKit.CardBox(hero, u.HeroRadius, u.HeroPad));
 
             // Failure explanation (screenshot-friendly, like Android)
             if (_phase == "failed" && _fail != null)
             {
-                col.Children.Add(UiKit.Gap(8));
+                col.Children.Add(UiKit.Gap(u.Section));
                 var box = new StackPanel();
-                box.Children.Add(UiKit.Head(UiKit.Icons.Alert, UiKit.Danger, ConnectText.Headline(_fail.Value), 15.5, UiKit.Danger));
+                box.Children.Add(UiKit.Head(UiKit.Icons.Alert, UiKit.Danger, ConnectText.Headline(_fail.Value), u.Title, UiKit.Danger));
                 var whyText = _fail == FailKind.WrongVersion && acc != null
                     ? ConnectText.WrongVersion(JsonOpt.Str(acc.Value, "group"), _config.ServerGroup)
                     : ConnectText.Failure(_fail.Value);
-                var why = UiKit.Text(whyText, 14, false, UiKit.Ink);
+                var why = UiKit.Text(whyText, u.Body, false, UiKit.Ink);
                 why.Margin = new Thickness(0, 6, 0, 0);
                 box.Children.Add(why);
                 if (!string.IsNullOrEmpty(_detail))
@@ -1024,36 +1063,36 @@ public partial class MainWindow : Window
                     BorderBrush = UiKit.DangerLine,
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(16),
-                    Padding = new Thickness(14, 10, 14, 10),
+                    Padding = new Thickness(u.CardPad, u.CardPad - 2, u.CardPad, u.CardPad - 2),
                     Child = box
                 });
             }
 
             // Traffic
-            col.Children.Add(UiKit.Gap(8));
+            col.Children.Add(UiKit.Gap(u.Section));
             var stats = new StackPanel();
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var down = Tile(UiKit.Icons.Down, UiKit.Teal, "دریافت", out _downValue, out _downUnit, out _downTotal);
-            var up = Tile(UiKit.Icons.Up, UiKit.Navy, "ارسال", out _upValue, out _upUnit, out _upTotal);
+            var down = Tile(UiKit.Icons.Down, UiKit.Teal, "دریافت", u, out _downValue, out _downUnit, out _downTotal);
+            var up = Tile(UiKit.Icons.Up, UiKit.Navy, "ارسال", u, out _upValue, out _upUnit, out _upTotal);
             grid.Children.Add(down);
             Grid.SetColumn(up, 2);
             grid.Children.Add(up);
             stats.Children.Add(grid);
-            stats.Children.Add(UiKit.Gap(8));
+            stats.Children.Add(UiKit.Gap(u.Gap));
             var ipRow = new Grid { Margin = new Thickness(4, 0, 4, 0) };
             ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ipRow.Children.Add(UiKit.Icon(UiKit.Icons.Shield, UiKit.Teal, 20));
-            var ipLabel = UiKit.Text("آی‌پی تونل", 14, false, UiKit.Muted);
+            ipRow.Children.Add(UiKit.Icon(UiKit.Icons.Shield, UiKit.Teal, u.Icon - 2));
+            var ipLabel = UiKit.Text("آی‌پی تونل", u.Body, false, UiKit.Muted);
             ipLabel.Margin = new Thickness(8, 0, 0, 0);
             ipLabel.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(ipLabel, 1);
             ipRow.Children.Add(ipLabel);
-            _tunnelBlock = UiKit.Ltr("—", 15, true, UiKit.Ink);
+            _tunnelBlock = UiKit.Ltr("—", u.NameFont, true, UiKit.Ink);
             _tunnelBlock.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(_tunnelBlock, 2);
             ipRow.Children.Add(_tunnelBlock);
@@ -1062,16 +1101,16 @@ public partial class MainWindow : Window
             if (_phase == "connected")
             {
                 stats.Children.Add(UiKit.Gap(4));
-                _exitBlock = UiKit.Text(_exitLine ?? "در حال پیدا کردن شهر…", 15, _exitLine != null, UiKit.Ink);
+                _exitBlock = UiKit.Text(_exitLine ?? "در حال پیدا کردن شهر…", u.NameFont, _exitLine != null, UiKit.Ink);
                 _exitBlock.FlowDirection = FlowDirection.LeftToRight;
                 _exitBlock.Margin = new Thickness(4, 0, 4, 0);
                 _exitBlock.TextAlignment = TextAlignment.Right;
                 stats.Children.Add(_exitBlock);
             }
-            col.Children.Add(UiKit.CardBox(stats, 20, 12));
+            col.Children.Add(UiKit.CardBox(stats, u.CardRadius, u.CardPad));
 
             // One compact server menu
-            col.Children.Add(UiKit.Gap(8));
+            col.Children.Add(UiKit.Gap(u.Section));
             var sv = new StackPanel();
             _serverMenu = null;
             var wireGuard = acc != null && Servers.IsWireGuard(acc.Value);
@@ -1094,7 +1133,7 @@ public partial class MainWindow : Window
                 var row = new Grid();
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var l = UiKit.Text("سرورها", 14, true, UiKit.Navy);
+                var l = UiKit.Text("سرورها", u.Body, true, UiKit.Navy);
                 l.VerticalAlignment = VerticalAlignment.Center;
                 l.Margin = new Thickness(0, 0, 10, 0);
                 row.Children.Add(l);
@@ -1127,20 +1166,20 @@ public partial class MainWindow : Window
                 row.Children.Add(combo);
                 sv.Children.Add(row);
             }
-            col.Children.Add(UiKit.CardBox(sv, 16, 8));
+            col.Children.Add(UiKit.CardBox(sv, u.CardRadius - 2, u.CardPadSm));
 
             // Tunnel apps card
-            col.Children.Add(UiKit.Gap(8));
-            col.Children.Add(TunnelAppsCard());
+            col.Children.Add(UiKit.Gap(u.Section));
+            col.Children.Add(TunnelAppsCard(u));
 
             // Account
-            col.Children.Add(UiKit.Gap(8));
+            col.Children.Add(UiKit.Gap(u.Section));
             var accBox = new StackPanel();
             var who = new Grid();
             who.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             who.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            who.Children.Add(UiKit.Icon(UiKit.Icons.User, UiKit.Navy, 22));
-            var whoName = UiKit.Ltr(_user ?? "", 16, true, UiKit.Ink);
+            who.Children.Add(UiKit.Icon(UiKit.Icons.User, UiKit.Navy, u.Icon));
+            var whoName = UiKit.Ltr(_user ?? "", u.NameFont, true, UiKit.Ink);
             whoName.Margin = new Thickness(10, 0, 0, 0);
             whoName.VerticalAlignment = VerticalAlignment.Center;
             whoName.HorizontalAlignment = HorizontalAlignment.Left;
@@ -1166,7 +1205,7 @@ public partial class MainWindow : Window
                             var s = b.ValueKind == JsonValueKind.String ? (b.GetString() ?? "").Trim() : "";
                             if (s.Length > 0 && s != status) parts.Add(s);
                         }
-                    var line = UiKit.Text(string.Join("  ·  ", parts), 14, false, status == "فعال" ? UiKit.Teal : UiKit.Muted);
+                    var line = UiKit.Text(string.Join("  ·  ", parts), u.Body, false, status == "فعال" ? UiKit.Teal : UiKit.Muted);
                     line.Margin = new Thickness(0, 6, 0, 0);
                     accBox.Children.Add(line);
                 }
@@ -1185,31 +1224,31 @@ public partial class MainWindow : Window
                     accBox.Children.Add(wv);
                 }
             }
-            accBox.Children.Add(UiKit.Gap(8));
+            accBox.Children.Add(UiKit.Gap(u.Gap));
             var actions = new Grid();
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
             actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var logout = UiKit.IconLabelButton(UiKit.Icons.Logout, LoginLogic.Logout, UiKit.Danger, ConfirmLogout);
+            var logout = UiKit.IconLabelButton(UiKit.Icons.Logout, LoginLogic.Logout, UiKit.Danger, ConfirmLogout, u.ButtonFont, u.ButtonH);
             if (_config.HasBackend)
             {
-                actions.Children.Add(UiKit.Secondary("تمدید اشتراک", () => ShowBuy(Shop.Renew)));
+                actions.Children.Add(UiKit.Secondary("تمدید اشتراک", () => ShowBuy(Shop.Renew), null, u.ButtonFont, u.ButtonH));
                 Grid.SetColumn(logout, 2);
             }
             else Grid.SetColumnSpan(logout, 3);
             actions.Children.Add(logout);
             accBox.Children.Add(actions);
-            col.Children.Add(UiKit.CardBox(accBox, 20, 12));
+            col.Children.Add(UiKit.CardBox(accBox, u.CardRadius, u.CardPad));
 
             // Version and the connection log on one line: the home screen never scrolls.
-            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
-            var ver = UiKit.Text(VersionLabel() + "  ·  ", 12, false, UiKit.Faint);
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, u.Gap, 0, 0) };
+            var ver = UiKit.Text(VersionLabel() + "  ·  ", u.Small, false, UiKit.Faint);
             ver.VerticalAlignment = VerticalAlignment.Center;
             foot.Children.Add(ver);
             foot.Children.Add(UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5));
             col.Children.Add(foot);
 
-            SetScreen(UiKit.Fit(col, ContentWidth));
+            SetScreen(PageHost(col));
             PaintRates();
         }
         finally { doc?.Dispose(); }
@@ -1238,12 +1277,24 @@ public partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap,
             FlowDirection = FlowDirection.LeftToRight,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 430
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            AcceptsReturn = true
         };
-        col.Children.Add(UiKit.CardBox(box, 18, 12));
-        col.Children.Add(UiKit.Gap(10));
-        col.Children.Add(UiKit.Secondary("کپی گزارش برای پشتیبانی", CopyConnectionLog));
-        SetScreen(UiKit.Fit(col, ContentWidth));
+        var page = new Grid { Background = UiKit.Paper, UseLayoutRounding = true, SnapsToDevicePixels = true };
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // `col` is only the back-arrow header; the log box fills the remaining height and scrolls inside itself.
+        page.Children.Add(col);
+        var logCard = UiKit.CardBox(box, 18, 12);
+        logCard.Margin = new Thickness(16, 0, 16, 0);
+        Grid.SetRow(logCard, 1);
+        page.Children.Add(logCard);
+        var copy = UiKit.Secondary("کپی گزارش برای پشتیبانی", CopyConnectionLog);
+        copy.Margin = new Thickness(16, 10, 16, 16);
+        Grid.SetRow(copy, 2);
+        page.Children.Add(copy);
+        SetScreen(page);
         box.Loaded += (_, _) => box.ScrollToEnd();
     }
 
@@ -1264,57 +1315,58 @@ public partial class MainWindow : Window
 
     static string ServerName(ServerRow r) => string.IsNullOrEmpty(r.Name) ? "سرور " + Fmt.Fa(r.Id) : r.Name;
 
-    static Border Tile(string icon, Brush tint, string title, out TextBlock value, out TextBlock unit, out TextBlock total)
+    static Border Tile(string icon, Brush tint, string title, UiKit.Layout u, out TextBlock value, out TextBlock unit, out TextBlock total)
     {
         var box = new StackPanel();
         var h = new StackPanel { Orientation = Orientation.Horizontal };
-        var dot = new Grid { Width = 28, Height = 28 };
-        dot.Children.Add(UiKit.Dot(Brushes.White, 28));
-        var ic = UiKit.Icon(icon, tint, 18);
+        var dot = new Grid { Width = u.Icon + 6, Height = u.Icon + 6 };
+        dot.Children.Add(UiKit.Dot(Brushes.White, u.Icon + 6));
+        var ic = UiKit.Icon(icon, tint, u.Icon - 2);
         ic.HorizontalAlignment = HorizontalAlignment.Center;
         dot.Children.Add(ic);
         h.Children.Add(dot);
-        var t = UiKit.Text(title, 13, true, UiKit.Muted);
+        var t = UiKit.Text(title, u.Small + 0.5, true, UiKit.Muted);
         t.Margin = new Thickness(8, 0, 0, 0);
         t.VerticalAlignment = VerticalAlignment.Center;
         h.Children.Add(t);
         box.Children.Add(h);
-        value = new TextBlock { Text = "—", FontSize = 21, FontWeight = FontWeights.Bold, Foreground = UiKit.Ink };
-        unit = new TextBlock { Text = "", FontSize = 13, Foreground = UiKit.Muted, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom };
-        var valueRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        value = new TextBlock { Text = "—", FontSize = u.TileValue, FontWeight = FontWeights.Bold, Foreground = UiKit.Ink, UseLayoutRounding = true };
+        unit = new TextBlock { Text = "", FontSize = u.Small, Foreground = UiKit.Muted, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom };
+        var valueRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, u.Gap, 0, 0) };
         valueRow.Children.Add(value);
         valueRow.Children.Add(unit);
         box.Children.Add(valueRow);
-        total = UiKit.Text("مجموع: —", 12.5, false, UiKit.Muted);
+        total = UiKit.Text("مجموع: —", u.Small, false, UiKit.Muted);
         box.Children.Add(total);
-        return new Border { Background = UiKit.Paper, CornerRadius = new CornerRadius(14), Padding = new Thickness(12), Child = box };
+        return new Border { Background = UiKit.Paper, CornerRadius = new CornerRadius(14), Padding = new Thickness(u.TilePad), Child = box, UseLayoutRounding = true, SnapsToDevicePixels = true };
     }
 
-    UIElement TunnelAppsCard()
+    UIElement TunnelAppsCard(UiKit.Layout u)
     {
         var sel = SafeSelection();
         var content = new StackPanel();
-        content.Children.Add(UiKit.Head(UiKit.Icons.Apps, UiKit.Teal, SplitRules.Title, 16, UiKit.Ink));
-        var sum = UiKit.Text(SplitRules.Summary(sel, _self), 14, false, UiKit.Muted);
-        sum.Margin = new Thickness(0, 6, 0, 0);
+        content.Children.Add(UiKit.Head(UiKit.Icons.Apps, UiKit.Teal, SplitRules.Title, u.Title, UiKit.Ink));
+        var sum = UiKit.Text(SplitRules.Summary(sel, _self), u.Body, false, UiKit.Muted);
+        sum.Margin = new Thickness(0, 4, 0, 0);
         content.Children.Add(sum);
         var live = _phase is "connected" or "connecting";
         if (live && SplitRules.NeedsReconnect(_settings.AppliedFingerprint, sel, _self))
         {
-            var hint = UiKit.Text(SplitRules.ReconnectHint, 13.5, false, UiKit.Amber);
-            hint.Margin = new Thickness(0, 10, 0, 8);
+            var hint = UiKit.Text(SplitRules.ReconnectHint, u.Body, false, UiKit.Amber);
+            hint.Margin = new Thickness(0, 8, 0, 6);
             content.Children.Add(hint);
-            content.Children.Add(UiKit.Secondary(SplitRules.ReconnectAction, ReconnectTunnel, UiKit.Amber));
+            content.Children.Add(UiKit.Secondary(SplitRules.ReconnectAction, ReconnectTunnel, UiKit.Amber, u.ButtonFont, u.ButtonH));
         }
         var card = new Button
         {
             Content = content,
             Background = UiKit.Card,
-            Padding = new Thickness(16),
-            Tag = new CornerRadius(20),
+            Padding = new Thickness(u.CardPad + 2),
+            Tag = new CornerRadius(u.CardRadius),
             Cursor = System.Windows.Input.Cursors.Hand,
             Style = (Style)Application.Current.Resources["VnCardButton"],
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 10, ShadowDepth = 1, Direction = 270, Opacity = 0.10, Color = UiKit.Navy.Color }
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true
         };
         System.Windows.Automation.AutomationProperties.SetName(card, SplitRules.Title);
         card.Click += (_, _) => ShowApps();
@@ -2137,6 +2189,8 @@ public partial class MainWindow : Window
             @"C:\Program Files\Google\Chrome\Application\chrome.exe",
             @"C:\Users\user\AppData\Roaming\Telegram Desktop\Telegram.exe"
         }));
+        Height = 760;
+        Root.UpdateLayout();
         ShowLogin(null);
         Snap(Path.Combine(folder, "1-login.png"));
         _user = "ali";
@@ -2154,7 +2208,15 @@ public partial class MainWindow : Window
         _rateOut = 220 * 1024;
         ShowHome();
         Snap(Path.Combine(folder, "3-connected.png"));
-        Snap(Path.Combine(folder, "3-connected-150pct.png"), 650);
+        Snap(Path.Combine(folder, "3-connected-125pct.png"), dpi: 120, scale: 1);
+        Snap(Path.Combine(folder, "3-connected-150pct.png"), dpi: 144, scale: 1);
+        Height = 600;
+        Root.UpdateLayout();
+        ShowHome();
+        Snap(Path.Combine(folder, "3-connected-short.png"));
+        Height = 760;
+        Root.UpdateLayout();
+        ShowHome();
         _phase = "failed";
         _fail = FailKind.Timeout;
         _detail = "TLS Error: TLS key negotiation failed to occur within 60 seconds";
@@ -2185,36 +2247,25 @@ public partial class MainWindow : Window
     }
 
     /// <summary>fit: client height used for pages that never scroll (729 ≈ the 760 window; 650 ≈ 1080p at 150 %).</summary>
-    void Snap(string file, double fit = 729)
+    void Snap(string file, double dpi = 96, double scale = 2)
     {
         const double width = ContentWidth;
-        // Render a detached copy of the page tree: a window is clamped to the screen height, and a
-        // VisualBrush of a right-to-left element comes out mirrored. A left-to-right host around a
-        // right-to-left grid avoids both.
         var kids = Root.Children.Cast<UIElement>().ToList();
         Root.Children.Clear();
-        var page = new Grid { FlowDirection = FlowDirection.RightToLeft, Background = UiKit.Paper };
+        var page = new Grid { FlowDirection = FlowDirection.RightToLeft, Background = UiKit.Paper, UseLayoutRounding = true, SnapsToDevicePixels = true };
         foreach (var k in kids) page.Children.Add(k);
-        var host = new Border { FlowDirection = FlowDirection.LeftToRight, Child = page, Width = width };
+        var host = new Border { FlowDirection = FlowDirection.LeftToRight, Child = page, Width = width, UseLayoutRounding = true, SnapsToDevicePixels = true };
         try
         {
-            // Full page height, so the screenshot shows what the user scrolls through.
-            var content = kids.Count > 0 ? kids[0] as FrameworkElement : null;
-            var inner = (content as ScrollViewer)?.Content as FrameworkElement ?? content;
-            double height = 760;
-            if (content is Viewbox) height = fit;
-            else if (inner != null)
-            {
-                inner.Measure(new Size(width, double.PositiveInfinity));
-                height = Math.Max(760, Math.Ceiling(inner.DesiredSize.Height));
-            }
+            var height = Root.ActualHeight > 1 ? Root.ActualHeight : Math.Max(480, Height - SystemParameters.WindowCaptionHeight - 2);
             host.Height = height;
             host.Measure(new Size(width, height));
             host.Arrange(new Rect(0, 0, width, height));
             host.UpdateLayout();
             Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
-            const double scale = 2;
-            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(width * scale), (int)(height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            var pxW = Math.Max(1, (int)Math.Ceiling(width * (dpi / 96.0) * scale));
+            var pxH = Math.Max(1, (int)Math.Ceiling(height * (dpi / 96.0) * scale));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pxW, pxH, dpi * scale, dpi * scale, PixelFormats.Pbgra32);
             rtb.Render(host);
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
             enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
