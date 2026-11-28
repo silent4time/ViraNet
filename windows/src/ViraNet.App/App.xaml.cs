@@ -23,9 +23,22 @@ public partial class App : Application
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var report = e.Args[1];
+            var creds = e.Args.Length >= 3 ? e.Args[2] : null;
             Task.Run(() =>
             {
-                var code = SelfTest.Run(report);
+                var code = SelfTest.Run(report, creds);
+                Dispatcher.Invoke(() => Shutdown(code));
+            });
+            return;
+        }
+
+        if (e.Args.Length >= 2 && e.Args[0] == "--identity-probe")
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var report = e.Args[1];
+            Task.Run(() =>
+            {
+                var code = SelfTest.Probe(report);
                 Dispatcher.Invoke(() => Shutdown(code));
             });
             return;

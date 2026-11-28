@@ -10,12 +10,24 @@ namespace ViraNet.Desktop;
 /// </summary>
 public static class SelfTest
 {
-    public static int Run(string report)
+    public static int Run(string report, string? credsFile = null)
     {
         var lines = new List<string>();
         void Say(string s) { lines.Add(DateTime.UtcNow.ToString("HH:mm:ss") + " " + s); try { File.WriteAllLines(report, lines); } catch (Exception) { } }
         var user = Environment.GetEnvironmentVariable("VIRANET_TEST_USER") ?? "";
         var pass = Environment.GetEnvironmentVariable("VIRANET_TEST_PASS") ?? "";
+        // CI standard-user run: the logon gets its own environment, so the account comes from a file only
+        // that user can read; it is deleted right after reading.
+        if (!string.IsNullOrEmpty(credsFile))
+        {
+            try
+            {
+                var two = File.ReadAllLines(credsFile);
+                if (two.Length >= 2) { user = two[0].Trim(); pass = two[1].Trim(); }
+            }
+            catch (Exception) { }
+            try { File.Delete(credsFile); } catch (Exception) { }
+        }
         var config = AppConfig.Load(AppPaths.MachineConfig, AppPaths.BesideConfig);
         string Clean(string s)
         {
@@ -25,6 +37,7 @@ public static class SelfTest
         }
         try
         {
+            Say("windows account: " + WhoAmI());
             if (user.Length == 0 || pass.Length == 0) { Say("no test credentials"); return 3; }
             if (!config.HasBackend) { Say("config has no backend"); return 3; }
             string account;
@@ -52,6 +65,7 @@ public static class SelfTest
                     Cmd = "connect", Seq = seq, Profile = built.Text, User = LoginLogic.NormalizeUser(user), Pass = LoginLogic.NormalizePass(pass),
                     KeyPass = config.KeyPassphrase, Mode = "all", SelfExe = Environment.ProcessPath ?? ""
                 });
+                if (seq == 1) Say("identity: " + ServiceClient.LastIdentity);
                 var deadline = DateTime.UtcNow.AddSeconds(75);
                 var connected = false;
                 while (DateTime.UtcNow < deadline && !connected)
@@ -108,6 +122,49 @@ public static class SelfTest
         {
             Say("exception " + ex.GetType().Name + ": " + Clean(ex.Message));
             if (!string.IsNullOrEmpty(PipePeer.LastReason)) Say("identity: " + Clean(PipePeer.LastReason));
+            return 2;
+        }
+    }
+
+    /// <summary>Who runs this process: name, admin, INTERACTIVE, session. Used to prove CI ran as a standard user.</summary>
+    public static string WhoAmI()
+    {
+        using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var principal = new System.Security.Principal.WindowsPrincipal(id);
+        var admin = principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        var interactive = id.Groups?.Any(g => g.Value == "S-1-5-4") == true;
+        var adminSidPresent = id.Groups?.Any(g => g.Value == "S-1-5-32-544") == true;
+        return id.Name + " admin=" + admin + " adminSidInToken=" + adminSidPresent + " interactive=" + interactive +
+               " session=" + System.Diagnostics.Process.GetCurrentProcess().SessionId;
+    }
+
+    /// <summary>
+    /// "ViraNet.exe --identity-probe &lt;report&gt;": only the app-side pipe identity check and the service's
+    /// acceptance of this client. No account, no network. Exit 0 = the app would talk to the service.
+    /// </summary>
+    public static int Probe(string report)
+    {
+        var lines = new List<string>();
+        void Say(string s) { lines.Add(s); try { File.WriteAllLines(report, lines); } catch (Exception) { } }
+        try
+        {
+            Say("windows account: " + WhoAmI());
+            using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", PipePeer.PipeName, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+            pipe.Connect(8000);
+            var ok = PipePeer.ServerIsOurService(pipe);
+            Say("identity " + (ok ? "PASS" : "FAIL " + PipePeer.LastReason));
+            Say("values: " + PipePeer.LastDiag);
+            if (!ok) return 1;
+            using var reader = new StreamReader(pipe, System.Text.Encoding.UTF8, false, 1024, leaveOpen: true);
+            var hello = reader.ReadLine();
+            Say("service accepted this client: " + (hello != null));
+            Say(hello != null ? "PROBE PASS" : "PROBE FAIL (service closed the pipe; see service.log)");
+            return hello != null ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            Say("exception " + ex.GetType().Name + ": " + ex.Message);
+            Say("PROBE FAIL");
             return 2;
         }
     }

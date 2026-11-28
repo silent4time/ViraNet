@@ -15,6 +15,10 @@ public sealed class ServiceClient : IDisposable
     public const string MsgNotInstalled = "سرویس تونل ViraNet روی این رایانه نصب نیست. برنامه را با فایل نصب ViraNet دوباره نصب کنید.";
     public const string MsgNotRunning = "سرویس تونل ViraNet اجرا نمی‌شود. رایانه را یک بار راه‌اندازی دوباره کنید یا برنامه را دوباره نصب کنید.";
 
+    public const string MsgImpostor = "برنامهٔ دیگری به‌جای سرویس تونل پاسخ داد؛ اتصال انجام نشد.";
+    /// <summary>Values from the last successful identity check (for the connection log).</summary>
+    public static string LastIdentity { get; private set; } = "";
+
     readonly object _gate = new();
     NamedPipeClientStream? _pipe;
     StreamWriter? _writer;
@@ -64,8 +68,9 @@ public sealed class ServiceClient : IDisposable
         if (!PipePeer.ServerIsOurService(pipe))
         {
             pipe.Dispose();
-            throw new ProfileException(FailKind.Service, "برنامهٔ دیگری به‌جای سرویس ViraNet پاسخ داد؛ اتصال انجام نشد.");
+            throw new ProfileException(FailKind.Service, MsgImpostor + "\n" + "identity check " + PipePeer.LastReason + "\n" + PipePeer.LastDiag);
         }
+        LastIdentity = PipePeer.LastDiag;
         var reader = new StreamReader(pipe, Encoding.UTF8, false, 1024, leaveOpen: true);
         if (reader.ReadLine() == null)
         {

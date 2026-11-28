@@ -187,7 +187,8 @@ public partial class MainWindow : Window
 
     void FitToWorkArea()
     {
-        Height = Math.Min(760, Math.Max(520, SystemParameters.WorkArea.Height - 8));
+        // 516×860 on 1080p; shorter (never taller than the work area) on 1366×768 or at 125–150 %.
+        Height = Math.Min(860, Math.Max(540, SystemParameters.WorkArea.Height - 16));
     }
 
     /// <summary>Client area in DIPs, used to pick compact vs comfortable metrics.</summary>
@@ -905,6 +906,71 @@ public partial class MainWindow : Window
         _ => ("قطع", UiKit.Muted, UiKit.IdleSoft)
     };
 
+    /// <summary>Compact failure card: headline, one-line reason, one-line technical detail, two links.</summary>
+    Border FailCard(UiKit.Layout u, JsonElement? acc)
+    {
+        var box = new StackPanel();
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(UiKit.Head(UiKit.Icons.Alert, UiKit.Danger, ConnectText.Headline(_fail!.Value), u.Title, UiKit.Danger));
+        box.Children.Add(head);
+        var whyText = _fail == FailKind.WrongVersion && acc != null
+            ? ConnectText.WrongVersion(JsonOpt.Str(acc.Value, "group"), _config.ServerGroup)
+            : ConnectText.Failure(_fail.Value);
+        var why = BidiText(whyText, u.Body, UiKit.Ink);
+        why.Margin = new Thickness(0, 4, 0, 0);
+        why.MaxHeight = Math.Ceiling(u.Body * 1.75 * 2);
+        why.TextTrimming = TextTrimming.CharacterEllipsis;
+        box.Children.Add(why);
+        var detail = LoginLogic.Redact(_detail ?? "", _pass ?? "").Trim();
+        if (detail.Length > 0)
+        {
+            var first = detail.Split('\n')[0].Trim();
+            var dt = BidiText(first, u.Small, UiKit.Muted);
+            dt.TextWrapping = TextWrapping.NoWrap;
+            dt.TextTrimming = TextTrimming.CharacterEllipsis;
+            dt.Margin = new Thickness(0, 4, 0, 0);
+            dt.ToolTip = ConnectText.Clip(detail);
+            box.Children.Add(dt);
+        }
+        var links = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        links.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        links.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        links.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        links.Children.Add(UiKit.Link("جزئیات و گزارش کامل", ShowLog, UiKit.Danger, u.Small + 0.5));
+        if (ConnectText.SuggestsOtherServer(_fail.Value))
+        {
+            var other = UiKit.Link("انتخاب سرور دیگر", () => { if (_serverMenu != null) { _serverMenu.Focus(); _serverMenu.IsDropDownOpen = true; } }, UiKit.Teal, u.Small + 0.5);
+            Grid.SetColumn(other, 2);
+            links.Children.Add(other);
+        }
+        box.Children.Add(links);
+        return new Border
+        {
+            Background = UiKit.DangerSoft,
+            BorderBrush = UiKit.DangerLine,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(u.CardRadius),
+            Padding = new Thickness(u.CardPad, u.CardPad - 2, u.CardPad, u.CardPad - 2),
+            Child = box,
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true
+        };
+    }
+
+    /// <summary>Text that contains Persian/Arabic letters is laid out right-to-left (so a Latin word such as
+    /// ViraNet stays in its place in the sentence); pure Latin text (OpenVPN messages) left-to-right.</summary>
+    static TextBlock BidiText(string text, double size, Brush color)
+    {
+        var rtl = Bidi.HasRtl(text);
+        var block = UiKit.Text(text, size, false, color);
+        block.FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        block.TextAlignment = TextAlignment.Left; // = start edge for the chosen direction
+        if (!rtl) block.FontFamily = new FontFamily("Consolas");
+        return block;
+    }
+
     string DetailText() => _phase switch
     {
         "connected" => "ترافیک رایانه از تونل امن viranet عبور می‌کند.",
@@ -925,7 +991,7 @@ public partial class MainWindow : Window
         }
         try
         {
-            var extra = (string.IsNullOrWhiteSpace(_rejected) ? 0 : 1) + (_phase == "failed" ? 1 : 0);
+            var extra = string.IsNullOrWhiteSpace(_rejected) ? 0 : 1;
             var u = UiKit.Layout.For(PaneHeight() - _layoutSqueeze, extra);
             var col = UiKit.Column(u.PadH, u.PadTop, u.PadBottom);
 
@@ -1040,97 +1106,55 @@ public partial class MainWindow : Window
             }
             col.Children.Add(UiKit.CardBox(hero, u.HeroRadius, u.HeroPad));
 
-            // Failure explanation (screenshot-friendly, like Android)
+            // While failed, a compact error card takes the traffic card's place (traffic is "—" anyway),
+            // so the power button and fonts keep their size.
+            col.Children.Add(UiKit.Gap(u.Section));
             if (_phase == "failed" && _fail != null)
             {
-                col.Children.Add(UiKit.Gap(u.Section));
-                var box = new StackPanel();
-                box.Children.Add(UiKit.Head(UiKit.Icons.Alert, UiKit.Danger, ConnectText.Headline(_fail.Value), u.Title, UiKit.Danger));
-                var whyText = _fail == FailKind.WrongVersion && acc != null
-                    ? ConnectText.WrongVersion(JsonOpt.Str(acc.Value, "group"), _config.ServerGroup)
-                    : ConnectText.Failure(_fail.Value);
-                var why = UiKit.Text(whyText, u.Body, false, UiKit.Ink);
-                why.Margin = new Thickness(0, 6, 0, 0);
-                box.Children.Add(why);
-                if (!string.IsNullOrEmpty(_detail))
-                {
-                    var dt = UiKit.Text("جزئیات فنی", 12, true, UiKit.Muted);
-                    dt.Margin = new Thickness(0, 10, 0, 2);
-                    box.Children.Add(dt);
-                    box.Children.Add(new TextBox
-                    {
-                        Text = ConnectText.Clip(LoginLogic.Redact(_detail, _pass ?? "")),
-                        IsReadOnly = true,
-                        BorderThickness = new Thickness(0),
-                        Background = Brushes.Transparent,
-                        FontFamily = new FontFamily("Consolas"),
-                        FontSize = 12,
-                        Foreground = UiKit.Ink,
-                        TextWrapping = TextWrapping.Wrap,
-                        FlowDirection = FlowDirection.LeftToRight
-                    });
-                }
-                var full = UiKit.Link("نمایش گزارش کامل اتصال", ShowLog, UiKit.Danger, 13);
-                full.HorizontalAlignment = HorizontalAlignment.Right;
-                full.Margin = new Thickness(0, 4, 0, 0);
-                box.Children.Add(full);
-                if (ConnectText.SuggestsOtherServer(_fail.Value))
-                {
-                    var other = UiKit.Secondary("انتخاب سرور دیگر", () => { if (_serverMenu != null) { _serverMenu.BringIntoView(); _serverMenu.Focus(); _serverMenu.IsDropDownOpen = true; } });
-                    other.Margin = new Thickness(0, 12, 0, 0);
-                    box.Children.Add(other);
-                }
-                col.Children.Add(new Border
-                {
-                    Background = UiKit.DangerSoft,
-                    BorderBrush = UiKit.DangerLine,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(16),
-                    Padding = new Thickness(u.CardPad, u.CardPad - 2, u.CardPad, u.CardPad - 2),
-                    Child = box
-                });
+                _downValue = _upValue = _downUnit = _upUnit = _downTotal = _upTotal = _tunnelBlock = _exitBlock = null;
+                col.Children.Add(FailCard(u, acc));
             }
-
-            // Traffic
-            col.Children.Add(UiKit.Gap(u.Section));
-            var stats = new StackPanel();
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var down = Tile(UiKit.Icons.Down, UiKit.Teal, "دریافت", u, out _downValue, out _downUnit, out _downTotal);
-            var up = Tile(UiKit.Icons.Up, UiKit.Navy, "ارسال", u, out _upValue, out _upUnit, out _upTotal);
-            grid.Children.Add(down);
-            Grid.SetColumn(up, 2);
-            grid.Children.Add(up);
-            stats.Children.Add(grid);
-            stats.Children.Add(UiKit.Gap(u.Gap));
-            var ipRow = new Grid { Margin = new Thickness(4, 0, 4, 0) };
-            ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ipRow.Children.Add(UiKit.Icon(UiKit.Icons.Shield, UiKit.Teal, u.Icon - 2));
-            var ipLabel = UiKit.Text("آی‌پی تونل", u.Body, false, UiKit.Muted);
-            ipLabel.Margin = new Thickness(8, 0, 0, 0);
-            ipLabel.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(ipLabel, 1);
-            ipRow.Children.Add(ipLabel);
-            _tunnelBlock = UiKit.Ltr("—", u.NameFont, true, UiKit.Ink);
-            _tunnelBlock.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(_tunnelBlock, 2);
-            ipRow.Children.Add(_tunnelBlock);
-            stats.Children.Add(ipRow);
-            _exitBlock = null;
-            if (_phase == "connected")
+            else
             {
-                stats.Children.Add(UiKit.Gap(4));
-                _exitBlock = UiKit.Text(_exitLine ?? "در حال پیدا کردن شهر…", u.NameFont, _exitLine != null, UiKit.Ink);
-                _exitBlock.FlowDirection = FlowDirection.LeftToRight;
-                _exitBlock.Margin = new Thickness(4, 0, 4, 0);
-                _exitBlock.TextAlignment = TextAlignment.Right;
-                stats.Children.Add(_exitBlock);
+                var stats = new StackPanel();
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var down = Tile(UiKit.Icons.Down, UiKit.Teal, "دریافت", u, out _downValue, out _downUnit, out _downTotal);
+                var up = Tile(UiKit.Icons.Up, UiKit.Navy, "ارسال", u, out _upValue, out _upUnit, out _upTotal);
+                grid.Children.Add(down);
+                Grid.SetColumn(up, 2);
+                grid.Children.Add(up);
+                stats.Children.Add(grid);
+                stats.Children.Add(UiKit.Gap(u.Gap));
+                var ipRow = new Grid { Margin = new Thickness(4, 0, 4, 0) };
+                ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                ipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                ipRow.Children.Add(UiKit.Icon(UiKit.Icons.Shield, UiKit.Teal, u.Icon - 2));
+                var ipLabel = UiKit.Text("آی‌پی تونل", u.Body, false, UiKit.Muted);
+                ipLabel.Margin = new Thickness(8, 0, 0, 0);
+                ipLabel.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(ipLabel, 1);
+                ipRow.Children.Add(ipLabel);
+                _tunnelBlock = UiKit.Ltr("—", u.NameFont, true, UiKit.Ink);
+                _tunnelBlock.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(_tunnelBlock, 2);
+                ipRow.Children.Add(_tunnelBlock);
+                stats.Children.Add(ipRow);
+                _exitBlock = null;
+                if (_phase == "connected")
+                {
+                    stats.Children.Add(UiKit.Gap(4));
+                    _exitBlock = UiKit.Text(_exitLine ?? "در حال پیدا کردن شهر…", u.NameFont, _exitLine != null, UiKit.Ink);
+                    _exitBlock.FlowDirection = FlowDirection.LeftToRight;
+                    _exitBlock.Margin = new Thickness(4, 0, 4, 0);
+                    _exitBlock.TextAlignment = TextAlignment.Right;
+                    stats.Children.Add(_exitBlock);
+                }
+                col.Children.Add(UiKit.CardBox(stats, u.CardRadius, u.CardPad));
             }
-            col.Children.Add(UiKit.CardBox(stats, u.CardRadius, u.CardPad));
 
             // One compact server menu
             col.Children.Add(UiKit.Gap(u.Section));
@@ -1279,14 +1303,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Client area width of the fixed-size window; pages are laid out for it and only shrink, never scroll.</summary>
-    const double ContentWidth = 444;
+    const double ContentWidth = 500;
 
     /// <summary>Everything OpenVPN and the tunnel service reported for the recent attempts (password removed).</summary>
     void ShowLog()
     {
         var col = SubPage("گزارش اتصال", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
         string text;
-        lock (_log) text = _log.Count == 0 ? "هنوز گزارشی نیست. یک بار «اتصال» را بزنید." : string.Join("\n", _log);
+        lock (_log) text = _log.Count == 0 ? "هنوز گزارشی نیست. یک بار «اتصال» را بزنید." : string.Join("\n", _log.Select(Bidi.EmbedRtl));
         text = LoginLogic.Redact(text, _pass ?? "");
         if (_config.KeyPassphrase.Length > 0) text = text.Replace(_config.KeyPassphrase, "***");
         var box = new TextBox
@@ -2213,7 +2237,7 @@ public partial class MainWindow : Window
             @"C:\Program Files\Google\Chrome\Application\chrome.exe",
             @"C:\Users\user\AppData\Roaming\Telegram Desktop\Telegram.exe"
         }));
-        Height = 760;
+        Height = 860;
         Root.UpdateLayout();
         ShowLogin(null);
         Snap(Path.Combine(folder, "1-login.png"));
@@ -2232,20 +2256,39 @@ public partial class MainWindow : Window
         _rateOut = 220 * 1024;
         ShowHome();
         Snap(Path.Combine(folder, "3-connected.png"));
-        Snap(Path.Combine(folder, "3-connected-125pct.png"), dpi: 120, scale: 1);
-        Snap(Path.Combine(folder, "3-connected-150pct.png"), dpi: 144, scale: 1);
-        Height = 600;
+        // Default window on common screens, at real pixel size (scale 1): idle and failed.
+        // Window heights follow FitToWorkArea: min(860, work area − 16).
+        var screens = new (string Tag, double Height, double Dpi)[]
+        {
+            ("100pct-1080p", 860, 96), ("100pct-1366x768", 712, 96),
+            ("125pct-1080p", 816, 120), ("150pct-1080p", 664, 144)
+        };
+        void Both(string tag, double height, double dpi, double scale)
+        {
+            Height = height;
+            Root.UpdateLayout();
+            _phase = "idle"; _fail = null; _detail = null;
+            ShowHome();
+            Snap(Path.Combine(folder, "idle-" + tag + ".png"), dpi, scale);
+            _phase = "failed";
+            _fail = FailKind.Service;
+            _detail = ServiceClient.MsgImpostor + "\nidentity check pid-match: pipe pid 4120 != ViraNetTunnel pid 3880";
+            ShowHome();
+            Snap(Path.Combine(folder, "failed-" + tag + ".png"), dpi, scale);
+        }
+        foreach (var s in screens) Both(s.Tag, s.Height, s.Dpi, 1);
+        Height = 860;
         Root.UpdateLayout();
-        ShowHome();
-        Snap(Path.Combine(folder, "3-connected-short.png"));
-        Height = 760;
-        Root.UpdateLayout();
-        ShowHome();
         _phase = "failed";
         _fail = FailKind.Timeout;
         _detail = "TLS Error: TLS key negotiation failed to occur within 60 seconds";
         ShowHome();
         Snap(Path.Combine(folder, "4-failed.png"));
+        _phase = "failed";
+        _fail = FailKind.Service;
+        _detail = ServiceClient.MsgImpostor + "\nidentity check pid-match: pipe pid 4120 != ViraNetTunnel pid 3880";
+        ShowHome();
+        Snap(Path.Combine(folder, "4-failed-service.png"));
         _phase = "idle";
         _fail = null;
         ShowApps();
@@ -2265,6 +2308,7 @@ public partial class MainWindow : Window
         AddLog("TCP connection established with [AF_INET]203.0.113.10:1370");
         AddLog("TLS: Initial packet from [AF_INET]203.0.113.10:1370");
         AddLog("TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)");
+        AddLog(ServiceClient.MsgImpostor);
         ShowLog();
         Snap(Path.Combine(folder, "10-log.png"));
         _ = rows;

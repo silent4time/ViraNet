@@ -71,9 +71,9 @@ public sealed class TunnelService : ServiceBase
                 _pipe = pipe;
                 pipe.WaitForConnection();
                 if (_stopping) break;
-                if (!PipePeer.ClientIsOurApp(pipe))
+                if (!PipePeer.ClientIsOurApp(pipe, out var why))
                 {
-                    Trace("refused a pipe client that is not ViraNet.exe from the install folder");
+                    Trace("refused a pipe client: " + why);
                     continue;
                 }
                 TunnelHost.Serve(pipe, Trace);

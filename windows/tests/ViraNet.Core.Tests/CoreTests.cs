@@ -457,11 +457,11 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":704,"version_name":"0.7.4","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":705,"version_name":"0.7.5","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(704, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("704", "703"), AppVersion.Code));
+        Assert.Equal(705, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("705", "704"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
@@ -601,11 +601,22 @@ public class ManagementAndExitTests
     }
 
     [Fact]
+    public void Bidi_embeds_persian_lines_only()
+    {
+        const string fa = "برنامهٔ دیگری به‌جای سرویس ViraNet پاسخ داد";
+        Assert.True(Bidi.HasRtl(fa));
+        Assert.False(Bidi.HasRtl("TLS Error: TLS key negotiation failed"));
+        Assert.Equal('\u202B' + fa + '\u202C', Bidi.EmbedRtl(fa));
+        Assert.Equal("OpenVPN 2.6.23", Bidi.EmbedRtl("OpenVPN 2.6.23"));
+        Assert.Equal(Bidi.EmbedRtl(fa), Bidi.EmbedRtl(Bidi.EmbedRtl(fa)));
+    }
+
+    [Fact]
     public void Version_code_matches_android()
     {
-        // Windows-only 0.7.3 on top of the Android 0.7.0 feature level.
-        Assert.Equal(703, AppVersion.Code);
-        Assert.Equal("0.7.3", AppVersion.Name);
+        // Windows-only 0.7.4 on top of the Android 0.7.0 feature level.
+        Assert.Equal(704, AppVersion.Code);
+        Assert.Equal("0.7.4", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));

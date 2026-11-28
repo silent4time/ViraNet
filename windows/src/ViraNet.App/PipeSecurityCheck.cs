@@ -9,14 +9,8 @@ using System.Text;
 namespace ViraNet.Desktop;
 
 /// <summary>
-/// Who is on the other end of the tunnel pipe. The previous check compared process image paths via
-/// OpenProcess+QueryFullProcessImageName, which an unelevated user often cannot do against a LocalSystem
-/// service, so a real service looked like an impostor on a normal PC (CI runners are typically elevated).
-///
-/// The check does not call WinVerifyTrust and does not require the self-signed cert to be in a trust
-/// store. It pins the Authenticode thumbprint extracted from the PE, requires the pipe owner and the
-/// service account to be LocalSystem, and requires the pipe server PID to be the ViraNetTunnel service
-/// whose ImagePath sits in this install folder.
+/// Who is on the other end of the tunnel pipe. App side: see ServerIsOurService (no process handle to the
+/// SYSTEM service, no cert chain). Service side: ClientIsOurApp (SYSTEM may open the user's process).
 /// </summary>
 [SupportedOSPlatform("windows")]
 public static class PipePeer
@@ -126,57 +120,96 @@ public static class PipePeer
                PeerPath.ThumbprintEquals(self, PeerPath.SignedThumbprint);
     }
 
-    /// <summary>Service side: only our signed ViraNet.exe from this install folder may drive the tunnel.</summary>
-    public static bool ClientIsOurApp(NamedPipeServerStream pipe)
+    /// <summary>Service side (runs as SYSTEM, so it can open the client process): only our signed ViraNet.exe from this install folder may drive the tunnel.</summary>
+    public static bool ClientIsOurApp(NamedPipeServerStream pipe, out string why)
     {
-        if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var pid)) return false;
-        if (ProcessIdToSessionId(pid, out var session) && session == 0) return false;
+        why = "";
+        if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var pid)) { why = "client pid error " + Marshal.GetLastWin32Error(); return false; }
+        if (ProcessIdToSessionId(pid, out var session) && session == 0) { why = "client pid " + pid + " is in session 0"; return false; }
         var image = ImageOf(pid);
-        return OurInstallImage(image) && SignatureMatchesPin(image);
+        if (!OurInstallImage(image)) { why = "client pid " + pid + " image " + (image ?? "unreadable") + " is not " + AppPaths.ExeDir + "ViraNet.exe"; return false; }
+        if (!SignatureMatchesPin(image)) { why = "client image thumbprint " + (ThumbprintOf(image) ?? "none") + " is not the pinned cert"; return false; }
+        why = "client pid " + pid + " session " + session + " ok";
+        return true;
     }
 
-    /// <summary>Set when ServerIsOurService returns false, for the self-test and the connection log.</summary>
+    /// <summary>Why ServerIsOurService last returned false: the failing check and the observed values.</summary>
     public static string LastReason { get; private set; } = "";
 
+    /// <summary>Every value the last ServerIsOurService call observed (no secrets), pass or fail.</summary>
+    public static string LastDiag { get; private set; } = "";
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetNamedPipeServerSessionId(IntPtr pipe, out uint session);
+
     /// <summary>
-    /// App side: the pipe must belong to the ViraNetTunnel LocalSystem service, running our signed exe
-    /// from this install folder. Does not require the signing cert to be trusted on the machine.
+    /// App side. Minimal check that works for a standard (unelevated) user and needs no trusted cert chain:
+    ///   1. the pipe server PID (GetNamedPipeServerProcessId, needs no process handle) equals the PID the
+    ///      service control manager reports for ViraNetTunnel (QueryServiceStatusEx; the setup grants
+    ///      interactive users SERVICE_QUERY_STATUS/QUERY_CONFIG);
+    ///   2. ViraNetTunnel runs as LocalSystem (QueryServiceConfig);
+    ///   3. the pipe server session (GetNamedPipeServerSessionId) is 0 when readable;
+    ///   4. the pipe owner is SYSTEM when the owner is readable.
+    /// Only an administrator can register the ViraNetTunnel service, so a PID match means the pipe is ours.
+    /// Image path, Authenticode thumbprint and the old OpenProcess-based values are logged only.
+    ///
+    /// 0.7.2/0.7.3 failed on real PCs because they called ProcessIdToSessionId(servicePid): that opens the
+    /// LocalSystem service process, which a standard user (or a UAC-filtered admin) cannot do, so the call
+    /// returned FALSE (access denied) and the code treated it as "not session 0" → impostor.
+    /// CI ran the app as an elevated administrator, where the call succeeds.
     /// </summary>
     public static bool ServerIsOurService(NamedPipeClientStream pipe)
     {
         LastReason = "";
-        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var pid) || pid == 0)
-            return Fail("pipe server pid unavailable");
-        if (!ProcessIdToSessionId(pid, out var session) || session != 0)
-            return Fail("pipe server is not in session 0 (pid " + pid + " session " + session + ")");
-        if (!TryReadTunnelService(out var servicePid, out var binPath, out var account, out var scmWhy))
-            return Fail("cannot query ViraNetTunnel: " + scmWhy);
-        if (servicePid == 0 || servicePid != pid)
-            return Fail("pipe pid " + pid + " is not ViraNetTunnel (service pid " + servicePid + ")");
-        if (!AccountIsLocalSystem(account))
-            return Fail("ViraNetTunnel account is not LocalSystem (" + account + ")");
-        var exe = PeerPath.ExeFromBinPath(binPath);
-        if (!OurInstallImage(exe))
-            return Fail("service image is not this install (" + exe + ")");
-        var live = ImageOf(pid);
-        if (live != null && !PeerPath.SameFile(live, exe))
-            return Fail("running image differs from ImagePath");
-        if (!SignatureMatchesPin(exe))
-            return Fail("Authenticode thumbprint does not match the pinned ViraNet cert (no chain trust is required)");
-        // Pipe owner should be SYSTEM. If the descriptor cannot be read, the SCM checks above still hold.
-        if (!TryOwnerIsLocalSystem(pipe.SafePipeHandle, out var ownerOk, out var ownerWhy) || !ownerOk)
+        var d = new List<string>();
+        var h = pipe.SafePipeHandle.DangerousGetHandle();
+        bool Fail(string check, string value)
         {
-            if (ownerWhy.StartsWith("not-system", StringComparison.Ordinal))
-                return Fail("pipe owner is not SYSTEM");
-            // unreadable owner: do not reject a service that already matched pid, path and signature
+            LastReason = check + ": " + value;
+            d.Insert(0, "FAILED " + check);
+            LastDiag = string.Join("; ", d);
+            return false;
         }
-        return true;
-    }
 
-    static bool Fail(string reason)
-    {
-        LastReason = reason;
-        return false;
+        if (!GetNamedPipeServerProcessId(h, out var pid) || pid == 0)
+            return Fail("pipe-server-pid", "GetNamedPipeServerProcessId error " + Marshal.GetLastWin32Error());
+        d.Add("pipePid=" + pid);
+
+        // Diagnostic only: what 0.7.2/0.7.3 did (needs a handle to the SYSTEM process).
+        d.Add(ProcessIdToSessionId(pid, out var legacySession)
+            ? "legacyProcessIdToSessionId=ok(" + legacySession + ")"
+            : "legacyProcessIdToSessionId=error " + Marshal.GetLastWin32Error());
+
+        var haveSession = GetNamedPipeServerSessionId(h, out var session);
+        d.Add(haveSession ? "pipeSession=" + session : "pipeSession=error " + Marshal.GetLastWin32Error());
+
+        if (!TryReadTunnelService(out var servicePid, out var state, out var binPath, out var account, out var scmWhy))
+        {
+            d.Add("scm=" + scmWhy);
+            return Fail("scm-query", scmWhy);
+        }
+        d.Add("scmPid=" + servicePid);
+        d.Add("scmState=" + state);
+        d.Add("account=" + account);
+        var exe = PeerPath.ExeFromBinPath(binPath);
+        d.Add("image=" + exe);
+        d.Add("underInstallDir=" + PeerPath.Under(exe, AppPaths.ExeDir));
+        d.Add("thumb=" + (ThumbprintOf(exe) ?? "none"));
+        var live = ImageOf(pid);
+        d.Add("liveImage=" + (live ?? "n/a"));
+        var ownerRead = TryOwnerIsLocalSystem(pipe.SafePipeHandle, out var ownerOk, out var ownerWhy);
+        d.Add("pipeOwner=" + ownerWhy);
+
+        if (servicePid == 0 || servicePid != pid)
+            return Fail("pid-match", "pipe pid " + pid + " != ViraNetTunnel pid " + servicePid + " (state " + state + ")");
+        if (!AccountIsLocalSystem(account))
+            return Fail("service-account", "'" + account + "'");
+        if (haveSession && session != 0)
+            return Fail("pipe-session", session.ToString());
+        if (ownerRead && !ownerOk)
+            return Fail("pipe-owner", ownerWhy);
+        LastDiag = "OK; " + string.Join("; ", d);
+        return true;
     }
 
     static bool AccountIsLocalSystem(string? account)
@@ -189,9 +222,10 @@ public static class PipePeer
                a.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase);
     }
 
-    static bool TryReadTunnelService(out uint pid, out string binPath, out string account, out string why)
+    static bool TryReadTunnelService(out uint pid, out uint state, out string binPath, out string account, out string why)
     {
         pid = 0;
+        state = 0;
         binPath = "";
         account = "";
         why = "";
@@ -209,7 +243,9 @@ public static class PipePeer
                 {
                     if (!QueryServiceStatusEx(service, StatusProcessInfo, statusBuf, statusSize, out _))
                     { why = "QueryServiceStatusEx " + Marshal.GetLastWin32Error(); return false; }
-                    pid = Marshal.PtrToStructure<ServiceStatusProcess>(statusBuf).ProcessId;
+                    var st = Marshal.PtrToStructure<ServiceStatusProcess>(statusBuf);
+                    pid = st.ProcessId;
+                    state = st.CurrentState;
                 }
                 finally { Marshal.FreeHGlobal(statusBuf); }
 
