@@ -257,7 +257,18 @@ button.hlp{width:32px;min-width:32px}
 .card>.status{margin:0 0 12px}
 .card>h2{margin-top:16px}
 .side{padding:0 0 12px;gap:0}
-.sidehead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px;border-bottom:1px solid #ffffff1f;position:sticky;top:0;background:var(--side);z-index:2}
+.sidetop{position:sticky;top:0;z-index:2;background:var(--side)}
+.sidehead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px;border-bottom:1px solid #ffffff1f}
+.sidebal{margin:12px 12px 8px;padding:12px 14px;border:1px solid #ffffff24;border-radius:14px;background:#ffffff12;display:flex;flex-direction:column;gap:4px;color:var(--sideink);box-sizing:border-box}
+.sidebal-label{color:var(--gold-2);font-size:13px;font-weight:700}
+.sidebal-row{display:flex;align-items:baseline;justify-content:flex-start;gap:8px;flex-wrap:wrap}
+.sidebal-amt{font-size:22px;font-weight:700;letter-spacing:-.02em;color:var(--sideink);line-height:1.3}
+.sidebal-unit{color:#f8f1e6cc;font-size:13px;font-weight:700}
+.sidebal-sync{color:#f8f1e699;font-size:12px;line-height:1.65;min-height:1.2em}
+.sidebal-warn{color:#ffd5da;font-size:12px;line-height:1.65}
+.sidebal.stale .sidebal-amt{opacity:.85}
+.sidebal.low{border-color:#e2b56a66;background:#e2b56a14}
+.sidebal.low .sidebal-label{color:#ffe3b0}
 .sidehead .word{margin:0;font-size:22px}
 .side nav{padding:10px 12px 0}
 .sideacts{display:flex;align-items:center;gap:6px;flex:none}

@@ -5,7 +5,7 @@
 <title>{{ s.panel_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=37">
+<link rel="stylesheet" href="/static/admin.css?v=38">
 <link rel="icon" href="/static/admin-icon-192.png?v=1" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/admin-apple-touch-icon.png?v=1">
 </head><body{% if request.url.path.startswith('/admin/login') %} class="gate"{% endif %}>
@@ -20,7 +20,15 @@
 {% set signed = request.session.get('admin') and not path.startswith('/admin/login') %}
 {% if signed %}<div class="app">
 <aside class="side" id="side">
+<div class="sidetop">
 <div class="sidehead"><a class="word" href="/admin"><span class="markv" aria-hidden="true"></span><span>{{ s.panel_name }}</span></a><div class="sideacts"><button type="button" class="iconbtn navclose" aria-label="بستن منو"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg></button>{{ theme_btn() }}{{ out_btn() }}</div></div>
+<section class="sidebal{% if wallet and wallet.low %} low{% endif %}{% if wallet and (wallet.stale or wallet.error) %} stale{% endif %}" id="side-balance" aria-live="polite">
+<span class="sidebal-label">موجودی کیف‌پول</span>
+<div class="sidebal-row"><strong class="sidebal-amt" dir="ltr">{% if wallet and wallet.balance_fa %}{{ wallet.balance_fa }}{% else %}—{% endif %}</strong><span class="sidebal-unit">تومان</span></div>
+<span class="sidebal-sync">{% if wallet and wallet.updated_fa %}همگام‌سازی {{ wallet.updated_fa }}{% endif %}</span>
+<span class="sidebal-warn"{% if not wallet or not wallet.error %} hidden{% endif %}>{% if wallet and wallet.error %}{{ wallet.error }}{% endif %}</span>
+</section>
+</div>
 <nav aria-label="ناوبری کناری">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
 <a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
@@ -63,5 +71,5 @@
 <footer class="copy"><p><span dir="ltr">© 2026 Viranet</span> — تمامی حقوق محفوظ است</p></footer></main>
 {% if signed %}</div>{% endif %}
 <div class="toast" id="toast" role="status"></div>
-<script src="/static/admin.js?v=19" defer></script>
+<script src="/static/admin.js?v=20" defer></script>
 </body></html>

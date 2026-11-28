@@ -600,4 +600,60 @@
     softLoad(location.pathname + location.search, false);
   });
   armPoll();
+
+  (function initBalance() {
+    var box = document.getElementById("side-balance");
+    if (!box) return;
+    var amt = box.querySelector(".sidebal-amt");
+    var sync = box.querySelector(".sidebal-sync");
+    var warn = box.querySelector(".sidebal-warn");
+    var timer = 0;
+    var inflight = false;
+    function paint(d) {
+      if (!d) return;
+      if (d.balance_fa) amt.textContent = d.balance_fa;
+      else if (d.balance_toman === 0 || d.balance_toman) amt.textContent = String(d.balance_toman);
+      box.classList.toggle("low", !!d.low);
+      box.classList.toggle("stale", !!d.stale || !!d.error);
+      if (d.error) {
+        warn.hidden = false;
+        warn.textContent = d.stale ? (d.error + " — آخرین مقدار") : d.error;
+      } else {
+        warn.hidden = true;
+        warn.textContent = "";
+      }
+      sync.textContent = d.updated_fa ? ("همگام‌سازی " + d.updated_fa) : (sync.textContent || "");
+    }
+    function load() {
+      if (inflight) return Promise.resolve();
+      inflight = true;
+      return fetch("/admin/api/balance", {
+        credentials: "same-origin",
+        headers: { "Accept": "application/json" }
+      }).then(function (r) {
+        if (new URL(r.url, location.href).pathname === "/admin/login") {
+          location.href = r.url;
+          return;
+        }
+        var ct = r.headers.get("content-type") || "";
+        if (ct.indexOf("json") < 0) throw new Error("bad");
+        return r.json().then(paint);
+      }).catch(function () {
+        box.classList.add("stale");
+        warn.hidden = false;
+        if (!warn.textContent) warn.textContent = "همگام‌سازی نشد";
+      }).then(function () { inflight = false; });
+    }
+    function tick() {
+      clearTimeout(timer);
+      load().then(function () {
+        timer = setTimeout(tick, 45000);
+      });
+    }
+    tick();
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) tick();
+    });
+    window.addEventListener("focus", function () { tick(); });
+  })();
 })();

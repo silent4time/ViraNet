@@ -988,9 +988,11 @@ def render(req, name, **kw):
     # value was not shown on these pages. /admin/about checks on purpose.
     # The session pill is only on signed pages. Login must not wait on the gateway.
     panel = _panel_view() if admin_ok(req) else {"session": "", "fa": "", "cls": ""}
+    wallet = _balance_snapshot() if admin_ok(req) else None
     return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"),
                                           "csrf": ensure_csrf(req), "banks": IRAN_BANKS,
-                                          "panel_fa": panel["fa"], "panel_cls": panel["cls"], **kw})
+                                          "panel_fa": panel["fa"], "panel_cls": panel["cls"],
+                                          "wallet": wallet, **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -1054,6 +1056,10 @@ def dash(req: Request):
 
 _shop_cache = {"t": 0.0, "shop": None, "err": None}
 _panel_cache = {"t": 0.0, "view": None}
+_balance_cache = {"t": 0.0, "ok": False, "balance_toman": None, "updated_at": None,
+                  "low": False, "error": "", "stale": False}
+_BALANCE_TTL = 30
+_FA_NUM = str.maketrans("0123456789,", "۰۱۲۳۴۵۶۷۸۹٬")
 _SESSION_FA = {
     "ok": "نشست فعال",
     "logged_out": "نشست خارج‌شده",
@@ -1086,10 +1092,95 @@ def _panel_view():
                 else:
                     cls = "mid"
                 view = {"session": sess, "fa": _SESSION_FA.get(sess, "نشست نامعلوم"), "cls": cls}
+                # First signed page already calls /health, which includes the last wallet amount.
+                if not _balance_cache["t"] and body.get("balance_toman") is not None:
+                    try:
+                        _balance_cache.update(t=now, ok=True, balance_toman=int(body["balance_toman"]),
+                                              updated_at=None, low=False, error="", stale=False)
+                    except (TypeError, ValueError):
+                        pass
     except Exception:
         pass
     _panel_cache.update(t=now, view=view)
     return view
+
+def _toman_fa(n):
+    if n is None:
+        return "—"
+    try:
+        return f"{int(n):,}".translate(_FA_NUM)
+    except (TypeError, ValueError):
+        return "—"
+
+def _clock_fa(ts):
+    if not ts:
+        return ""
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        wall = datetime.fromtimestamp(float(ts), ZoneInfo("Asia/Tehran"))
+        return wall.strftime("%H:%M").translate(_FA_NUM)
+    except (TypeError, ValueError, OSError):
+        return ""
+
+def _balance_payload():
+    return {
+        "ok": _balance_cache["balance_toman"] is not None or not _balance_cache["error"],
+        "balance_toman": _balance_cache["balance_toman"],
+        "balance_fa": _toman_fa(_balance_cache["balance_toman"]),
+        "updated_at": _balance_cache["updated_at"],
+        "updated_fa": _clock_fa(_balance_cache["updated_at"]),
+        "low": bool(_balance_cache["low"]),
+        "stale": bool(_balance_cache["stale"]),
+        "error": _balance_cache["error"] or "",
+        "unit": "تومان",
+    }
+
+def _balance_snapshot():
+    """Last known wallet, if any, without calling the gateway."""
+    if not _balance_cache["t"] and _balance_cache["balance_toman"] is None and not _balance_cache["error"]:
+        return None
+    return _balance_payload()
+
+def _invalidate_balance():
+    _balance_cache["t"] = 0.0
+
+def _wallet_balance(force=False):
+    """Read the NV Panel reseller wallet via GET /balance?cached=1. Keep the last amount on error."""
+    now = time.monotonic()
+    fresh = _balance_cache["t"] and (now - _balance_cache["t"] < _BALANCE_TTL)
+    if not force and fresh and not _balance_cache["error"]:
+        return _balance_payload()
+    if not gateway.url() or not gateway.token():
+        _balance_cache.update(t=now, ok=False, error="اتصال درگاه تنظیم نشده.",
+                              stale=_balance_cache["balance_toman"] is not None)
+        return _balance_payload()
+    try:
+        body = gateway.balance()
+    except Exception:
+        _balance_cache.update(t=now, ok=False, error="درگاه پاسخ نداد.",
+                              stale=_balance_cache["balance_toman"] is not None)
+        return _balance_payload()
+    if not isinstance(body, dict) or not body.get("ok"):
+        msg = "موجودی نیامد."
+        if isinstance(body, dict):
+            msg = _tool_text(body) or msg
+        _balance_cache.update(t=now, ok=False, error=msg,
+                              stale=_balance_cache["balance_toman"] is not None)
+        return _balance_payload()
+    bal = body.get("balance_toman")
+    try:
+        bal = int(bal) if bal is not None else None
+    except (TypeError, ValueError):
+        bal = None
+    updated = body.get("updated_at")
+    try:
+        updated = float(updated) if updated else None
+    except (TypeError, ValueError):
+        updated = None
+    _balance_cache.update(t=now, ok=True, balance_toman=bal, updated_at=updated,
+                          low=bool(body.get("low")), error="", stale=False)
+    return _balance_payload()
 
 _OP_PARAM_KEYS = ("username", "product_id", "product")
 _OP_RESULT_KEYS = ("username", "order_id", "service_id", "expire_at", "expire_at_jalali", "order_status")
@@ -1201,6 +1292,7 @@ async def tools_post(req: Request):
     form = await req.form()
     action = str(form.get("do") or "")
     _panel_cache["t"] = 0
+    _invalidate_balance()
     try:
         if action == "lookup":
             user = str(form.get("username") or "").strip()
@@ -1376,6 +1468,13 @@ def _commit_shop(shop):
 
 def _api_fail(msg, code=400):
     return JSONResponse({"ok": False, "error": msg}, status_code=code)
+
+@app.get("/admin/api/balance")
+def api_balance(req: Request):
+    """Cached reseller wallet from NV Panel. Never returns the gateway token."""
+    need(req)
+    force = str(req.query_params.get("refresh") or "") in ("1", "true")
+    return _wallet_balance(force=force)
 
 @app.post("/admin/api/sales")
 async def api_sales(req: Request):
@@ -1722,7 +1821,9 @@ async def manual_post(req: Request):
         else:
             return redir("/admin/manual", "درخواست نامعتبر است.")
     except Exception:
+        _invalidate_balance()
         return redir("/admin/manual", "درگاه پاسخ نداد.")
+    _invalidate_balance()
     if isinstance(body, dict) and str(body.get("op_id") or "").isdigit():
         return RedirectResponse("/admin/manual?op=" + str(int(body["op_id"])) + "&sale=" + quote(action), 303)
     return redir("/admin/manual", _manual_text(body) or "انجام نشد.")

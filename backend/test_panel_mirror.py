@@ -37,6 +37,8 @@ class PanelMirrorTests(unittest.TestCase):
         login(self.c, "panel", "secret12345")
         # Login reads a fresh CSRF page while already signed, which fills the pill cache.
         main._panel_cache.update(t=0, view=None)
+        main._balance_cache.update(t=0, ok=False, balance_toman=None, updated_at=None,
+                                   low=False, error="", stale=False)
 
     def _pages(self, health, ops_body):
         return mock.patch.multiple(
@@ -134,6 +136,69 @@ class PanelMirrorTests(unittest.TestCase):
         self.assertNotIn("captcha.jpg", page.text)
         self.assertIn("ورود برقرار نیست", unquote(done.headers["location"]))
         self.assertIn("رمز پنل نادرست", unquote(done.headers["location"]))
+
+    def test_sidebar_shows_wallet_card_and_login_does_not(self):
+        body = {"ok": True, "balance_toman": 5440000, "login_blocked": False, "counts": {}, "ops": []}
+        with self._pages({"ok": True, "session": "ok", "balance_toman": 5440000}, body):
+            page = self.c.get("/admin")
+        self.assertIn("id=\"side-balance\"", page.text)
+        self.assertIn("موجودی کیف‌پول", page.text)
+        self.assertIn("۵٬۴۴۰٬۰۰۰", page.text)
+        self.assertIn("تومان", page.text)
+        self.c.post("/admin/logout", headers=headers(self.c), follow_redirects=False)
+        login_page = self.c.get("/admin/login")
+        self.assertNotIn("id=\"side-balance\"", login_page.text)
+
+    def test_balance_api_is_cached_formatted_and_keeps_last_value(self):
+        calls = {"n": 0}
+
+        def _bal():
+            calls["n"] += 1
+            return {"ok": True, "balance_toman": 5440000, "updated_at": 1764351000, "low": False}
+
+        with mock.patch.object(gateway, "url", return_value="http://gw"), \
+             mock.patch.object(gateway, "token", return_value="secret-token-must-not-leak"), \
+             mock.patch.object(gateway, "balance", side_effect=_bal) as bal, \
+             mock.patch.object(gateway, "create", side_effect=AssertionError("bought")), \
+             mock.patch.object(gateway, "renew", side_effect=AssertionError("bought")):
+            first = self.c.get("/admin/api/balance")
+            second = self.c.get("/admin/api/balance")
+            self.assertEqual(calls["n"], 1)
+            bal.assert_called_once()
+            fresh = self.c.get("/admin/api/balance?refresh=1")
+            self.assertEqual(calls["n"], 2)
+            gateway.balance.side_effect = RuntimeError("down")
+            main._invalidate_balance()
+            failed = self.c.get("/admin/api/balance")
+        for res in (first, second, fresh):
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["balance_toman"], 5440000)
+            self.assertEqual(data["balance_fa"], "۵٬۴۴۰٬۰۰۰")
+            self.assertEqual(data["unit"], "تومان")
+            self.assertIn("updated_fa", data)
+            blob = res.text.lower()
+            self.assertNotIn("secret-token", blob)
+            self.assertNotIn("bearer", blob)
+            self.assertNotIn("authorization", blob)
+        self.assertEqual(failed.status_code, 200)
+        kept = failed.json()
+        self.assertEqual(kept["balance_toman"], 5440000)
+        self.assertEqual(kept["balance_fa"], "۵٬۴۴۰٬۰۰۰")
+        self.assertTrue(kept["stale"])
+        self.assertTrue(kept["error"])
+        # error text is for the sidebar; the last amount must remain
+        self.assertIn("درگاه پاسخ نداد", kept["error"])
+        self.assertNotIn("secret-token", failed.text.lower())
+
+    def test_balance_api_requires_admin(self):
+        self.c.post("/admin/logout", headers=headers(self.c), follow_redirects=False)
+        with mock.patch.object(gateway, "balance", side_effect=AssertionError("balance")):
+            r = self.c.get("/admin/api/balance", follow_redirects=False)
+        self.assertIn(r.status_code, (303, 401, 403))
+        if r.status_code == 303:
+            self.assertIn("/admin/login", r.headers.get("location", ""))
 
 
 if __name__ == "__main__":
