@@ -196,7 +196,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC exit $LASTEXITCODE" }
           Get-ChildItem $out | Select-Object Name, Length | Format-Table | Out-String | Write-Host
 
-      - name: Verify signatures, install and uninstall
+      - name: Verify signatures and install
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.name }}"
@@ -220,11 +220,48 @@ jobs:
           }
           $info = (Get-Item (Join-Path $dir "ViraNet.exe")).VersionInfo
           "Installed ViraNet.exe: $($info.CompanyName) / $($info.ProductName) / $($info.FileDescription) / $($info.FileVersion)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          # Upgrade over itself: the setup must stop the running service, replace the files and start it again.
+          $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$env:RUNNER_TEMP\setup2.log") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup2.log" -Tail 40; throw "second install exit $($p.ExitCode)" }
+          $svc = Get-CimInstance Win32_Service -Filter "Name='ViraNetTunnel'"
+          if (-not $svc) { throw "ViraNetTunnel service was not created" }
+          "Service: $($svc.State), start $($svc.StartMode), account $($svc.StartName), path $($svc.PathName)" | Write-Host
+          if ($svc.State -ne "Running" -or $svc.StartName -ne "LocalSystem") { throw "ViraNetTunnel is not running as LocalSystem" }
+          & sc.exe sdshow ViraNetTunnel
+          "Tunnel service after install and upgrade: $($svc.State) as $($svc.StartName), $($svc.StartMode) start" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      # Real connection through the installed service, with the owner's test account (repository secrets only).
+      - name: Live connect test
+        id: live
+        continue-on-error: true
+        shell: pwsh
+        env:
+          VIRANET_TEST_USER: ${{ secrets.VIRANET_TEST_USER }}
+          VIRANET_TEST_PASS: ${{ secrets.VIRANET_TEST_PASS }}
+        run: |
+          if (-not $env:VIRANET_TEST_USER) { "No test account secret; live test skipped" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append; exit 0 }
+          $dir = Join-Path $env:ProgramFiles "ViraNet"
+          $report = Join-Path $env:RUNNER_TEMP "selftest.txt"
+          $p = Start-Process -FilePath (Join-Path $dir "ViraNet.exe") -ArgumentList @("--selftest", "`"$report`"") -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report | Write-Host }
+          Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match "Wintun|ViraNet" -or $_.Name -match "ViraNet" } | Format-Table Name, InterfaceDescription, Status | Out-String | Write-Host
+          $log = Join-Path $env:ProgramData "ViraNet\logs\service.log"
+          if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 40 }
+          if (Test-Path $report) { Select-String -Path $report -Pattern "RESULT|CONNECTED|NOT connected|exception|login" | ForEach-Object { $_.Line } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append }
+          if ($p.ExitCode -ne 0) { throw "live connect test exit $($p.ExitCode)" }
+
+      - name: Uninstall
+        if: always() && steps.ver.outcome == 'success'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:ProgramFiles "ViraNet"
+          if (-not (Test-Path (Join-Path $dir "unins000.exe"))) { "nothing installed"; exit 0 }
           $files = (Get-ChildItem $dir -Recurse -File).Count
           $p = Start-Process -FilePath (Join-Path $dir "unins000.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
           Start-Sleep -Seconds 3
           if (Test-Path (Join-Path $dir "ViraNet.exe")) { throw "uninstall left ViraNet.exe behind" }
-          "Silent install ($files files) and uninstall: OK" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (Get-Service ViraNetTunnel -ErrorAction SilentlyContinue) { throw "uninstall left the ViraNetTunnel service" }
+          "Silent install ($files files), upgrade and uninstall: OK; service removed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Microsoft Defender scan
         continue-on-error: true
