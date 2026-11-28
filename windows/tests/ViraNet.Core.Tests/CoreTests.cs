@@ -462,6 +462,11 @@ public class UpdateAndApiTests
         Assert.NotNull(info);
         Assert.Equal(703, info!.Code);
         Assert.Null(UpdateLogic.ParseNewer(json.Replace("703", "702"), AppVersion.Code));
+        var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
+        var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
+        Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
+        Assert.False(UpdateLogic.IsWindowsOffer("/download/latest.apk", ""));
+        Assert.True(UpdateLogic.IsWindowsOffer("/download/latest-windows.exe", ""));
         var now = 1_000_000L;
         Assert.True(UpdateLogic.Snoozed(now, 702, 702, now + 10));
         Assert.False(UpdateLogic.Snoozed(now, 703, 702, now + 10));

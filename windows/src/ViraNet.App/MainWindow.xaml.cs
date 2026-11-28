@@ -1747,7 +1747,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            if (_aboutStatus != null) { _aboutStatus.Text = ex.Message; _aboutStatus.Foreground = UiKit.Danger; }
+            var text = ex is ApiException { Code: 404 } ? UpdateLogic.MsgNotPublished : ex.Message;
+            if (_aboutStatus != null) { _aboutStatus.Text = text; _aboutStatus.Foreground = UiKit.Danger; }
             if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "بررسی به‌روزرسانی"; }
         }
         finally { _updateBusy = false; }
