@@ -70,7 +70,18 @@ public static class SelfTest
                     if (ev.Ev == "state" && ev.State == "CONNECTED") connected = true;
                     if (ev.Ev is "error" or "closed" || (ev.Ev == "state" && ev.State == "EXITING")) break;
                 }
-                if (!connected) { Say("server " + row.Id + ": NOT connected"); continue; }
+                if (!connected)
+                {
+                    Say("server " + row.Id + ": NOT connected");
+                    try
+                    {
+                        var svc = Path.Combine(AppPaths.ProgramData, "logs", "service.log");
+                        foreach (var l in File.ReadAllLines(svc).Where(l => l.Contains("[" + seq + "] mgmt<") || l.Contains("[" + seq + "] management")))
+                            Say("  svc " + Clean(l));
+                    }
+                    catch (Exception ex) { Say("  service.log unreadable: " + ex.Message); }
+                    continue;
+                }
                 string? after = null;
                 for (var i = 0; i < 4 && (after == null || after == before); i++)
                 {
