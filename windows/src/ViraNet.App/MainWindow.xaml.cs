@@ -47,6 +47,14 @@ public partial class MainWindow : Window
     Button? _aboutButton;
     ComboBox? _serverMenu;
     double _layoutSqueeze;
+    /// <summary>Preview only: the client height a real window of the requested Height would have (the CI
+    /// runner's small screen clamps the off-screen window, so its ActualHeight is not the real one).</summary>
+    double? _paneOverride;
+    /// <summary>Rebuilds the current fit-to-window page (home or login) after the client area changes size.</summary>
+    Action? _refit;
+    double _refitHeight;
+    /// <summary>Client-area chrome of this fixed-size window (caption + frame) on Windows 10/11 at 96 DPI.</summary>
+    const double Chrome = 39;
 
     public MainWindow() : this(false) { }
 
@@ -76,6 +84,12 @@ public partial class MainWindow : Window
         {
             FitToWorkArea();
             DpiChanged += (_, _) => Dispatcher.BeginInvoke(FitToWorkArea);
+            // The first page is built before the window has its real client height; rebuild once it does.
+            Root.SizeChanged += (_, e) =>
+            {
+                if (e.HeightChanged && _refit != null && Math.Abs(e.NewSize.Height - _refitHeight) > 4)
+                    Dispatcher.BeginInvoke(DispatcherPriority.Loaded, _refit);
+            };
         }
         try
         {
@@ -194,13 +208,12 @@ public partial class MainWindow : Window
     /// <summary>Client area in DIPs, used to pick compact vs comfortable metrics.</summary>
     double PaneHeight()
     {
-        var chrome = SystemParameters.WindowCaptionHeight + 2;
-        var fromHeight = Math.Max(400, Height - chrome);
-        // Root.ActualHeight can lag a layout pass after Height is set (preview / FitToWorkArea).
-        if (ActualHeight > 1 && Math.Abs(ActualHeight - Height) < 2 && Root.ActualHeight > 1)
-            return Root.ActualHeight;
-        return fromHeight;
+        if (_paneOverride is double forced) return forced;
+        if (IsLoaded && Root.ActualHeight > 1) return Root.ActualHeight;
+        return Math.Max(400, Height - Chrome);
     }
+
+    double PaneWidth() => !_preview && IsLoaded && Root.ActualWidth > 1 ? Root.ActualWidth : ContentWidth;
 
     /// <summary>
     /// If the built tree is taller than the pane, tighten Layout.For on a rebuild.
@@ -208,8 +221,7 @@ public partial class MainWindow : Window
     /// </summary>
     bool NeedsSqueeze(FrameworkElement tree)
     {
-        tree.Width = ContentWidth;
-        tree.Measure(new Size(ContentWidth, double.PositiveInfinity));
+        tree.Measure(new Size(PaneWidth(), double.PositiveInfinity));
         var overflow = tree.DesiredSize.Height - PaneHeight();
         if (overflow <= 2 || _layoutSqueeze >= 280)
         {
@@ -222,8 +234,9 @@ public partial class MainWindow : Window
 
     UIElement PageHost(FrameworkElement content)
     {
-        content.Width = ContentWidth;
-        content.HorizontalAlignment = HorizontalAlignment.Center;
+        // No fixed Width here: the page column carries its own side margins, and a fixed width plus those
+        // margins pushed the right edge of every card out of the window (clipped text on the right in 0.7.3).
+        content.HorizontalAlignment = HorizontalAlignment.Stretch;
         content.VerticalAlignment = VerticalAlignment.Top;
         content.UseLayoutRounding = true;
         content.SnapsToDevicePixels = true;
@@ -238,6 +251,7 @@ public partial class MainWindow : Window
 
     void SetScreen(UIElement content)
     {
+        _refit = null;
         if (content is FrameworkElement fe)
         {
             fe.UseLayoutRounding = true;
@@ -893,6 +907,8 @@ public partial class MainWindow : Window
 
         if (NeedsSqueeze(root)) { ShowLogin(error); return; }
         SetScreen(PageHost(root));
+        _refit = () => ShowLogin(err.Text.Length > 0 && errRow.Visibility == Visibility.Visible ? err.Text : null);
+        _refitHeight = PaneHeight();
         if (!_preview)
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (string.IsNullOrEmpty(user.Text)) user.Focus(); else pass.Focus(); }));
     }
@@ -1297,6 +1313,8 @@ public partial class MainWindow : Window
 
             if (NeedsSqueeze(col)) { ShowHome(); return; }
             SetScreen(PageHost(col));
+            _refit = ShowHome;
+            _refitHeight = PaneHeight();
             PaintRates();
         }
         finally { doc?.Dispose(); }
@@ -2228,6 +2246,13 @@ public partial class MainWindow : Window
         new("Spotify", @"C:\Users\user\AppData\Roaming\Spotify\Spotify.exe", false, false)
     };
 
+    void PreviewHeight(double windowHeight)
+    {
+        Height = windowHeight;
+        _paneOverride = windowHeight - Chrome;
+        Root.UpdateLayout();
+    }
+
     public void RenderPreviews(string folder)
     {
         Directory.CreateDirectory(folder);
@@ -2237,8 +2262,7 @@ public partial class MainWindow : Window
             @"C:\Program Files\Google\Chrome\Application\chrome.exe",
             @"C:\Users\user\AppData\Roaming\Telegram Desktop\Telegram.exe"
         }));
-        Height = 860;
-        Root.UpdateLayout();
+        PreviewHeight(860);
         ShowLogin(null);
         Snap(Path.Combine(folder, "1-login.png"));
         _user = "ali";
@@ -2261,12 +2285,11 @@ public partial class MainWindow : Window
         var screens = new (string Tag, double Height, double Dpi)[]
         {
             ("100pct-1080p", 860, 96), ("100pct-1366x768", 712, 96),
-            ("125pct-1080p", 816, 120), ("150pct-1080p", 664, 144)
+            ("125pct-1080p", 808, 120), ("150pct-1080p", 664, 144)
         };
         void Both(string tag, double height, double dpi, double scale)
         {
-            Height = height;
-            Root.UpdateLayout();
+            PreviewHeight(height);
             _phase = "idle"; _fail = null; _detail = null;
             ShowHome();
             Snap(Path.Combine(folder, "idle-" + tag + ".png"), dpi, scale);
@@ -2277,8 +2300,7 @@ public partial class MainWindow : Window
             Snap(Path.Combine(folder, "failed-" + tag + ".png"), dpi, scale);
         }
         foreach (var s in screens) Both(s.Tag, s.Height, s.Dpi, 1);
-        Height = 860;
-        Root.UpdateLayout();
+        PreviewHeight(860);
         _phase = "failed";
         _fail = FailKind.Timeout;
         _detail = "TLS Error: TLS key negotiation failed to occur within 60 seconds";
@@ -2325,7 +2347,7 @@ public partial class MainWindow : Window
         var host = new Border { FlowDirection = FlowDirection.LeftToRight, Child = page, Width = width, UseLayoutRounding = true, SnapsToDevicePixels = true };
         try
         {
-            var height = Root.ActualHeight > 1 ? Root.ActualHeight : Math.Max(480, Height - SystemParameters.WindowCaptionHeight - 2);
+            var height = _paneOverride ?? (Root.ActualHeight > 1 ? Root.ActualHeight : Math.Max(480, Height - Chrome));
             host.Height = height;
             host.Measure(new Size(width, height));
             host.Arrange(new Rect(0, 0, width, height));
