@@ -39,6 +39,7 @@ public static class TunnelHost
         WinDivertSplit? split = null;
         void StopAll()
         {
+            TunnelRoutes.Remove(trace);
             split?.Dispose();
             split = null;
             session?.Stop();
@@ -81,7 +82,6 @@ public static class TunnelHost
                             E(new TunnelEvent { Ev = "state", State = name, Detail = detail });
                             if (!name.Equals("CONNECTED", StringComparison.OrdinalIgnoreCase) || connected) return;
                             connected = true;
-                            if (mode == SplitMode.All) return;
                             try
                             {
                                 NicAddress? tunnel = null;
@@ -90,6 +90,12 @@ public static class TunnelHost
                                     tunnel = NetInfo.Named("ViraNet");
                                     if (tunnel == null) Thread.Sleep(100);
                                 }
+                                if (mode != SplitMode.Only)
+                                {
+                                    var nic = tunnel ?? throw new InvalidOperationException("کارت شبکهٔ ViraNet پیدا نشد");
+                                    TunnelRoutes.Add((int)nic.IfIndex, text => E(new TunnelEvent { Ev = "log", Line = text }));
+                                }
+                                if (mode == SplitMode.All) return;
                                 var phys = physical ?? throw new InvalidOperationException("کارت شبکه برای تقسیم برنامه‌ها پیدا نشد");
                                 var tun = tunnel ?? throw new InvalidOperationException("کارت شبکه برای تقسیم برنامه‌ها پیدا نشد");
                                 IPAddress? server = null;
@@ -114,6 +120,7 @@ public static class TunnelHost
                         session.LogLine += text => E(new TunnelEvent { Ev = "log", Line = text });
                         session.Exited += () =>
                         {
+                            TunnelRoutes.Remove(trace);
                             split?.Dispose();
                             split = null;
                             var why = current.LastLines();

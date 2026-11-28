@@ -71,8 +71,12 @@ public static class SelfTest
                     if (ev.Ev is "error" or "closed" || (ev.Ev == "state" && ev.State == "EXITING")) break;
                 }
                 if (!connected) { Say("server " + row.Id + ": NOT connected"); continue; }
-                Thread.Sleep(3000);
-                var after = PublicIp();
+                string? after = null;
+                for (var i = 0; i < 4 && (after == null || after == before); i++)
+                {
+                    Thread.Sleep(3000);
+                    after = PublicIp();
+                }
                 var moved = after != null && before != null && after != before;
                 Say("server " + row.Id + ": CONNECTED; public IP " + (after == null ? "unreadable" : moved ? "changed (traffic goes through the tunnel)" : "unchanged"));
                 if (moved) ok++;

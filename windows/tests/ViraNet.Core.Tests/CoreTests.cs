@@ -234,7 +234,9 @@ public class OvpnTests
         var built = ProfileBuilder.Build(ovpn, SplitMode.All);
         Assert.Contains("data-ciphers-fallback AES-128-GCM", built.Text);
         Assert.Contains("data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305", built.Text);
-        Assert.Contains("redirect-gateway def1 bypass-dhcp", built.Text);
+        Assert.Contains("route remote_host 255.255.255.255 net_gateway", built.Text);
+        Assert.Contains("pull-filter ignore \"route-gateway\"", built.Text);
+        Assert.DoesNotContain("redirect-gateway def1", built.Text);
         Assert.Contains("block-outside-dns", built.Text);
         Assert.Contains("dhcp-option DNS 1.1.1.1", built.Text);
         Assert.Contains("ENCRYPTED PRIVATE KEY", built.Text);
