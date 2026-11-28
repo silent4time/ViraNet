@@ -68,6 +68,11 @@ public static class SelfTest
                     };
                     if (text != null) Say("  " + Clean(text));
                     if (ev.Ev == "state" && ev.State == "CONNECTED") connected = true;
+                    if (ev.Ev == "log" && (ev.Line ?? "").Contains("Verification Failed", StringComparison.Ordinal))
+                    {
+                        Say("  the server refused the account (auth-failure: wrong password, expired, or another device already connected)");
+                        break;
+                    }
                     if (ev.Ev is "error" or "closed" || (ev.Ev == "state" && ev.State == "EXITING")) break;
                 }
                 if (!connected)

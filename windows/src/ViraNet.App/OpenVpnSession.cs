@@ -165,7 +165,7 @@ public sealed class OpenVpnSession : IDisposable
             Raw?.Invoke("management reader started");
             var first = FirstOutput(reader);
             var setup = false;
-            var released = false;
+            var authFailed = false;
             void Setup()
             {
                 if (setup) return;
@@ -178,7 +178,7 @@ public sealed class OpenVpnSession : IDisposable
             {
                 Raw?.Invoke("mgmt< " + first + " (no password prompt)");
                 Setup();
-                if (first.StartsWith(">HOLD:", StringComparison.Ordinal)) { released = true; Send("hold release"); }
+                if (first.StartsWith(">HOLD:", StringComparison.Ordinal)) Send("hold release");
             }
             while ((line = reader.ReadLine()) != null && !_stopping)
             {
@@ -187,10 +187,14 @@ public sealed class OpenVpnSession : IDisposable
                     Setup();
                 if (line.StartsWith("ERROR: bad password", StringComparison.Ordinal))
                     LogLine?.Invoke("management password refused");
+                if (line.StartsWith(">PASSWORD:Verification Failed", StringComparison.Ordinal))
+                    authFailed = true;
                 if (line.StartsWith(">HOLD:", StringComparison.Ordinal))
                 {
                     Setup();
-                    if (!released) { released = true; Send("hold release"); }
+                    // OpenVPN holds again before every restart (ping-restart, network change). Release those so the
+                    // tunnel reconnects by itself, but not after the server refused the account: the app shows that.
+                    if (!authFailed) Send("hold release");
                     continue;
                 }
                 if (Management.TryState(line, out var name, out var detail))
