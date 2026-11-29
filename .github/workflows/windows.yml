@@ -308,7 +308,7 @@ jobs:
           $code = $LASTEXITCODE
           Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match "Wintun|ViraNet" -or $_.Name -match "ViraNet" } | Format-Table Name, InterfaceDescription, Status | Out-String | Write-Host
           $log = Join-Path $env:ProgramData "ViraNet\logs\service.log"
-          if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 40 }
+          if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 40; "--- tunnel close times"; Select-String -Path $log -Pattern "tunnel closed in" | ForEach-Object { $_.Line } | Tee-Object -FilePath "C:\Users\Public\vn-ci\closed.txt" | Select-Object -Last 6 }
           if (Test-Path $report) { Select-String -Path $report -Pattern "RESULT|CONNECTED|NOT connected|exception|login|identity|windows account|hop |exit place|exit lookup|still counts|routes" | ForEach-Object { $_.Line } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append }
           if ($code -ne 0) { throw "live connect test (standard user) exit $code" }
 
