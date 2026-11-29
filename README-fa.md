@@ -121,9 +121,9 @@ export GH_TOKEN=github_pat_xxx; bash <(curl -fsSL -H "Authorization: token $GH_T
 JDK 17، Android SDK (platforms;android-37.0، build-tools;36.0.0، ndk;30.0.14904198، cmake;3.31.6)، swig، و ساب‌ماژول‌ها (`git submodule update --init --recursive` در `android/`):
 `./gradlew :main:assembleSkeletonOvpn2Debug`
 
-## کلاینت ویندوز (۰.۷.۰)
+## کلاینت ویندوز (۰.۷.۱)
 
-برنامهٔ ویندوز در `windows/` است و با اندروید ۰.۷.۰ هم‌نسخه است (کد ۷۰۰). رابط فارسی و راست‌به‌چپ است: ورود، انتخاب سرور و گروه، اتصال و قطع، وضعیت و سرعت، سینی و اعلان، به‌روزرسانی داخل برنامه، و سه حالت «برنامه‌های تونل». خود ویرانت همیشه از تونل می‌رود و عوض کردن فهرست تا «اتصال دوباره» روی تونل فعلی اثر ندارد.
+برنامهٔ ویندوز در `windows/` است. نسخهٔ ۰.۷.۱ (کد ۷۰۱) فقط ویندوز است و امکاناتش هم‌سطح اندروید ۰.۷.۰ است؛ ظاهرش هم‌شکل اندروید است (همان رنگ‌ها، وزیرمتن، نشان و نمادها). از این به بعد هر تغییر اندروید در نسخهٔ ویندوز هم می‌آید. رابط فارسی و راست‌به‌چپ است: ورود، انتخاب سرور و گروه، اتصال و قطع، وضعیت و سرعت، سینی و اعلان، به‌روزرسانی داخل برنامه، و سه حالت «برنامه‌های تونل». خود ویرانت همیشه از تونل می‌رود و عوض کردن فهرست تا «اتصال دوباره» روی تونل فعلی اثر ندارد.
 
 پروفایل‌ها مثل APK از بستهٔ سرور (`servers/mr.json` و `servers/s1s7.json`، قالب `viranet-servers-v1`) خوانده می‌شوند، نه از پاسخ ورود. `config.json` همان کلیدهای اندروید را دارد: `backend_url`، `app_name`، `server_group` (`auto` یا `mr` یا `s1s7`) و `key_passphrase`. نشانی واقعی و گذرواژهٔ کلید در git نیست. قالب خالی این است: `windows/config/config.template.json`.
 
@@ -134,10 +134,13 @@ JDK 17، Android SDK (platforms;android-37.0، build-tools;36.0.0، ndk;30.0.149
 
 ```
 dotnet test windows/ViraNet.sln -c Release
-dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o windows/artifacts/publish
+dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=none -o windows/artifacts/publish
 pwsh windows/scripts/fetch-vpn-bins.ps1 -Dest windows/artifacts/publish/vpn
 pwsh windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish
+iscc /DAppVersion=0.7.1 /DSourceDir=%CD%\windows\artifacts\publish /DOutputDir=%CD%\windows\artifacts\out windows\installer\viranet.iss
 ```
+
+خروجی یک فایل نصب است: `viranet-0.7.1-windows.exe`. پوشهٔ برنامه عمداً تک‌فایلی خوداستخراج نیست تا آنتی‌ویروس‌ها کمتر حساس شوند؛ کاربر فقط همان یک فایل نصب را می‌گیرد.
 
 `fetch-vpn-bins.ps1` نصب‌کنندهٔ رسمی OpenVPN 2.6.23 و WinDivert 2.2.2 را می‌گیرد و `openvpn.exe`، `wintun.dll`، `WinDivert.dll` و `WinDivert64.sys` را در `vpn\` می‌گذارد. این فایل‌ها را commit نکنید.
 
@@ -151,13 +154,16 @@ pwsh windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish -Release
 
 اسکریپت مقدار گذرواژه را چاپ نمی‌کند. اگر خالی بماند، اتصال با «کلید امنیتی سرور باز نشد» متوقف می‌شود، مثل اندروید.
 
-گردش‌کار گیت‌هاب `.github/workflows/windows.yml` روی `windows-latest` همین آزمون و انتشار را می‌سازد و `viranet-0.7.0-windows.zip` را artifact می‌کند. آن زیپ گذرواژه و نشانی واقعی ندارد.
+گردش‌کار گیت‌هاب `.github/workflows/windows.yml` روی `windows-latest` آزمون‌ها را اجرا می‌کند، برنامه و نصب‌کننده را می‌سازد و امضا می‌کند، نصب و حذف بی‌صدا را آزمایش می‌کند، با Defender اسکن می‌کند و فایل نصب، `SHA256SUMS-windows` و تصویرهای رابط (`--preview`) را artifact می‌کند. اگر رازهای `VIRANET_BACKEND_URL` و `VIRANET_OVPN_KEY_PASSPHRASE` در مخزن باشند، بستهٔ قابل‌اتصال ساخته می‌شود، وگرنه قالب خالی. پیوست به ریلیز فقط با اجرای دستی گردش‌کار و نام یک ریلیز موجود انجام می‌شود.
+
+### امضای دیجیتال
+فایل‌های خود ویرانت و نصب‌کننده/حذف‌کننده با گواهی Authenticode خودامضای «ViraNet» امضا می‌شوند (جدا از کلید اندروید؛ کلید اندروید را عوض نکنید). در گردش‌کار، PFX از راز `VIRANET_WIN_SIGN_PFX_B64` و گذرواژه‌اش از `VIRANET_WIN_SIGN_PASSWORD` خوانده می‌شود و هیچ‌کدام چاپ یا commit نمی‌شوند. گواهی خودامضا نام ناشر را روی فایل می‌گذارد و دست‌کاری فایل را آشکار می‌کند، اما هشدار SmartScreen را برنمی‌دارد، چون ویندوز به آن اعتماد ندارد. برای حذف این هشدار گواهی تجاری امضای کد (OV/EV) یا Azure Trusted Signing لازم است.
 
 ### به‌روزرسانی
 توکن گیت‌هاب همچنان فقط روی سرور است. برنامهٔ ویندوز `GET /app/version?platform=windows` را می‌خواند و فایل را از همان میزبان، زیر `/download/`، با بررسی SHA-256 می‌گیرد. پاسخ بدون `platform` (یا با `android`) همان JSON قبلی اندروید است و `url` آن `/download/latest.apk` می‌ماند. دارایی ریلیز ویندوز `viranet-X.Y.Z-windows.exe` یا `viranet-X.Y.Z-windows.zip` است و در انتخاب APK اندروید (`^viranet-\d+\.\d+\.\d+\.apk$`، به‌علاوهٔ `SHA256SUMS` و `viranet-template.apk`) دخالت نمی‌کند.
 
 ### موتور و محدودیت تقسیم برنامه‌ها
-اتصال با OpenVPN ۲.۶ و درایور wintun است. رابط مدیریت روی `127.0.0.1` است و نام کاربری، رمز حساب و گذرواژهٔ کلید از همان رابط فرستاده می‌شوند، نه داخل فایل ovpn. حالت «همه از تونل» مسیر پیش‌فرض را به تونل می‌دهد و IPv6 را می‌بندد. حالت «فقط انتخاب‌شده‌ها» مسیر پیش‌فرض را دست نمی‌زند و جریان برنامه‌های تیک‌خورده را به تونل NAT می‌کند. حالت «همه به‌جز» برعکس است. این کار را WinDivert انجام می‌دهد و به اجازهٔ مدیر (UAC) نیاز دارد.
+اتصال با OpenVPN ۲.۶ و درایور wintun است. رابط مدیریت روی `127.0.0.1` است و نام کاربری، رمز حساب و گذرواژهٔ کلید از همان رابط فرستاده می‌شوند، نه داخل فایل ovpn. حالت «همه از تونل» مسیر پیش‌فرض را به تونل می‌دهد و IPv6 را می‌بندد. حالت «فقط انتخاب‌شده‌ها» مسیر پیش‌فرض را دست نمی‌زند و جریان برنامه‌های تیک‌خورده را به تونل NAT می‌کند. حالت «همه به‌جز» برعکس است. این کار را WinDivert انجام می‌دهد. OpenVPN و WinDivert داخل سرویس ویندوزی «ViraNet Tunnel» (LocalSystem) اجرا می‌شوند که نصب‌کننده یک بار می‌سازد؛ برنامه از راه لولهٔ `viranet-tunnel` فرمان می‌دهد و اتصال یا تعویض سرور پنجرهٔ UAC نمی‌خواهد.
 
 این تقسیم روی یک رایانهٔ ویندوز واقعی در این محیط اجرا نشده است. محدودیت‌هایی که از طراحی می‌آید: ترافیکی که به یک فرایند نسبت داده نشود در حالت «فقط» بیرون تونل می‌ماند و در حالت «به‌جز» داخل آن؛ جریان‌های خیلی کوتاه (به‌خصوص DNS) ممکن است دیر به جدول ویندوز برسند؛ بخشی از سرویس‌های `svchost` قابل تفکیک نیست؛ IPv6 در حالت «فقط» تونل نمی‌شود؛ برنامه‌های محافظت‌شده و درایورهای هسته از این مسیر پیروی نمی‌کنند؛ اتصال‌های قبلی تا اتصال دوبارهٔ VPN جابه‌جا نمی‌شوند و بعضی برنامه‌ها را باید دوباره باز کرد. حالت «همه» به WinDivert نیاز ندارد و همان مسیر معمولی OpenVPN روی ویندوز است.
 

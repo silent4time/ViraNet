@@ -33,6 +33,9 @@ public static class Fmt
         return Fa($"{m.Groups[1].Value}/{m.Groups[2].Value.PadLeft(2, '0')}/{m.Groups[3].Value.PadLeft(2, '0')}");
     }
 
+    /// <summary>Toman amounts with Persian digits and the Arabic thousands separator, as Android Fmt.money.</summary>
+    public static string Money(long n) => Fa(n.ToString("#,0", CultureInfo.InvariantCulture)).Replace(',', '٬');
+
     public static string Dec(string s) => Fa(s).Replace('.', '٫');
 
     public static (string Value, string Unit) Rate(double bps)

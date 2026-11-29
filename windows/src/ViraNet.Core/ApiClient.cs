@@ -35,6 +35,25 @@ public sealed class ApiClient : IDisposable
     public async Task<string> VersionAsync(CancellationToken ct = default) =>
         await SendAsync(HttpMethod.Get, "app/version?platform=windows", null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
 
+    /// <summary>Sell offers, payment methods and the card to pay to (public; no account needed).</summary>
+    public async Task<string> ConfigAsync(CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Get, "api/config", null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+
+    /// <summary>Registers a payment with the viranet backend (same body as Android Api.order).</summary>
+    public async Task<string> OrderAsync(string kind, int planId, string tracking, string last4, string user, string pass,
+        string method, long amount, CancellationToken ct = default)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["kind"] = kind, ["plan_id"] = planId, ["tracking"] = tracking, ["card_last4"] = last4,
+            ["username"] = user, ["password"] = pass, ["method"] = method, ["amount"] = amount
+        });
+        return await SendAsync(HttpMethod.Post, "api/orders", body, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> OrderStatusAsync(int id, string token, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Get, "api/orders/" + id + "?token=" + Uri.EscapeDataString(token), null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+
     async Task<string> SendAsync(HttpMethod method, string path, string? json, TimeSpan read, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -85,18 +104,35 @@ public sealed class ApiClient : IDisposable
 
 public static class ExitPlace
 {
+    /// <summary>
+    /// One line "flag  city  ·  ip" from the reply of any of the lookup services. Field names differ between them:
+    /// ip / query, country_code / countryCode / country_iso, and ipinfo.io / country.is put the two-letter code in "country".
+    /// </summary>
     public static string Line(string json)
+    {
+        var p = Parse(json);
+        return string.Join("  ·  ", new[] { Fmt.Flag(p.Country), string.IsNullOrWhiteSpace(p.City) ? null : p.City, p.Ip }.Where(s => !string.IsNullOrEmpty(s)));
+    }
+
+    public readonly record struct Place(string Ip, string Country, string City);
+
+    public static Place Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var o = doc.RootElement;
+        if (o.ValueKind != JsonValueKind.Object) throw new InvalidDataException("پاسخ مکان معتبر نیست");
         if (o.TryGetProperty("success", out var ok) && ok.ValueKind == JsonValueKind.False)
             throw new InvalidDataException(string.IsNullOrWhiteSpace(JsonOpt.Str(o, "message")) ? "مکان سرور خروجی مشخص نشد" : JsonOpt.Str(o, "message"));
+        if (o.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.True)
+            throw new InvalidDataException(string.IsNullOrWhiteSpace(JsonOpt.Str(o, "reason")) ? "مکان سرور خروجی مشخص نشد" : JsonOpt.Str(o, "reason"));
         var ip = JsonOpt.Str(o, "ip");
         if (ip.Length == 0) ip = JsonOpt.Str(o, "query");
         var cc = JsonOpt.Str(o, "country_code");
         if (cc.Length == 0) cc = JsonOpt.Str(o, "countryCode");
+        if (cc.Length == 0) cc = JsonOpt.Str(o, "country_iso");
+        if (cc.Length == 0) { var c = JsonOpt.Str(o, "country"); if (c.Length == 2) cc = c; }
         var city = JsonOpt.Str(o, "city");
         if (!Fmt.LooksLikeIp(ip)) throw new InvalidDataException("آی‌پی خروجی نامعتبر است");
-        return string.Join("  ·  ", new[] { Fmt.Flag(cc), string.IsNullOrWhiteSpace(city) ? null : city, ip }.Where(s => !string.IsNullOrEmpty(s)));
+        return new Place(ip, cc, city);
     }
 }

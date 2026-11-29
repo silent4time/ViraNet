@@ -32,4 +32,19 @@ public static class JsonOpt
             _ => fallback
         };
     }
+
+    /// <summary>Like Android optLong: a number, or a string holding one; otherwise the fallback.</summary>
+    public static long Long(JsonElement obj, string name, long fallback = 0)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(name, out var v)) return fallback;
+        if (v.ValueKind == JsonValueKind.Number)
+        {
+            if (v.TryGetInt64(out var n)) return n;
+            if (v.TryGetDouble(out var d)) return (long)d;
+        }
+        if (v.ValueKind == JsonValueKind.String &&
+            double.TryParse(v.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sd))
+            return (long)sd;
+        return fallback;
+    }
 }

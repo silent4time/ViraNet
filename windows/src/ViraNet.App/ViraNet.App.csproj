@@ -7,14 +7,23 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\viranet.ico</ApplicationIcon>
     <AssemblyName>ViraNet</AssemblyName>
     <RootNamespace>ViraNet.Desktop</RootNamespace>
-    <Version>0.7.0</Version>
-    <FileVersion>0.7.0.0</FileVersion>
-    <InformationalVersion>0.7.0</InformationalVersion>
-    <Product>viranet</Product>
-    <Company>viranet</Company>
-    <Description>viranet Windows client</Description>
+    <!-- VERSIONINFO of ViraNet.exe. Keep in step with ViraNet.Core/AppVersion.cs and windows/installer/viranet.iss. -->
+    <Version>0.7.6</Version>
+    <AssemblyVersion>0.7.6.0</AssemblyVersion>
+    <FileVersion>0.7.6.0</FileVersion>
+    <InformationalVersion>0.7.6</InformationalVersion>
+    <Product>ViraNet</Product>
+    <Company>ViraNet</Company>
+    <Authors>ViraNet</Authors>
+    <Copyright>© 2026 ViraNet</Copyright>
+    <AssemblyTitle>ViraNet VPN client</AssemblyTitle>
+    <Description>ViraNet VPN client</Description>
+    <NeutralLanguage>fa-IR</NeutralLanguage>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
   <ItemGroup>
@@ -26,9 +35,12 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <PackageReference Include="System.IO.FileSystem.AccessControl" Version="5.0.0" />
     <PackageReference Include="System.IO.Pipes.AccessControl" Version="5.0.0" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\Fonts\*.ttf" />
     <Resource Include="Assets\Images\*.png" />
+    <Resource Include="Assets\Flags\*.png" />
+    <Resource Include="Assets\viranet.ico" />
   </ItemGroup>
 </Project>

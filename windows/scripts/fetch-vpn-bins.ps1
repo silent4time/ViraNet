@@ -18,17 +18,18 @@ try {
     $ovpn = Get-ChildItem -Path $extracted -Recurse -Filter openvpn.exe | Select-Object -First 1
     if (-not $ovpn) { throw "openvpn.exe was not inside the installer" }
     Copy-Item -Force $ovpn.FullName (Join-Path $Dest "openvpn.exe")
-    Get-ChildItem $ovpn.DirectoryName -Filter *.dll | ForEach-Object { Copy-Item -Force $_.FullName $Dest }
-    $wintun = Get-ChildItem -Path $extracted -Recurse -Filter wintun.dll -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $wintun) {
-        Write-Host "OpenVPN installer has no wintun.dll; downloading the official wintun build"
-        $wintunZip = Join-Path $work "wintun.zip"
-        Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $wintunZip
-        Expand-Archive -Path $wintunZip -DestinationPath (Join-Path $work "wintun") -Force
-        $wintun = Get-ChildItem (Join-Path $work "wintun") -Recurse -Filter wintun.dll |
-            Where-Object { $_.FullName -match '\\amd64\\' } | Select-Object -First 1
-    }
-    if (-not $wintun) { throw "wintun.dll was not found in the OpenVPN installer or the official wintun zip" }
+    # openvpnservmsg.dll only holds event-log strings for openvpnserv.exe, which viranet does not use (and it is unsigned).
+    Get-ChildItem $ovpn.DirectoryName -Filter *.dll | Where-Object { $_.Name -ne "openvpnservmsg.dll" } | ForEach-Object { Copy-Item -Force $_.FullName $Dest }
+    # The tunnel service calls WintunCreateAdapter itself, so it needs the 0.14 API: always the official 0.14.1 build.
+    $wintunZip = Join-Path $work "wintun.zip"
+    Write-Host "Wintun https://www.wintun.net/builds/wintun-0.14.1.zip"
+    Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $wintunZip
+    $wintunHash = (Get-FileHash -Algorithm SHA256 $wintunZip).Hash.ToLowerInvariant()
+    if ($wintunHash -ne "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51") { throw "wintun zip hash mismatch: $wintunHash" }
+    Expand-Archive -Path $wintunZip -DestinationPath (Join-Path $work "wintun") -Force
+    $wintun = Get-ChildItem (Join-Path $work "wintun") -Recurse -Filter wintun.dll |
+        Where-Object { $_.FullName -match '\\amd64\\' } | Select-Object -First 1
+    if (-not $wintun) { throw "wintun.dll (amd64) was not in the official wintun zip" }
     Copy-Item -Force $wintun.FullName (Join-Path $Dest "wintun.dll")
 
     $zipUrl = "https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip"

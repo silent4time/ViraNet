@@ -24,6 +24,11 @@ on:
       - "README-fa.md"
       - "AGENTS.md"
   workflow_dispatch:
+    inputs:
+      attach_to_release:
+        description: "Existing release tag to attach the signed setup to (empty = build only). Only after the owner approves the release."
+        required: false
+        default: ""
 
 jobs:
   backend:
@@ -46,66 +51,369 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env:
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+      TIMESTAMP_URL: http://timestamp.digicert.com
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+
+      - name: Read the Windows version
+        id: ver
+        shell: pwsh
+        run: |
+          $src = Get-Content -Raw windows/src/ViraNet.Core/AppVersion.cs
+          $name = [regex]::Match($src, 'Name\s*=\s*"(\d+\.\d+\.\d+)"').Groups[1].Value
+          $proj = Get-Content -Raw windows/src/ViraNet.App/ViraNet.App.csproj
+          $projVer = [regex]::Match($proj, '<Version>(\d+\.\d+\.\d+)</Version>').Groups[1].Value
+          if (-not $name -or $name -ne $projVer) { throw "AppVersion.cs ($name) and ViraNet.App.csproj ($projVer) disagree" }
+          "name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "Windows client $name" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
       - name: Unit tests and compile
         run: dotnet test windows/ViraNet.sln -c Release --nologo
+
+      # A plain folder, not a single-file bundle: nothing unpacks itself to %TEMP% at run time,
+      # which is what antivirus heuristics dislike. The installer below is the one file users get.
       - name: Publish self-contained app
-        run: dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o windows/artifacts/publish
+        run: dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false -o windows/artifacts/publish
+
       - name: Download OpenVPN 2.6 and WinDivert
         shell: pwsh
         run: ./windows/scripts/fetch-vpn-bins.ps1 -Dest windows/artifacts/publish/vpn
-      - name: Stage template config and server packs
+
+      - name: Stage config and server packs
         shell: pwsh
-        run: ./windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish
-      - name: Zip the client
+        env:
+          VIRANET_BACKEND_URL: ${{ secrets.VIRANET_BACKEND_URL }}
+          VIRANET_OVPN_KEY_PASSPHRASE: ${{ secrets.VIRANET_OVPN_KEY_PASSPHRASE }}
+        run: |
+          # Real values only when the repository secrets exist; the values are never printed.
+          if ($env:VIRANET_BACKEND_URL -and $env:VIRANET_OVPN_KEY_PASSPHRASE) {
+            ./windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish -Release
+            "Config: release (backend URL and key passphrase from repository secrets)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } else {
+            ./windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish
+            "Config: template only (no repository secrets); login is disabled in this build" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          }
+          Get-ChildItem windows/artifacts/publish -Recurse -Include *.pdb | Remove-Item -Force
+
+      # Renders every screen off-screen: a smoke test of the UI code (fails the build) and the screenshots.
+      - name: Screenshots of the new UI
         shell: pwsh
         run: |
-          Compress-Archive -Path windows/artifacts/publish/* -DestinationPath windows/artifacts/viranet-0.7.0-windows.zip -Force
-          Get-Item windows/artifacts/viranet-0.7.0-windows.zip | Select-Object FullName, Length
-      - name: Upload Windows zip
+          $out = Join-Path $PWD "windows/artifacts/screens"
+          $p = Start-Process -FilePath "windows/artifacts/publish/ViraNet.exe" -ArgumentList @("--preview", "`"$out`"") -PassThru -Wait
+          if (Test-Path "$out/preview-error.txt") { Get-Content "$out/preview-error.txt"; throw "preview failed" }
+          Get-ChildItem $out | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+          if ($p.ExitCode -ne 0) { throw "preview exit $($p.ExitCode)" }
+
+      - name: Load the code-signing certificate
+        id: cert
+        shell: pwsh
+        env:
+          SIGN_PFX_B64: ${{ secrets.VIRANET_WIN_SIGN_PFX_B64 }}
+          SIGN_PASSWORD: ${{ secrets.VIRANET_WIN_SIGN_PASSWORD }}
+        run: |
+          if (-not $env:SIGN_PFX_B64 -or -not $env:SIGN_PASSWORD) {
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "Signing: skipped (no certificate secrets)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "vn.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_B64))
+          try {
+            $secure = ConvertTo-SecureString $env:SIGN_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $secure
+          } finally { Remove-Item -Force $pfx }
+          # Trust it on this throw-away runner only, so signtool verify can check the chain.
+          $cer = Join-Path $env:RUNNER_TEMP "vn.cer"
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "thumb=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "signtool=$($signtool.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "Signing: $($cert.Subject), SHA-1 $($cert.Thumbprint), valid until $($cert.NotAfter.ToString('yyyy-MM-dd'))" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Sign the app binaries
+        if: steps.cert.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $signtool = "${{ steps.cert.outputs.signtool }}"
+          $thumb = "${{ steps.cert.outputs.thumb }}"
+          $own = @("windows/artifacts/publish/ViraNet.exe", "windows/artifacts/publish/ViraNet.dll", "windows/artifacts/publish/ViraNet.Core.dll")
+          foreach ($f in $own) {
+            if (-not (Test-Path $f)) { throw "$f is missing" }
+            $ok = $false
+            foreach ($ts in @($env:TIMESTAMP_URL, "http://timestamp.sectigo.com", "http://timestamp.digicert.com")) {
+              & $signtool sign /sha1 $thumb /fd sha256 /tr $ts /td sha256 /d "ViraNet" $f
+              if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+              Start-Sleep -Seconds 5
+            }
+            if (-not $ok) { throw "signing $f failed" }
+          }
+          # Report who signed every PE file that goes into the installer.
+          $rows = Get-ChildItem windows/artifacts/publish -Recurse -Include *.exe, *.dll, *.sys | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            $signer = if ($s.SignerCertificate) { ($s.SignerCertificate.Subject -split ',')[0] } else { "(none)" }
+            [pscustomobject]@{ Signer = $signer; Status = "$($s.Status)"; Name = $_.Name }
+          }
+          $rows | Group-Object Signer, Status | Sort-Object Count -Descending | ForEach-Object { "{0,5}  {1}" -f $_.Count, $_.Name } | Write-Host
+          $rows | Where-Object { $_.Signer -eq "(none)" } | ForEach-Object { "unsigned: $($_.Name)" } | Write-Host
+          "Bundled PE files: $($rows.Count); without a signature: $(@($rows | Where-Object { $_.Signer -eq '(none)' }).Count)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Install Inno Setup 6.7.4
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "innosetup.exe"
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $exe
+          $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup download hash $hash does not match" }
+          $p = Start-Process -FilePath $exe -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "/DIR=$env:RUNNER_TEMP\inno") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install exit $($p.ExitCode)" }
+          if (-not (Test-Path "$env:RUNNER_TEMP\inno\ISCC.exe")) { throw "ISCC.exe missing" }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.name }}"
+          $iscc = "$env:RUNNER_TEMP\inno\ISCC.exe"
+          $out = Join-Path $PWD "windows/artifacts/out"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $src = Join-Path $PWD "windows/artifacts/publish"
+          $isccArgs = @("/Q", "/DAppVersion=$ver", "/DSourceDir=$src", "/DOutputDir=$out")
+          if ("${{ steps.cert.outputs.enabled }}" -eq "true") {
+            $sign = '$q' + "${{ steps.cert.outputs.signtool }}" + '$q sign /sha1 ' + "${{ steps.cert.outputs.thumb }}" + ' /fd sha256 /tr ' + $env:TIMESTAMP_URL + ' /td sha256 /d $qViraNet Setup$q $f'
+            $isccArgs += @("/DSign", "/Svnsign=$sign")
+          }
+          & $iscc @isccArgs windows/installer/viranet.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC exit $LASTEXITCODE" }
+          Get-ChildItem $out | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+      - name: Verify signatures and install
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.name }}"
+          $setup = "windows/artifacts/out/viranet-$ver-windows.exe"
+          if (-not (Test-Path $setup)) { throw "setup missing" }
+          if ("${{ steps.cert.outputs.enabled }}" -eq "true") {
+            & "${{ steps.cert.outputs.signtool }}" verify /pa /tw /v $setup
+            if ($LASTEXITCODE -ne 0) { throw "setup signature does not verify" }
+          }
+          $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/TASKS=desktopicon", "/LOG=$env:RUNNER_TEMP\setup.log") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "silent install exit $($p.ExitCode)" }
+          $dir = Join-Path $env:ProgramFiles "ViraNet"
+          foreach ($f in @("ViraNet.exe", "config.json", "servers\s1s7.json", "vpn\openvpn.exe", "vpn\wintun.dll", "vpn\WinDivert.dll", "vpn\WinDivert64.sys", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "installed file missing: $f" }
+          }
+          if ("${{ steps.cert.outputs.enabled }}" -eq "true") {
+            foreach ($f in @("ViraNet.exe", "ViraNet.Core.dll", "unins000.exe")) {
+              & "${{ steps.cert.outputs.signtool }}" verify /pa /tw (Join-Path $dir $f)
+              if ($LASTEXITCODE -ne 0) { throw "$f signature does not verify" }
+            }
+          }
+          $info = (Get-Item (Join-Path $dir "ViraNet.exe")).VersionInfo
+          "Installed ViraNet.exe: $($info.CompanyName) / $($info.ProductName) / $($info.FileDescription) / $($info.FileVersion)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          # Upgrade over itself: the setup must stop the running service, replace the files and start it again.
+          $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LOG=$env:RUNNER_TEMP\setup2.log") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup2.log" -Tail 40; throw "second install exit $($p.ExitCode)" }
+          $svc = Get-CimInstance Win32_Service -Filter "Name='ViraNetTunnel'"
+          if (-not $svc) { throw "ViraNetTunnel service was not created" }
+          "Service: $($svc.State), start $($svc.StartMode), account $($svc.StartName), path $($svc.PathName)" | Write-Host
+          if ($svc.State -ne "Running" -or $svc.StartName -ne "LocalSystem") { throw "ViraNetTunnel is not running as LocalSystem" }
+          & sc.exe sdshow ViraNetTunnel
+          "Tunnel service after install and upgrade: $($svc.State) as $($svc.StartName), $($svc.StartMode) start" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      # Startup time of the installed app: first launch right after install (cold: new files, nothing in the
+      # file cache, the antivirus scans them) and a second one. Times are ms since the process was created.
+      - name: Startup time
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $dir = "C:\Users\Public\vn-ci"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = Join-Path $env:ProgramFiles "ViraNet\ViraNet.exe"
+          $rows = @()
+          foreach ($n in 1, 2, 3) {
+            $f = "$dir\startup-$n.txt"
+            Remove-Item $f -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe -ArgumentList @("--startup-time", "`"$f`"") -PassThru
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "launch ${n}: no first page within 90 s" }
+            if (-not (Test-Path $f)) { throw "launch ${n}: no startup report" }
+            "--- launch ${n}"; Get-Content $f
+            $rows += "launch ${n}: " + (($(Get-Content $f)) -join "; ")
+          }
+          "Startup (ms since process creation)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $rows | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $first = [int](((Get-Content "$dir\startup-1.txt") | Where-Object { $_ -match "first frame shown" }) -replace "^(\d+) ms.*", '$1')
+          if ($first -gt 8000) { throw "first launch needed $first ms to show the window" }
+
+      # The self-signed cert was imported only so signtool verify /pa could see a chain. A user's PC will
+      # not have it in any trust store, so drop it before the app talks to the service.
+      - name: Remove the signing certificate from the trust stores
+        shell: pwsh
+        run: |
+          $thumb = "${{ steps.cert.outputs.thumb }}"
+          $removed = 0
+          Get-ChildItem Cert:\LocalMachine, Cert:\CurrentUser -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Thumbprint -eq $thumb } |
+            ForEach-Object {
+              Write-Host "Removing $($_.PSParentPath)"
+              Remove-Item $_.PSPath -ErrorAction SilentlyContinue
+              $removed++
+            }
+          $still = @(Get-ChildItem Cert:\LocalMachine, Cert:\CurrentUser -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $thumb })
+          if ($still.Count -gt 0) { throw "signing cert still in $($still.Count) store entries; identity test would not match a real PC" }
+          "Removed $removed trust-store copies of the self-signed cert; none remain" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      # The app-side pipe identity check as a genuinely standard user (only in Users, medium integrity,
+      # interactive logon), after a fresh install and with the signing cert in no trust store. 0.7.2/0.7.3
+      # passed CI as the elevated runner but failed on real PCs; this step must fail if that happens again.
+      - name: Identity probe as the runner admin and as a standard user
+        shell: powershell
+        run: |
+          $dir = "C:\Users\Public\vn-ci"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = Join-Path $env:ProgramFiles "ViraNet\ViraNet.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--identity-probe", "`"$dir\probe-admin.txt`"") -Wait -PassThru
+          "--- probe as runner admin (exit $($p.ExitCode))"; Get-Content "$dir\probe-admin.txt"
+          & ./windows/scripts/run-as-standard-user.ps1 -Mode whoami -Report "$dir\whoami-std.txt"
+          & ./windows/scripts/run-as-standard-user.ps1 -Mode probe -Report "$dir\probe-std.txt"
+          $code = $LASTEXITCODE
+          "Identity probe as runner admin: exit $($p.ExitCode); as standard user vnstd: exit $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Get-Content "$dir\probe-std.txt" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $log = Join-Path $env:ProgramData "ViraNet\logs\service.log"
+          if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 10 }
+          if ($code -ne 0) { throw "standard-user identity probe failed" }
+
+      # Real connection through the installed service as the same standard user, with the owner's test account
+      # (repository secrets only, handed over in a file only that user can read, deleted right after).
+      - name: Live connect test
+        id: live
+        continue-on-error: true
+        shell: powershell
+        env:
+          VIRANET_TEST_USER: ${{ secrets.VIRANET_TEST_USER }}
+          VIRANET_TEST_PASS: ${{ secrets.VIRANET_TEST_PASS }}
+        run: |
+          if (-not $env:VIRANET_TEST_USER) { "No test account secret; live test skipped" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append; exit 0 }
+          $report = "C:\Users\Public\vn-ci\selftest-std.txt"
+          & ./windows/scripts/run-as-standard-user.ps1 -Mode selftest -Report $report
+          $code = $LASTEXITCODE
+          Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match "Wintun|ViraNet" -or $_.Name -match "ViraNet" } | Format-Table Name, InterfaceDescription, Status | Out-String | Write-Host
+          $log = Join-Path $env:ProgramData "ViraNet\logs\service.log"
+          if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 40; "--- tunnel close times"; Select-String -Path $log -Pattern "tunnel closed in" | ForEach-Object { $_.Line } | Tee-Object -FilePath "C:\Users\Public\vn-ci\closed.txt" | Select-Object -Last 6 }
+          if (Test-Path $report) { Select-String -Path $report -Pattern "RESULT|CONNECTED|NOT connected|exception|login|identity|windows account|hop |exit place|exit lookup|still counts|routes" | ForEach-Object { $_.Line } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append }
+          if ($code -ne 0) { throw "live connect test (standard user) exit $code" }
+
+      - name: Uninstall
+        if: always() && steps.ver.outcome == 'success'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:ProgramFiles "ViraNet"
+          if (-not (Test-Path (Join-Path $dir "unins000.exe"))) { "nothing installed"; exit 0 }
+          $files = (Get-ChildItem $dir -Recurse -File).Count
+          $p = Start-Process -FilePath (Join-Path $dir "unins000.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Test-Path (Join-Path $dir "ViraNet.exe")) { throw "uninstall left ViraNet.exe behind" }
+          if (Get-Service ViraNetTunnel -ErrorAction SilentlyContinue) { throw "uninstall left the ViraNetTunnel service" }
+          "Silent install ($files files), upgrade and uninstall: OK; service removed" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Microsoft Defender scan
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.name }}"
+          $setup = Resolve-Path "windows/artifacts/out/viranet-$ver-windows.exe"
+          try { Update-MpSignature -ErrorAction Stop } catch { Write-Host "signature update: $($_.Exception.Message)" }
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -Scan -ScanType 3 -File $setup -DisableRemediation
+          $code = $LASTEXITCODE
+          $sig = (Get-MpComputerStatus -ErrorAction SilentlyContinue).AntivirusSignatureVersion
+          "Defender (signatures $sig) on the setup: exit $code (0 = no threat found)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.name }}"
+          $setup = "windows/artifacts/out/viranet-$ver-windows.exe"
+          $h = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
+          # Same line format as the release SHA256SUMS, so the line can be appended there.
+          "$h  viranet-$ver-windows.exe" | Set-Content -Encoding ascii "windows/artifacts/out/SHA256SUMS-windows"
+          "Setup: viranet-$ver-windows.exe, $((Get-Item $setup).Length) bytes, sha256 $h" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (Test-Path windows/artifacts/screens) { Copy-Item windows/artifacts/screens/*.png windows/artifacts/out/ }
+
+      - name: Upload the setup
         id: upload
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: viranet-0.7.0-windows
-          path: windows/artifacts/viranet-0.7.0-windows.zip
+          name: viranet-${{ steps.ver.outputs.name }}-windows
+          path: windows/artifacts/out/
           if-no-files-found: error
-          retention-days: 3
-          compression-level: 9
+          retention-days: 5
+          compression-level: 0
+
       - name: Record artifact result
         if: always()
         shell: pwsh
         run: |
-          if (-not (Test-Path windows/artifacts/viranet-0.7.0-windows.zip)) {
-            "The Windows zip was not produced." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            exit 1
-          }
           if ("${{ steps.upload.outcome }}" -eq "success") {
-            "Windows zip uploaded as the viranet-0.7.0-windows artifact." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            exit 0
+            "Setup uploaded as the viranet-${{ steps.ver.outputs.name }}-windows artifact." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } elseif ("${{ steps.upload.outcome }}" -ne "") {
+            "The setup was built, but the artifact upload failed (often the account Actions storage quota). Re-run later." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
-          @"
-          The Windows client was built, but GitHub refused the artifact upload because the account Actions artifact storage quota is already full. This repository has no stored artifacts of its own. Free space in other repositories, or wait for GitHub to recalculate usage (about 6–12 hours), then re-run this workflow.
-          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-      - name: Attach zip to the existing v0.7.0 release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+
+      # Artifact storage is shared by the whole account and is sometimes full. Then the output goes to a
+      # temporary branch instead, the setup encrypted with the signing password (it carries config.json).
+      # Delete the ci-out/* branch after downloading.
+      - name: Fallback when artifact storage is full
+        if: steps.upload.outcome == 'failure' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: pwsh
+        env:
+          SIGN_PASSWORD: ${{ secrets.VIRANET_WIN_SIGN_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if (-not $env:SIGN_PASSWORD) { throw "no password secret to encrypt with" }
+          $ver = "${{ steps.ver.outputs.name }}"
+          $branch = "ci-out/windows-$ver-${{ github.run_id }}"
+          $work = Join-Path $env:RUNNER_TEMP "ci-out"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $openssl = (Get-Command openssl -ErrorAction SilentlyContinue).Source
+          if (-not $openssl) { $openssl = "C:\Program Files\Git\usr\bin\openssl.exe" }
+          & $openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:SIGN_PASSWORD -in "windows/artifacts/out/viranet-$ver-windows.exe" -out "$work/viranet-$ver-windows.exe.enc"
+          if ($LASTEXITCODE -ne 0) { throw "encrypt failed" }
+          Copy-Item windows/artifacts/out/SHA256SUMS-windows $work/
+          Get-ChildItem windows/artifacts/out -Filter *.png | Copy-Item -Destination $work
+          Push-Location $work
+          git init -q -b $branch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "CI output of run ${{ github.run_id }} (temporary, delete after download)"
+          git push -q "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git" "HEAD:refs/heads/$branch"
+          if ($LASTEXITCODE -ne 0) { throw "push failed" }
+          Pop-Location
+          "Artifact storage full: output pushed to branch $branch (setup encrypted). Delete the branch after download." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      # Only by hand, after the owner approves a release: Actions → Windows client → Run workflow → tag.
+      - name: Attach the setup to an existing release
+        if: github.event_name == 'workflow_dispatch' && inputs.attach_to_release != '' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.attach_to_release }}
         shell: pwsh
         run: |
-          $zip = "windows/artifacts/viranet-0.7.0-windows.zip"
-          if (-not (Test-Path $zip)) { throw "Windows zip is missing" }
-          $names = @(gh api "repos/${{ github.repository }}/releases/tags/v0.7.0" --jq ".assets[].name")
-          foreach ($keep in @("viranet-0.7.0.apk", "viranet-template.apk", "SHA256SUMS")) {
-            if ($names -notcontains $keep) { throw "Release v0.7.0 is missing $keep; refusing to upload" }
-          }
-          if ($names -contains "viranet-0.7.0-windows.zip") {
-            "viranet-0.7.0-windows.zip is already on v0.7.0. Android assets were not changed." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            exit 0
-          }
-          gh release upload v0.7.0 $zip --repo "${{ github.repository }}"
-          "Added viranet-0.7.0-windows.zip to https://github.com/${{ github.repository }}/releases/tag/v0.7.0" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $ver = "${{ steps.ver.outputs.name }}"
+          $setup = "windows/artifacts/out/viranet-$ver-windows.exe"
+          if ("${{ steps.cert.outputs.enabled }}" -ne "true") { throw "Refusing to attach an unsigned setup" }
+          gh release view $env:TAG --repo "${{ github.repository }}" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Release $env:TAG does not exist" }
+          gh release upload $env:TAG $setup --repo "${{ github.repository }}"
+          "Attached viranet-$ver-windows.exe to $env:TAG. Add the line from SHA256SUMS-windows to the release SHA256SUMS." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
