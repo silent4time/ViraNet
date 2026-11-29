@@ -60,35 +60,56 @@ public static class ExitLookup
         return ExitPlace.Parse(text);
     }
 
+    /// <summary>Gap between starting one service and the next within a round (the first answer wins).</summary>
+    const int Stagger = 1500;
+
     /// <summary>
-    /// Tries the services in order, round after round, until one answers or <paramref name="wanted"/> turns false.
-    /// Every failure is reported through <paramref name="log"/> (service, error type, message) so the connection log
-    /// shows why a PC cannot see its exit.
+    /// Asks the services one after another, each started <see cref="Stagger"/> ms after the previous without
+    /// waiting for it, and takes the first good answer. A service that hangs (ipwho.is did not connect from some
+    /// tunnel exits within 5 s) then costs 1.5 s, not its whole timeout. Rounds repeat with growing pauses until an
+    /// answer comes or <paramref name="wanted"/> turns false. Every failure goes to <paramref name="log"/> (service,
+    /// error type, message), so the connection log shows why a PC cannot see its exit.
     /// </summary>
     public static async Task<ExitPlace.Place?> FindAsync(Func<bool> wanted, Action<string> log, CancellationToken ct, int maxRounds = int.MaxValue)
     {
         for (var round = 0; round < maxRounds; round++)
         {
-            var pause = Pauses[Math.Min(round, Pauses.Length - 1)];
-            if (round >= Pauses.Length) pause = 20000;
+            var pause = round >= Pauses.Length ? 20000 : Pauses[round];
             if (pause > 0) await Task.Delay(pause, ct);
-            foreach (var ep in Endpoints)
+            if (!wanted() || ct.IsCancellationRequested) return null;
+            using var roundCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var pending = Endpoints.Select((ep, i) => Attempt(ep, i * Stagger, round + 1, wanted, roundCts.Token)).ToList();
+            while (pending.Count > 0)
             {
-                if (!wanted() || ct.IsCancellationRequested) return null;
-                try
+                var done = await Task.WhenAny(pending);
+                pending.Remove(done);
+                var (name, place, error) = await done;
+                if (place is { } p)
                 {
-                    var place = await OnceAsync(ep, ct);
-                    log("exit lookup: " + ep.Name + " ok (try " + (round + 1) + ")");
-                    return place;
+                    log("exit lookup: " + name + " ok (try " + (round + 1) + ")");
+                    roundCts.Cancel();
+                    return p;
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
-                catch (Exception ex)
-                {
-                    var inner = ex.InnerException == null ? "" : " / " + ex.InnerException.GetType().Name + ": " + ex.InnerException.Message;
-                    log("exit lookup: " + ep.Name + " failed (try " + (round + 1) + ") " + ex.GetType().Name + ": " + ex.Message + inner);
-                }
+                if (error != null) log("exit lookup: " + name + " failed (try " + (round + 1) + ") " + error);
             }
         }
         return null;
+    }
+
+    static async Task<(string Name, ExitPlace.Place? Place, string? Error)> Attempt(
+        (string Name, string Url) ep, int delayMs, int round, Func<bool> wanted, CancellationToken ct)
+    {
+        try
+        {
+            if (delayMs > 0) await Task.Delay(delayMs, ct);
+            if (!wanted()) return (ep.Name, null, null);
+            return (ep.Name, await OnceAsync(ep, ct), null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return (ep.Name, null, null); }
+        catch (Exception ex)
+        {
+            var inner = ex.InnerException == null ? "" : " / " + ex.InnerException.GetType().Name + ": " + ex.InnerException.Message;
+            return (ep.Name, null, ex.GetType().Name + ": " + ex.Message + inner);
+        }
     }
 }

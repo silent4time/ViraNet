@@ -44,11 +44,13 @@ public static class TunnelHost
             // packet-filter cleanup runs next to it, not before it.
             var old = session;
             session = null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var stopping = old == null ? Task.CompletedTask : Task.Run(() => old.Stop());
             TunnelRoutes.Remove(trace);
             split?.Dispose();
             split = null;
             stopping.Wait();
+            if (old != null) trace("tunnel closed in " + clock.ElapsedMilliseconds + " ms (OpenVPN stopped, routes and filter removed)");
         }
         try
         {
