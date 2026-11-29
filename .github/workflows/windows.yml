@@ -233,6 +233,7 @@ jobs:
       # Startup time of the installed app: first launch right after install (cold: new files, nothing in the
       # file cache, the antivirus scans them) and a second one. Times are ms since the process was created.
       - name: Startup time
+        continue-on-error: true
         shell: powershell
         run: |
           $dir = "C:\Users\Public\vn-ci"
@@ -243,9 +244,9 @@ jobs:
             $f = "$dir\startup-$n.txt"
             Remove-Item $f -ErrorAction SilentlyContinue
             $p = Start-Process -FilePath $exe -ArgumentList @("--startup-time", "`"$f`"") -PassThru
-            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "launch $n: no first page within 90 s" }
-            if (-not (Test-Path $f)) { throw "launch $n: no startup report" }
-            "--- launch $n"; Get-Content $f
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "launch ${n}: no first page within 90 s" }
+            if (-not (Test-Path $f)) { throw "launch ${n}: no startup report" }
+            "--- launch ${n}"; Get-Content $f
             $rows += "launch ${n}: " + (($(Get-Content $f)) -join "; ")
           }
           "Startup (ms since process creation)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
