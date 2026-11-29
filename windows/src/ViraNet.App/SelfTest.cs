@@ -55,52 +55,80 @@ public static class SelfTest
             var picks = rows.Take(2).ToList();
             var ok = 0;
             var seq = 0;
-            foreach (var row in picks)
+            // Switch path: first server, second server, back to the first. The window does the same on a server
+            // change: a new connect command over the same pipe, no disconnect first from the user's side.
+            var order = picks.Count >= 2 ? new List<ServerRow> { picks[0], picks[1], picks[0] } : picks;
+            var hop = 0;
+            string? lastExitIp = null;
+            foreach (var row in order)
             {
-                seq++;
+                hop++;
                 var built = ProfileBuilder.Build(OvpnMerge.Merge(row.Profiles) ?? row.Profiles[0], SplitMode.All);
-                Say("server " + row.Id + " → " + string.Join(", ", built.Remotes));
-                client.Send(new TunnelCommand
-                {
-                    Cmd = "connect", Seq = seq, Profile = built.Text, User = LoginLogic.NormalizeUser(user), Pass = LoginLogic.NormalizePass(pass),
-                    KeyPass = config.KeyPassphrase, Mode = "all", SelfExe = Environment.ProcessPath ?? ""
-                });
-                if (seq == 1) Say("identity: " + ServiceClient.LastIdentity);
-                var deadline = DateTime.UtcNow.AddSeconds(75);
+                Say("hop " + hop + ": server " + row.Id + " → " + string.Join(", ", built.Remotes));
+                var hopStart = DateTime.UtcNow;
+                var inUse = 0;
+                var transport = 0;
                 var connected = false;
-                while (DateTime.UtcNow < deadline && !connected)
+                if (hop > 1) client.Send(new TunnelCommand { Cmd = "disconnect", Seq = seq }); // as the window: disconnect, then connect
+                while (!connected)
                 {
-                    if (!events.TryTake(out var ev, 15000)) { Say("  (no event for 15 s)"); continue; }
-                    if (ev.Seq != 0 && ev.Seq != seq) continue;
-                    var text = ev.Ev switch
+                    seq++;
+                    client.Send(new TunnelCommand
                     {
-                        "log" or "note" => ev.Line,
-                        "state" => "STATE " + ev.State + " " + ev.Detail,
-                        "error" => "ERROR " + ev.Kind + " " + ev.Message,
-                        "bytes" => null,
-                        _ => ev.Ev
-                    };
-                    if (text != null) Say("  " + Clean(text));
-                    // The window classifies every log line the same way (ConnectText.Classify) and tears the tunnel
-                    // down on a hit. Mirror that here, otherwise a status line that merely sounds like an error
-                    // passes CI and breaks on a real PC.
-                    if (ev.Ev == "log" && !string.IsNullOrWhiteSpace(ev.Line) && ConnectText.Classify(ev.Line) is { } kind)
+                        Cmd = "connect", Seq = seq, Profile = built.Text, User = LoginLogic.NormalizeUser(user), Pass = LoginLogic.NormalizePass(pass),
+                        KeyPass = config.KeyPassphrase, Mode = "all", SelfExe = Environment.ProcessPath ?? ""
+                    });
+                    if (seq == 1) Say("identity: " + ServiceClient.LastIdentity);
+                    var deadline = DateTime.UtcNow.AddSeconds(75);
+                    FailKind? failed = null;
+                    var online = false;
+                    while (DateTime.UtcNow < deadline && !connected && failed == null)
                     {
-                        Say("  APP WOULD FAIL (" + kind + ") and disconnect because of this log line: " + Clean(ev.Line));
+                        if (!events.TryTake(out var ev, 15000)) { Say("  (no event for 15 s)"); continue; }
+                        if (ev.Seq != 0 && ev.Seq != seq) continue;
+                        var text = ev.Ev switch
+                        {
+                            "log" or "note" => ev.Line,
+                            "state" => "STATE " + ev.State + " " + ev.Detail,
+                            "error" => "ERROR " + ev.Kind + " " + ev.Message,
+                            "bytes" => null,
+                            _ => ev.Ev
+                        };
+                        if (text != null) Say("  " + Clean(text));
+                        // The window classifies every log line the same way (ConnectText.Classify) and tears the tunnel
+                        // down on a hit. Mirror that here, otherwise a status line that merely sounds like an error
+                        // passes CI and breaks on a real PC.
+                        if (ev.Ev == "log" && !string.IsNullOrWhiteSpace(ev.Line) && ConnectText.Classify(ev.Line) is { } kind)
+                        {
+                            failed = ConnectText.RefineAuth(kind, true, false, false);
+                            Say("  APP WOULD FAIL (" + failed + ") and disconnect because of this log line: " + Clean(ev.Line));
+                            try { client.Send(new TunnelCommand { Cmd = "disconnect", Seq = seq }); } catch (Exception) { }
+                            break;
+                        }
+                        if (ev.Ev == "state" && ev.State == "CONNECTED") connected = true;
+                        if (ev.Ev is "error" or "closed" || (ev.Ev == "state" && ev.State == "EXITING")) { failed ??= FailKind.Exited; break; }
+                    }
+                    if (connected) break;
+                    if (failed is { } f && Reconnect.IsInUse(f) && hop > 1 && DateTime.UtcNow - hopStart < Reconnect.Window)
+                    {
+                        inUse++;
+                        Say("  server still counts the previous session (" + f + "); the window waits " + (int)Reconnect.Pause.TotalSeconds + " s and tries again (retry " + inUse + ", " + (int)(DateTime.UtcNow - hopStart).TotalSeconds + " s since the switch)");
+                        Thread.Sleep(Reconnect.Pause);
+                        continue;
+                    }
+                    if (failed is FailKind.Unreachable or FailKind.Exited or FailKind.Timeout && transport < 2 && DateTime.UtcNow - hopStart < TimeSpan.FromSeconds(150))
+                    {
+                        transport++;
+                        Say("  the GitHub runner could not reach this server (" + failed + "); trying again (" + transport + "/2). Not a client problem.");
                         try { client.Send(new TunnelCommand { Cmd = "disconnect", Seq = seq }); } catch (Exception) { }
-                        break;
+                        Thread.Sleep(3000);
+                        continue;
                     }
-                    if (ev.Ev == "state" && ev.State == "CONNECTED") connected = true;
-                    if (ev.Ev == "log" && (ev.Line ?? "").Contains("Verification Failed", StringComparison.Ordinal))
-                    {
-                        Say("  the server refused the account (auth-failure: wrong password, expired, or another device already connected)");
-                        break;
-                    }
-                    if (ev.Ev is "error" or "closed" || (ev.Ev == "state" && ev.State == "EXITING")) break;
+                    break;
                 }
                 if (!connected)
                 {
-                    Say("server " + row.Id + ": NOT connected");
+                    Say("hop " + hop + ": server " + row.Id + ": NOT connected");
                     try
                     {
                         var svc = Path.Combine(AppPaths.ProgramData, "logs", "service.log");
@@ -110,16 +138,41 @@ public static class SelfTest
                     catch (Exception ex) { Say("  service.log unreadable: " + ex.Message); }
                     continue;
                 }
+                var took = (DateTime.UtcNow - hopStart).TotalSeconds;
+                Say("hop " + hop + ": CONNECTED " + took.ToString("0.0") + " s after the connect command" + (hop > 1 ? " (switch; in-use retries: " + inUse + ")" : ""));
+                // Exit place, with the same code the window runs. The routes of the tunnel come a moment after CONNECTED.
+                var onlineSeen = false;
+                var waitUntil = DateTime.UtcNow.AddSeconds(10);
+                while (!onlineSeen && DateTime.UtcNow < waitUntil)
+                {
+                    if (!events.TryTake(out var ev2, 1000)) continue;
+                    if (ev2.Seq != 0 && ev2.Seq != seq) continue;
+                    if (ev2.Ev == "online") onlineSeen = true;
+                }
+                Say("  service reported the tunnel routes: " + (onlineSeen ? "yes" : "no (the window starts the lookup after 6 s anyway)"));
+                var lookupStart = DateTime.UtcNow;
+                var place = ExitLookup.FindAsync(() => true, t => Say("  " + t), CancellationToken.None, 6).GetAwaiter().GetResult();
+                var flag = false;
+                if (place is { } pl)
+                {
+                    try { flag = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Flags/" + pl.Country.ToLowerInvariant() + ".png", UriKind.Absolute)) != null; } catch (Exception) { }
+                    Say("  exit place after " + (DateTime.UtcNow - lookupStart).TotalSeconds.ToString("0.0") + " s: country " + pl.Country + ", city " + (pl.City.Length == 0 ? "(none)" : pl.City) + ", flag picture " + (flag ? "present" : "MISSING") + (lastExitIp != null && lastExitIp != pl.Ip ? ", address differs from the previous server" : ""));
+                }
+                else Say("  exit place: NOT found");
                 string? after = null;
                 for (var i = 0; i < 4 && (after == null || after == before); i++)
                 {
-                    Thread.Sleep(3000);
+                    if (i > 0) Thread.Sleep(3000);
                     after = PublicIp();
                 }
                 var moved = after != null && before != null && after != before;
-                Say("server " + row.Id + ": CONNECTED; public IP " + (after == null ? "unreadable" : moved ? "changed (traffic goes through the tunnel)" : "unchanged"));
-                if (moved) ok++;
+                var same = place is { } p2 && after != null && p2.Ip == after;
+                Say("hop " + hop + ": server " + row.Id + ": public IP " + (after == null ? "unreadable" : moved ? "changed (traffic goes through the tunnel)" : "unchanged") +
+                    "; exit lookup address " + (place == null ? "none" : same ? "matches it" : "DIFFERS from it"));
+                if (place is { } p3) lastExitIp = p3.Ip;
+                if (moved && place is { } pp && same && pp.Country.Length == 2 && flag) ok++;
             }
+            picks = order;
             client.Send(new TunnelCommand { Cmd = "disconnect", Seq = ++seq });
             Thread.Sleep(2000);
             var back = PublicIp();

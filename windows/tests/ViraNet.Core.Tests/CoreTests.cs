@@ -457,11 +457,11 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":706,"version_name":"0.7.6","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":707,"version_name":"0.7.7","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(706, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("706", "705"), AppVersion.Code));
+        Assert.Equal(707, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("707", "706"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
@@ -742,9 +742,9 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // Windows-only 0.7.5 on top of the Android 0.7.0 feature level.
-        Assert.Equal(705, AppVersion.Code);
-        Assert.Equal("0.7.5", AppVersion.Name);
+        // Windows-only 0.7.6 on top of the Android 0.7.0 feature level.
+        Assert.Equal(706, AppVersion.Code);
+        Assert.Equal("0.7.6", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
@@ -830,4 +830,52 @@ public class ProfileGuardTests
     {
         Assert.NotNull(ProfileGuard.Problem("client\nremote a 1\n" + line + "\n"));
     }
+}
+
+public class ExitReplyTests
+{
+    [Theory]
+    [InlineData("""{"ip":"203.0.113.8","country_code":"DE","city":"Frankfurt"}""", "203.0.113.8", "DE", "Frankfurt")]            // ipwho.is, geojs, ip.sb
+    [InlineData("""{"ip":"203.0.113.8","country_code":"NL","city":"Amsterdam","error":false}""", "203.0.113.8", "NL", "Amsterdam")]
+    [InlineData("""{"query":"203.0.113.8","countryCode":"FR","city":"Paris"}""", "203.0.113.8", "FR", "Paris")]                    // ip-api style
+    [InlineData("""{"ip":"203.0.113.8","country":"TR","city":"Istanbul","region":"x"}""", "203.0.113.8", "TR", "Istanbul")]     // ipinfo.io
+    [InlineData("""{"ip":"203.0.113.8","country_iso":"GB","city":"London"}""", "203.0.113.8", "GB", "London")]                    // ifconfig.co
+    [InlineData("""{"ip":"203.0.113.8","country":"FI"}""", "203.0.113.8", "FI", "")]                                               // country.is
+    public void Every_service_reply_shape_gives_ip_country_and_city(string json, string ip, string cc, string city)
+    {
+        var p = ExitPlace.Parse(json);
+        Assert.Equal((ip, cc, city), (p.Ip, p.Country, p.City));
+    }
+
+    [Fact]
+    public void A_full_country_name_is_not_taken_for_a_code() =>
+        Assert.Equal("", ExitPlace.Parse("""{"ip":"203.0.113.8","country":"Germany","city":"Berlin"}""").Country);
+
+    [Theory]
+    [InlineData("""{"error":true,"reason":"RateLimited"}""")]
+    [InlineData("""{"ip":"not-an-ip","country_code":"DE"}""")]
+    [InlineData("[]")]
+    public void Bad_replies_are_rejected(string json) =>
+        Assert.Throws<InvalidDataException>(() => ExitPlace.Parse(json));
+}
+
+public class ReconnectTests
+{
+    static readonly DateTime T = new(2026, 11, 29, 8, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Retries_when_the_old_session_just_ended() =>
+        Assert.True(Reconnect.ShouldRetry(FailKind.Concurrent, T, T, T.AddSeconds(10)));
+
+    [Fact]
+    public void Does_not_retry_on_a_first_connect_or_other_failures()
+    {
+        Assert.False(Reconnect.ShouldRetry(FailKind.Concurrent, default, T, T.AddSeconds(1)));
+        Assert.False(Reconnect.ShouldRetry(FailKind.Auth, T, T, T.AddSeconds(1)));
+        Assert.False(Reconnect.ShouldRetry(FailKind.Expired, T, T, T.AddSeconds(1)));
+    }
+
+    [Fact]
+    public void Gives_up_after_the_window() =>
+        Assert.False(Reconnect.ShouldRetry(FailKind.Rejected, T.AddSeconds(150), T, T.AddSeconds(151)));
 }

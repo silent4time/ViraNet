@@ -278,7 +278,7 @@ public sealed class OpenVpnSession : IDisposable
         catch (IOException) { }
         try
         {
-            if (_process is { HasExited: false } && !_process.WaitForExit(4000))
+            if (_process is { HasExited: false } && !_process.WaitForExit(3000))
                 _process.Kill(true);
         }
         catch (Exception) { }

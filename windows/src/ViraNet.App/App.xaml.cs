@@ -7,6 +7,8 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        StartupClock.Mark("OnStartup");
+        if (e.Args.Length >= 2 && e.Args[0] == "--startup-time") StartupClock.ReportFile = e.Args[1];
         if (e.Args.Length >= 1 && e.Args[0] == "--service")
         {
             // Started by the service control manager (LocalSystem). No window.

@@ -13,11 +13,12 @@ public partial class MainWindow : Window
     readonly Mutex _mutex;
     readonly bool _mutexOwned;
     readonly bool _preview;
-    readonly AppConfig _config;
-    readonly SettingsStore _settings;
-    readonly IReadOnlyDictionary<string, IReadOnlyList<ServerRow>> _packs;
-    readonly TrayHost _tray;
-    readonly DispatcherTimer _timer;
+    // Built in Init(): the window is on screen first, then settings, packs and the tray icon are loaded.
+    AppConfig _config = null!;
+    SettingsStore _settings = null!;
+    IReadOnlyDictionary<string, IReadOnlyList<ServerRow>> _packs = null!;
+    TrayHost _tray = null!;
+    DispatcherTimer _timer = null!;
     readonly string _self;
     readonly List<string> _log = new();
     readonly ServiceClient _service = new();
@@ -31,7 +32,18 @@ public partial class MainWindow : Window
     FailKind? _fail;
     string? _detail;
     string? _tunnelIp;
+    /// <summary>"city  ·  address" of the tunnel's exit, and its country code (drawn as a flag picture:
+    /// Windows has no flag emoji).</summary>
     string? _exitLine;
+    string? _exitCc;
+    Image? _exitFlag;
+    CancellationTokenSource? _exitCts;
+    TaskCompletionSource? _exitGo;
+    DateTime _lastSessionEnd;
+    DateTime _firstTry;
+    int _tries;
+    bool _retryChain;
+    string? _retryNote;
     long _bytesIn, _bytesOut, _prevIn = -1, _prevOut = -1;
     DateTime _prevAt;
     double _rateIn, _rateOut;
@@ -98,6 +110,33 @@ public partial class MainWindow : Window
         }
         catch (Exception) { }
         _self = Environment.ProcessPath ?? "";
+        StartupClock.Mark("window constructed");
+        if (preview)
+        {
+            Init();
+        }
+        else
+        {
+            // First frame first: a plain branded placeholder is painted before anything is read from disk.
+            Root.Children.Add(new TextBlock
+            {
+                Text = "viranet", FontSize = 34, FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x1B, 0x4D, 0x8F)),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                FlowDirection = FlowDirection.LeftToRight
+            });
+            ContentRendered += (_, _) =>
+            {
+                StartupClock.Mark("first frame shown");
+                if (_mutexOwned) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { Init(); Boot(); StartupClock.Mark("first page built"); StartupClock.Finish(); });
+            };
+        }
+        Closing += OnClosing;
+    }
+
+    void Init()
+    {
+        var preview = _preview;
         _config = preview ? new AppConfig("https://preview.invalid", "viranet", "auto", "") : AppConfig.Load(AppPaths.MachineConfig, AppPaths.BesideConfig);
         _settings = preview ? new SettingsStore() : SettingsStore.Load();
         _packs = Servers.LoadPacks(AppPaths.ServerDir());
@@ -111,8 +150,7 @@ public partial class MainWindow : Window
         _timer.Tick += (_, _) => PaintRates();
         if (!preview) _timer.Start();
         Title = _config.AppName;
-        Loaded += (_, _) => { if (_mutexOwned) Boot(); };
-        Closing += OnClosing;
+        StartupClock.Mark("settings, packs and tray ready");
     }
 
     void Boot()
@@ -172,7 +210,7 @@ public partial class MainWindow : Window
         {
             if (_phase is "connecting" or "connected") _service.Disconnect(_generation);
             _service.Dispose();
-            _tray.Dispose();
+            _tray?.Dispose();
             if (_mutexOwned)
             {
                 try { _mutex.ReleaseMutex(); } catch (ApplicationException) { }
@@ -182,7 +220,7 @@ public partial class MainWindow : Window
         e.Cancel = true;
         Hide();
         if (_preview) return;
-        if (!_settings.TrayHintShown)
+        if (_settings != null && !_settings.TrayHintShown)
         {
             _tray.Balloon("viranet", "برنامه در سینی کنار ساعت مانده است.");
             _settings.TrayHintShown = true;
@@ -1173,9 +1211,15 @@ public partial class MainWindow : Window
                     stats.Children.Add(UiKit.Gap(4));
                     _exitBlock = UiKit.Text(_exitLine ?? "در حال پیدا کردن شهر…", u.NameFont, _exitLine != null, UiKit.Ink);
                     _exitBlock.FlowDirection = FlowDirection.LeftToRight;
-                    _exitBlock.Margin = new Thickness(4, 0, 4, 0);
-                    _exitBlock.TextAlignment = TextAlignment.Right;
-                    stats.Children.Add(_exitBlock);
+                    _exitBlock.Margin = new Thickness(6, 0, 4, 0);
+                    _exitBlock.VerticalAlignment = VerticalAlignment.Center;
+                    _exitFlag = new Image { Height = 16, Width = 24, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
+                    RenderOptions.SetBitmapScalingMode(_exitFlag, BitmapScalingMode.HighQuality);
+                    ShowFlag();
+                    var exitRow = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.LeftToRight, HorizontalAlignment = HorizontalAlignment.Right };
+                    exitRow.Children.Add(_exitFlag);
+                    exitRow.Children.Add(_exitBlock);
+                    stats.Children.Add(exitRow);
                 }
                 col.Children.Add(UiKit.CardBox(stats, u.CardRadius, u.CardPad));
             }
@@ -2040,7 +2084,9 @@ public partial class MainWindow : Window
         var generation = ++_generation;
         _fail = null;
         _detail = null;
-        _exitLine = null;
+        EndExit();
+        if (!_retryChain) { _firstTry = DateTime.UtcNow; _tries = 0; _retryNote = null; }
+        _retryChain = false;
         _bytesIn = _bytesOut = 0;
         _prevIn = -1;
         _settings.LastServerId = row.Id;
@@ -2107,13 +2153,23 @@ public partial class MainWindow : Window
             AddLog(ev.Line);
             _detail = ev.Line;
             var kind = ConnectText.Classify(ev.Line);
-            if (kind != null && _phase == "connecting")
+            if (kind != null && _phase == "connecting" && !_userStop)
             {
                 var hints = LoginLogic.ReadHints(_account);
                 var refined = ConnectText.RefineAuth(kind.Value, true, hints.Expired, hints.Inactive);
+                if (Reconnect.ShouldRetry(refined, _lastSessionEnd, _firstTry, DateTime.UtcNow))
+                {
+                    StartRetry();
+                    return;
+                }
                 DropTunnel();
                 Fail(refined, ev.Line);
             }
+            return;
+        }
+        if (ev.Ev == "online")
+        {
+            if (_phase == "connected") BeginExit(true);
             return;
         }
         if (ev.Ev == "closed")
@@ -2135,16 +2191,20 @@ public partial class MainWindow : Window
         }
         if (ev.Ev == "state")
         {
-            if (_statusLine != null && _phase == "connecting") _statusLine.Text = ConnectText.Progress(ev.State);
+            if (_statusLine != null && _phase == "connecting") _statusLine.Text = _retryNote ?? ConnectText.Progress(ev.State);
             var ip = Fmt.TunnelFromState(ev.State, ev.Detail);
             if (ip != null) _tunnelIp = ip;
             if (ev.State.Equals("CONNECTED", StringComparison.OrdinalIgnoreCase))
             {
                 _phase = "connected";
+                _retryNote = null;
+                _tries = 0;
                 _tray.Status("متصل");
                 _tray.Balloon("viranet", "متصل");
                 ShowHome();
-                _ = LoadExitAsync();
+                // The tunnel's routes are installed right after CONNECTED. The service says "online" when they are in;
+                // if that message never comes, the lookup starts after a few seconds anyway.
+                BeginExit(false);
             }
             else if (ev.State.Equals("EXITING", StringComparison.OrdinalIgnoreCase) && !_userStop && _phase is "connecting" or "connected")
             {
@@ -2160,30 +2220,110 @@ public partial class MainWindow : Window
         }
     }
 
-    async Task LoadExitAsync()
+    /// <summary>Starts the exit lookup of the current connection (once). <paramref name="routesUp"/>: skip the grace wait.</summary>
+    void BeginExit(bool routesUp)
     {
-        try
+        if (_exitCts != null)
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "viranet");
-            var json = await http.GetStringAsync("https://ipwho.is/");
-            _exitLine = ExitPlace.Line(json);
+            if (routesUp) _exitGo?.TrySetResult();
+            return;
         }
-        catch
+        var cts = _exitCts = new CancellationTokenSource();
+        var go = _exitGo = new TaskCompletionSource();
+        if (routesUp) go.TrySetResult();
+        var generation = _generation;
+        bool Wanted() => generation == _generation && _phase == "connected" && !cts.IsCancellationRequested;
+        _ = Task.Run(async () =>
         {
             try
             {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-                var json = await http.GetStringAsync("https://ipapi.co/json/");
-                _exitLine = ExitPlace.Line(json);
+                _ = Task.Delay(25000, cts.Token).ContinueWith(t => Dispatcher.BeginInvoke(() =>
+                {
+                    if (!t.IsCanceled && Wanted() && _exitLine == null && _exitBlock != null)
+                        _exitBlock.Text = "مکان مشخص نشد؛ تلاش ادامه دارد…";
+                }));
+                await Task.WhenAny(go.Task, Task.Delay(6000, cts.Token));
+                var place = await ExitLookup.FindAsync(Wanted,
+                    text => Dispatcher.BeginInvoke(() => { if (Wanted()) AddLog(text); }), cts.Token);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!Wanted()) return;
+                    if (place is { } p)
+                    {
+                        _exitCc = p.Country;
+                        _exitLine = string.Join("  ·  ", new[] { string.IsNullOrWhiteSpace(p.City) ? null : p.City, p.Ip }.Where(x => !string.IsNullOrEmpty(x)));
+                    }
+                    ShowExit();
+                });
             }
-            catch { _exitLine = "مکان مشخص نشد"; }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Dispatcher.BeginInvoke(() => AddLog("exit lookup: " + ex.GetType().Name + ": " + ex.Message)); }
+        });
+    }
+
+    void EndExit()
+    {
+        _exitCts?.Cancel();
+        _exitCts = null;
+        _exitGo = null;
+        _exitLine = null;
+        _exitCc = null;
+    }
+
+    void ShowExit()
+    {
+        if (_exitBlock != null)
+        {
+            _exitBlock.Text = _exitLine ?? "مکان مشخص نشد";
+            _exitBlock.FontWeight = FontWeights.Bold;
         }
-        if (_phase == "connected" && _exitBlock != null) _exitBlock.Text = _exitLine;
+        ShowFlag();
+    }
+
+    void ShowFlag()
+    {
+        if (_exitFlag == null) return;
+        _exitFlag.Source = null;
+        _exitFlag.Visibility = Visibility.Collapsed;
+        if (string.IsNullOrEmpty(_exitCc) || _exitCc.Length != 2) return;
+        try
+        {
+            var img = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/Flags/" + _exitCc.ToLowerInvariant() + ".png", UriKind.Absolute));
+            _exitFlag.Source = img;
+            _exitFlag.Visibility = Visibility.Visible;
+        }
+        catch (Exception)
+        {
+            // No picture for this code: show the two letters instead.
+            if (_exitBlock != null && _exitLine != null && !_exitLine.StartsWith(_exitCc, StringComparison.OrdinalIgnoreCase))
+                _exitBlock.Text = _exitCc.ToUpperInvariant() + "  " + _exitLine;
+        }
+    }
+
+    /// <summary>The server still counts the session we just closed: wait a little and connect again by ourselves.</summary>
+    void StartRetry()
+    {
+        DropTunnel();
+        _tries++;
+        _retryNote = Reconnect.Note(_tries, DateTime.UtcNow - _firstTry);
+        AddLog(_retryNote);
+        if (_statusLine != null) _statusLine.Text = _retryNote;
+        var generation = _generation;
+        var timer = new DispatcherTimer { Interval = Reconnect.Pause };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_phase != "connecting" || generation != _generation) return;
+            _retryChain = true;
+            Connect();
+        };
+        timer.Start();
     }
 
     void DropTunnel()
     {
+        _lastSessionEnd = DateTime.UtcNow;
+        EndExit();
         _userStop = true;
         Post(new TunnelCommand { Cmd = "disconnect", Seq = _generation });
     }
@@ -2193,14 +2333,17 @@ public partial class MainWindow : Window
         _phase = "stopping";
         DropTunnel();
         _phase = "idle";
+        _retryNote = null;
+        _retryChain = false;
         _tunnelIp = null;
-        _exitLine = null;
         _tray.Status("قطع");
         if (_user != null) ShowHome();
     }
 
     void Fail(FailKind kind, string? detail)
     {
+        EndExit();
+        _retryNote = null;
         _phase = "failed";
         _fail = kind;
         _detail = detail;
@@ -2241,7 +2384,7 @@ public partial class MainWindow : Window
     string StatusText() => _phase switch
     {
         "connected" => "متصل",
-        "connecting" => "در حال اتصال…",
+        "connecting" => _retryNote ?? "در حال اتصال…",
         "stopping" => "در حال بستن تونل…",
         "failed" => "اتصال ناموفق",
         _ => "برای اتصال، دکمه را بزنید."
@@ -2287,7 +2430,8 @@ public partial class MainWindow : Window
         Snap(Path.Combine(folder, "2-home.png"));
         _phase = "connected";
         _tunnelIp = "10.8.0.6";
-        _exitLine = (Fmt.Flag("DE") ?? "") + "  Frankfurt am Main  ·  185.0.0.10";
+        _exitCc = "DE";
+        _exitLine = "Frankfurt am Main  ·  185.0.0.10";
         _bytesIn = 48L * 1024 * 1024 + 300_000;
         _bytesOut = 6L * 1024 * 1024;
         _rateIn = 1.6 * 1024 * 1024;

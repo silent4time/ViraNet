@@ -39,11 +39,16 @@ public static class TunnelHost
         WinDivertSplit? split = null;
         void StopAll()
         {
+            // The old OpenVPN process must close its connection to the server as early as possible (the server
+            // frees the account when it sees the connection close), so it is stopped first and the route and
+            // packet-filter cleanup runs next to it, not before it.
+            var old = session;
+            session = null;
+            var stopping = old == null ? Task.CompletedTask : Task.Run(() => old.Stop());
             TunnelRoutes.Remove(trace);
             split?.Dispose();
             split = null;
-            session?.Stop();
-            session = null;
+            stopping.Wait();
         }
         try
         {
@@ -95,7 +100,11 @@ public static class TunnelHost
                                     var nic = tunnel ?? throw new InvalidOperationException("کارت شبکهٔ ViraNet پیدا نشد");
                                     TunnelRoutes.Add((int)nic.IfIndex, text => E(new TunnelEvent { Ev = "log", Line = text }));
                                 }
-                                if (mode == SplitMode.All) return;
+                                if (mode == SplitMode.All)
+                                {
+                                    E(new TunnelEvent { Ev = "online" });
+                                    return;
+                                }
                                 var phys = physical ?? throw new InvalidOperationException("کارت شبکه برای تقسیم برنامه‌ها پیدا نشد");
                                 var tun = tunnel ?? throw new InvalidOperationException("کارت شبکه برای تقسیم برنامه‌ها پیدا نشد");
                                 IPAddress? server = null;
@@ -108,6 +117,7 @@ public static class TunnelHost
                                 split.Start(mode, new SplitRules.Selection(mode, new HashSet<string>(exes, StringComparer.OrdinalIgnoreCase)),
                                     self, AppPaths.OpenVpnExe, phys, tun, server, serverPort);
                                 E(new TunnelEvent { Ev = "split", Message = "تقسیم برنامه‌ها روشن شد" });
+                                E(new TunnelEvent { Ev = "online" });
                             }
                             catch (Exception ex)
                             {
