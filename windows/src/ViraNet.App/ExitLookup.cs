@@ -24,6 +24,15 @@ public static class ExitLookup
         ("country.is", "https://api.country.is/")
     };
 
+    static IPAddress? TunnelAddress()
+    {
+        try { return NetInfo.Named("ViraNet")?.Address; }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>Set by CI: connections go out unbound (the old behaviour) to compare.</summary>
+    public static bool BindToTunnel { get; set; } = true;
+
     static readonly int[] Pauses = { 0, 1000, 2000, 3000, 5000, 8000, 12000 };
     static readonly Lazy<HttpClient> Http = new(() =>
     {
@@ -38,6 +47,10 @@ public static class ExitLookup
                 var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
                 try
                 {
+                    // Leave through the ViraNet adapter: a socket bound to its address is routed out of that adapter,
+                    // never out of the physical one (which would give the PC's own address, not the tunnel's).
+                    // With no route yet the connect fails at once and the next round tries again.
+                    if (BindToTunnel && TunnelAddress() is { } local) socket.Bind(new IPEndPoint(local, 0));
                     await socket.ConnectAsync(addrs, ctx.DnsEndPoint.Port, ct);
                     return new NetworkStream(socket, true);
                 }

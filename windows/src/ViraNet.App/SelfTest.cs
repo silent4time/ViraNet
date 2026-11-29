@@ -156,9 +156,23 @@ public static class SelfTest
                 if (place is { } pl)
                 {
                     try { flag = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Flags/" + pl.Country.ToLowerInvariant() + ".png", UriKind.Absolute)) != null; } catch (Exception) { }
+                    Say("  exit address equals the runner's own address: " + (before != null && pl.Ip == before) + "; (CI diagnostic)");
                     Say("  exit place after " + (DateTime.UtcNow - lookupStart).TotalSeconds.ToString("0.0") + " s: country " + pl.Country + ", city " + (pl.City.Length == 0 ? "(none)" : pl.City) + ", flag picture " + (flag ? "present" : "MISSING") + (lastExitIp != null && lastExitIp != pl.Ip ? ", address differs from the previous server" : ""));
                 }
                 else Say("  exit place: NOT found");
+                // CI diagnostic: ipwho.is bound to the tunnel adapter and not bound, and what each says about the runner's own address.
+                foreach (var bind in new[] { true, false })
+                {
+                    ExitLookup.BindToTunnel = bind;
+                    try
+                    {
+                        using var cts = new CancellationTokenSource(9000);
+                        var d = ExitLookup.OnceAsync(ExitLookup.Endpoints[0], cts.Token).GetAwaiter().GetResult();
+                        Say("  diagnostic ipwho.is " + (bind ? "bound to tunnel" : "not bound") + ": ok, runner's own address: " + (before != null && d.Ip == before) + ", same as lookup result: " + (place is { } pq && pq.Ip == d.Ip));
+                    }
+                    catch (Exception ex) { Say("  diagnostic ipwho.is " + (bind ? "bound to tunnel" : "not bound") + ": " + ex.GetType().Name + " " + (ex.InnerException?.GetType().Name ?? "")); }
+                    finally { ExitLookup.BindToTunnel = true; }
+                }
                 string? after = null;
                 for (var i = 0; i < 4 && (after == null || after == before); i++)
                 {
