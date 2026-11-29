@@ -79,7 +79,7 @@ jobs:
       # A plain folder, not a single-file bundle: nothing unpacks itself to %TEMP% at run time,
       # which is what antivirus heuristics dislike. The installer below is the one file users get.
       - name: Publish self-contained app
-        run: dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false -o windows/artifacts/publish
+        run: dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false -o windows/artifacts/publish
 
       - name: Download OpenVPN 2.6 and WinDivert
         shell: pwsh
@@ -230,6 +230,29 @@ jobs:
           & sc.exe sdshow ViraNetTunnel
           "Tunnel service after install and upgrade: $($svc.State) as $($svc.StartName), $($svc.StartMode) start" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
+      # Startup time of the installed app: first launch right after install (cold: new files, nothing in the
+      # file cache, the antivirus scans them) and a second one. Times are ms since the process was created.
+      - name: Startup time
+        shell: powershell
+        run: |
+          $dir = "C:\Users\Public\vn-ci"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = Join-Path $env:ProgramFiles "ViraNet\ViraNet.exe"
+          $rows = @()
+          foreach ($n in 1, 2, 3) {
+            $f = "$dir\startup-$n.txt"
+            Remove-Item $f -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe -ArgumentList @("--startup-time", "`"$f`"") -PassThru
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "launch $n: no first page within 90 s" }
+            if (-not (Test-Path $f)) { throw "launch $n: no startup report" }
+            "--- launch $n"; Get-Content $f
+            $rows += "launch ${n}: " + (($(Get-Content $f)) -join "; ")
+          }
+          "Startup (ms since process creation)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $rows | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $first = [int](((Get-Content "$dir\startup-1.txt") | Where-Object { $_ -match "first frame shown" }) -replace "^(\d+) ms.*", '$1')
+          if ($first -gt 8000) { throw "first launch needed $first ms to show the window" }
+
       # The self-signed cert was imported only so signtool verify /pa could see a chain. A user's PC will
       # not have it in any trust store, so drop it before the app talks to the service.
       - name: Remove the signing certificate from the trust stores
@@ -285,7 +308,7 @@ jobs:
           Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match "Wintun|ViraNet" -or $_.Name -match "ViraNet" } | Format-Table Name, InterfaceDescription, Status | Out-String | Write-Host
           $log = Join-Path $env:ProgramData "ViraNet\logs\service.log"
           if (Test-Path $log) { "--- service.log"; Get-Content $log -Tail 40 }
-          if (Test-Path $report) { Select-String -Path $report -Pattern "RESULT|CONNECTED|NOT connected|exception|login|identity|windows account" | ForEach-Object { $_.Line } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append }
+          if (Test-Path $report) { Select-String -Path $report -Pattern "RESULT|CONNECTED|NOT connected|exception|login|identity|windows account|hop |exit place|exit lookup|still counts|routes" | ForEach-Object { $_.Line } | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append }
           if ($code -ne 0) { throw "live connect test (standard user) exit $code" }
 
       - name: Uninstall
