@@ -1,0 +1,165 @@
+"""Local ViraCard-style card-to-card matching for ViraNet.
+
+Port of the core logic from ViraCard-plugin-wp (amount allocation + deposit matching).
+Cards are stored locally. Webhook from ViraPay is verified with HMAC-SHA256.
+"""
+import hashlib, hmac, json, secrets, time
+from typing import Any
+
+from . import db
+
+# ---------------------------------------------------------------------------
+# Amount allocation (unique toman/rial offset so two open orders never share amount)
+# ---------------------------------------------------------------------------
+
+def allocate_amount(base_rial: int, used_rials: list[int], unique: bool,
+                    min_offset: int = 1, max_offset: int = 99, unit: str = "toman") -> dict:
+    if base_rial <= 0:
+        return {"ok": False, "expected": 0, "offset": 0}
+    if not unique:
+        return {"ok": True, "expected": base_rial, "offset": 0}
+
+    scale = 1 if unit == "rial" else 10
+    lo = max(1, min_offset) * scale
+    hi = max(lo, max_offset) * scale
+    used = {int(r) for r in used_rials}
+
+    for _ in range(40):
+        offset = secrets.randbelow(hi - lo + 1) + lo
+        expected = base_rial + offset
+        if expected not in used:
+            return {"ok": True, "expected": expected, "offset": offset}
+
+    for offset in range(lo, hi + 1, scale):
+        expected = base_rial + offset
+        if expected not in used:
+            return {"ok": True, "expected": expected, "offset": offset}
+    return {"ok": False, "expected": 0, "offset": 0}
+
+
+# ---------------------------------------------------------------------------
+# Deposit matching (ported from viracard_match_deposit)
+# ---------------------------------------------------------------------------
+
+def _digits(s: Any) -> str:
+    return "".join(c for c in str(s or "") if c.isdigit())
+
+
+def _last4(s: Any) -> str:
+    d = _digits(s)
+    return d[-4:] if len(d) >= 4 else ""
+
+
+def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, skew: int = 180) -> dict:
+    """Return {status: matched|ambiguous|none, order, orders, reason}."""
+    now = now or time.time()
+    rial = int(deposit.get("rial") or 0)
+    when = int(deposit.get("occurred_at") or deposit.get("received_at") or now)
+    dest = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4"))
+    track = str(deposit.get("tracking") or "").strip()
+
+    found = []
+    for o in orders:
+        if o.get("status") not in ("pending", "review"):
+            continue
+        if int(o.get("amount") or 0) != rial:
+            continue
+        created = float(o.get("created") or 0)
+        if when < created - skew:
+            continue
+        # simple expiry: 30 min after creation if not set
+        expires = float(o.get("expires") or (created + 1800))
+        if when > expires:
+            continue
+        o_last4 = _last4(o.get("card_last4"))
+        if dest and o_last4 and dest != o_last4:
+            continue
+        o_track = str(o.get("tracking") or "").strip()
+        if track and o_track and track != o_track:
+            continue
+        found.append(o)
+
+    if len(found) == 1:
+        return {"status": "matched", "order": found[0], "orders": found, "reason": ""}
+    if len(found) > 1:
+        return {"status": "ambiguous", "order": None, "orders": found,
+                "reason": "چند سفارش با همین مبلغ باز است."}
+    return {"status": "none", "order": None, "orders": [], "reason": ""}
+
+
+# ---------------------------------------------------------------------------
+# Webhook signature (HMAC-SHA256 of "timestamp.id.raw_body")
+# ---------------------------------------------------------------------------
+
+def verify_webhook(token: str, auth: str, timestamp: str, event_id: str,
+                   signature: str, raw_body: str, now: float | None = None,
+                   max_skew: int = 300) -> dict:
+    now = now or time.time()
+    if not token or len(token) < 16:
+        return {"ok": False, "error": "no_token"}
+    if not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:].strip(), token):
+        return {"ok": False, "error": "auth"}
+    try:
+        ts = int(timestamp)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "timestamp"}
+    if abs(now - ts) > max_skew:
+        return {"ok": False, "error": "skew"}
+    if not event_id or not signature.startswith("sha256="):
+        return {"ok": False, "error": "header"}
+    expected = "sha256=" + hmac.new(
+        token.encode(), f"{timestamp}.{event_id}.{raw_body}".encode(), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        return {"ok": False, "error": "signature"}
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Local cards storage helpers
+# ---------------------------------------------------------------------------
+
+def ensure_tables():
+    db.q("""CREATE TABLE IF NOT EXISTS viracard_cards(
+        id INTEGER PRIMARY KEY,
+        number TEXT UNIQUE,
+        holder TEXT,
+        bank TEXT,
+        sms_sender TEXT,
+        sms_sample TEXT,
+        enabled INTEGER DEFAULT 1,
+        created REAL
+    )""")
+    db.q("""CREATE TABLE IF NOT EXISTS viracard_events(
+        id INTEGER PRIMARY KEY,
+        event_id TEXT UNIQUE,
+        kind TEXT,
+        payload TEXT,
+        created REAL
+    )""")
+
+
+def list_cards():
+    ensure_tables()
+    return db.q("SELECT * FROM viracard_cards ORDER BY id")
+
+
+def save_card(number: str, holder: str = "", bank: str = "",
+              sms_sender: str = "", sms_sample: str = "", enabled: int = 1):
+    ensure_tables()
+    number = _digits(number)
+    if len(number) < 16:
+        raise ValueError("شماره کارت نامعتبر")
+    now = time.time()
+    existing = db.q("SELECT id FROM viracard_cards WHERE number=?", (number,), one=True)
+    if existing:
+        db.q("UPDATE viracard_cards SET holder=?, bank=?, sms_sender=?, sms_sample=?, enabled=? WHERE id=?",
+             (holder, bank, sms_sender, sms_sample, enabled, existing["id"]))
+        return existing["id"]
+    return db.q("INSERT INTO viracard_cards(number,holder,bank,sms_sender,sms_sample,enabled,created) VALUES(?,?,?,?,?,?,?)",
+                (number, holder, bank, sms_sender, sms_sample, enabled, now))
+
+
+def delete_card(cid: int):
+    ensure_tables()
+    db.q("DELETE FROM viracard_cards WHERE id=?", (cid,))
