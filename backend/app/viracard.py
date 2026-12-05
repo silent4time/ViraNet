@@ -2,6 +2,9 @@
 
 Port of the core logic from ViraCard-plugin-wp (amount allocation + deposit matching).
 Cards are stored locally. Webhook from ViraPay is verified with HMAC-SHA256.
+
+Matching is primarily by original invoice amount + time window.
+Unique amount is optional. Receipt presence forces review status.
 """
 import hashlib, hmac, json, secrets, time
 from typing import Any
@@ -10,6 +13,7 @@ from . import db
 
 # ---------------------------------------------------------------------------
 # Amount allocation (unique toman/rial offset so two open orders never share amount)
+# Optional — can be disabled
 # ---------------------------------------------------------------------------
 
 def allocate_amount(base_rial: int, used_rials: list[int], unique: bool,
@@ -38,7 +42,8 @@ def allocate_amount(base_rial: int, used_rials: list[int], unique: bool,
 
 
 # ---------------------------------------------------------------------------
-# Deposit matching (ported from viracard_match_deposit)
+# Deposit matching (ported and extended from viracard_match_deposit)
+# Works with original amount + time window + optional receipt
 # ---------------------------------------------------------------------------
 
 def _digits(s: Any) -> str:
@@ -51,23 +56,30 @@ def _last4(s: Any) -> str:
 
 
 def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, skew: int = 180) -> dict:
-    """Return {status: matched|ambiguous|none, order, orders, reason}."""
+    """Return {status: matched|ambiguous|none|review, order, orders, reason}.
+
+    Matching is primarily by amount (original invoice amount) and time window.
+    Card last4 and tracking are secondary filters.
+    Receipt photo presence can force review status.
+    """
     now = now or time.time()
     rial = int(deposit.get("rial") or 0)
     when = int(deposit.get("occurred_at") or deposit.get("received_at") or now)
-    dest = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4"))
+    dest = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4") or deposit.get("sms_account_last4"))
     track = str(deposit.get("tracking") or "").strip()
+    has_receipt = bool(deposit.get("receipt_url") or deposit.get("has_receipt"))
 
     found = []
     for o in orders:
         if o.get("status") not in ("pending", "review"):
             continue
+        # Primary match: amount (original, not unique)
         if int(o.get("amount") or 0) != rial:
             continue
         created = float(o.get("created") or 0)
         if when < created - skew:
             continue
-        # simple expiry: 30 min after creation if not set
+        # Expiry window (default 30 min if not set)
         expires = float(o.get("expires") or (created + 1800))
         if when > expires:
             continue
@@ -80,7 +92,10 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
         found.append(o)
 
     if len(found) == 1:
-        return {"status": "matched", "order": found[0], "orders": found, "reason": ""}
+        status = "matched"
+        if has_receipt:
+            status = "review"  # receipt requires manual check
+        return {"status": status, "order": found[0], "orders": found, "reason": ""}
     if len(found) > 1:
         return {"status": "ambiguous", "order": None, "orders": found,
                 "reason": "چند سفارش با همین مبلغ باز است."}
@@ -116,7 +131,7 @@ def verify_webhook(token: str, auth: str, timestamp: str, event_id: str,
 
 
 # ---------------------------------------------------------------------------
-# Local cards storage helpers
+# Local cards storage helpers (extended with account number)
 # ---------------------------------------------------------------------------
 
 def ensure_tables():
@@ -125,6 +140,7 @@ def ensure_tables():
         number TEXT UNIQUE,
         holder TEXT,
         bank TEXT,
+        account TEXT,
         sms_sender TEXT,
         sms_sample TEXT,
         enabled INTEGER DEFAULT 1,
@@ -144,7 +160,7 @@ def list_cards():
     return db.q("SELECT * FROM viracard_cards ORDER BY id")
 
 
-def save_card(number: str, holder: str = "", bank: str = "",
+def save_card(number: str, holder: str = "", bank: str = "", account: str = "",
               sms_sender: str = "", sms_sample: str = "", enabled: int = 1):
     ensure_tables()
     number = _digits(number)
@@ -153,13 +169,34 @@ def save_card(number: str, holder: str = "", bank: str = "",
     now = time.time()
     existing = db.q("SELECT id FROM viracard_cards WHERE number=?", (number,), one=True)
     if existing:
-        db.q("UPDATE viracard_cards SET holder=?, bank=?, sms_sender=?, sms_sample=?, enabled=? WHERE id=?",
-             (holder, bank, sms_sender, sms_sample, enabled, existing["id"]))
+        db.q("UPDATE viracard_cards SET holder=?, bank=?, account=?, sms_sender=?, sms_sample=?, enabled=? WHERE id=?",
+             (holder, bank, account, sms_sender, sms_sample, enabled, existing["id"]))
         return existing["id"]
-    return db.q("INSERT INTO viracard_cards(number,holder,bank,sms_sender,sms_sample,enabled,created) VALUES(?,?,?,?,?,?,?)",
-                (number, holder, bank, sms_sender, sms_sample, enabled, now))
+    return db.q("INSERT INTO viracard_cards(number,holder,bank,account,sms_sender,sms_sample,enabled,created) VALUES(?,?,?,?,?,?,?,?)",
+                (number, holder, bank, account, sms_sender, sms_sample, enabled, now))
 
 
 def delete_card(cid: int):
     ensure_tables()
     db.q("DELETE FROM viracard_cards WHERE id=?", (cid,))
+
+
+# ---------------------------------------------------------------------------
+# Webhook response helpers (aligned with test7)
+# ---------------------------------------------------------------------------
+
+def webhook_result(status: str, order_id: int | None = None) -> dict:
+    """Map internal status to ViraPay-compatible response."""
+    mapping = {
+        "matched": "paid",
+        "review": "review",
+        "ambiguous": "ambiguous",
+        "none": "waiting",
+        "busy": "busy",
+    }
+    return {
+        "ok": True,
+        "event": "payment",
+        "result": mapping.get(status, "waiting"),
+        "order_id": order_id,
+    }
