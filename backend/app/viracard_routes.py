@@ -10,7 +10,7 @@ import json, time
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import db, viracard
+from . import db, viracard, jalali
 
 
 def register(app):
@@ -111,6 +111,8 @@ def register(app):
             return JSONResponse({"ok": False, "error": "auth"}, status_code=403)
         viracard.ensure_tables()
         events = db.q("SELECT event_id, kind, payload, created FROM viracard_events ORDER BY created DESC LIMIT 30")
+        for e in events:
+            e["shamsi"] = jalali.to_shamsi(e.get("created") or 0)
         return {"ok": True, "events": events}
 
     @app.get("/admin/viracard/update")
