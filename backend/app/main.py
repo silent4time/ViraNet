@@ -1542,7 +1542,25 @@ def cards_page(req: Request):
         event["shamsi"] = jalali.to_shamsi(event.get("created") or 0)
         event["payload_short"] = str(event.get("payload") or "")[:300]
     return render(req, "cards.html", shop=shop, shop_error=shop_error,
-                  cards=viracard.list_cards(), events=events)
+                  cards=viracard.list_cards(), events=events,
+                  hook_url=_viracard_hook_url(req),
+                  token_set=bool(str(db.get("viracard_token") or "").strip()),
+                  fresh_token=req.session.pop("viracard_token_once", "") or "")
+
+def _viracard_hook_url(req):
+    base = str(db.get("backend_public_url") or "").strip().rstrip("/")
+    if base.startswith("https://") and "example." not in base:
+        return base + "/api/viracard/hook"
+    host = (req.headers.get("host") or "").split(":")[0].strip()
+    return ("https://" + host + "/api/viracard/hook") if host else ""
+
+@app.post("/admin/cards/token")
+async def cards_token(req: Request):
+    need(req)
+    token = secrets.token_urlsafe(32)
+    db.put("viracard_token", token)
+    req.session["viracard_token_once"] = token
+    return redir("/admin/cards", "توکن ساخته شد. همین یک بار آن را کپی کنید.")
 
 @app.post("/admin/cards/add")
 async def cards_add(req: Request):
