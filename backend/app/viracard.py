@@ -6,7 +6,7 @@ Cards are stored locally. Webhook from ViraPay is verified with HMAC-SHA256.
 Matching is primarily by original invoice amount + time window.
 Unique amount is optional. Receipt presence forces review status.
 """
-import hashlib, hmac, json, secrets, time
+import hashlib, hmac, json, re, secrets, time
 from typing import Any
 
 from . import db
@@ -152,6 +152,39 @@ def verify_webhook(token: str, auth: str, timestamp: str, event_id: str,
     if not hmac.compare_digest(signature, expected):
         return {"ok": False, "error": "signature"}
     return {"ok": True}
+
+
+_VP1 = re.compile(
+    r"^VP1 ([A-Z0-9]{2,8}) ([1-9][0-9]{3,12}) ([1-9][0-9]{9}) ([A-Z0-9]{2,6}) ([0-9]{4}|-) ([A-Z2-7]{4}) ([A-Z2-7]{8,12})$"
+)
+
+
+def parse_vp1(text: str) -> dict | None:
+    cleaned = str(text or "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    cleaned = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().upper()
+    found = _VP1.match(cleaned)
+    if not found:
+        return None
+    return {
+        "store": found[1], "rial": int(found[2]), "ts": int(found[3]), "bank": found[4],
+        "last4": "" if found[5] == "-" else found[5], "nonce": found[6], "mac": found[7],
+    }
+
+
+def vp1_valid(parsed: dict, secret: str, store: str, mac_len: int = 8) -> bool:
+    import base64
+    if not parsed or not secret or parsed.get("store") != store:
+        return False
+    if int(mac_len) not in (8, 10) or len(parsed.get("mac") or "") != int(mac_len):
+        return False
+    material = hmac.new(secret.encode("ascii"), b"viracard-sms-v1", hashlib.sha256).digest()
+    canonical = "VP1|%s|%d|%d|%s|%s|%s" % (
+        parsed["store"], parsed["rial"], parsed["ts"], parsed["bank"], parsed["last4"], parsed["nonce"]
+    )
+    raw = hmac.new(material, canonical.encode("ascii"), hashlib.sha256).digest()
+    expect = base64.b32encode(raw).decode("ascii").rstrip("=")[: int(mac_len)]
+    return hmac.compare_digest(expect, parsed["mac"])
 
 
 # ---------------------------------------------------------------------------

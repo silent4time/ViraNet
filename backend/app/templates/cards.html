@@ -62,15 +62,42 @@
 {% if dest_json %}
 <section class="card">
 <div class="hd"><h2>مقصد ویراپی</h2>{{ h("همین را در فروشگاه ویترین گوشی بگذارید. اسکن QR یا جای‌گذاری JSON، هر دو یک مقصد هستند. برای فروشگاه رباتی قبول نمی‌شود.") }}</div>
+<div class="destbox">
 <div class="actions">{{ dest_svg|safe }}</div>
-<label>متن JSON<textarea dir="ltr" readonly rows="6">{{ dest_json }}</textarea></label>
-<p class="hint"><button type="button" data-copy="{{ dest_json }}">کپی JSON</button> این متن توکن را هم دارد. در گفتگو نفرستید.</p>
+<label>متن JSON<textarea dir="ltr" readonly rows="5">{{ dest_json }}</textarea></label>
+<div class="actions"><button type="button" data-copy="{{ dest_json }}">کپی JSON</button></div>
+<p class="hint">این متن توکن را هم دارد. در گفتگو نفرستید و از صفحه عکس نگیرید.</p>
+</div>
 </section>
 {% elif token_set or fresh_token %}
 <section class="card">
 <p class="hint">توکن هست، ولی آدرس https مقصد ساخته نشد. صفحه را از همان دامنهٔ سایت باز کنید.</p>
 </section>
 {% endif %}
+
+<section class="card">
+<div class="hd"><h2>پنل پیامکی</h2>{{ h("مسیر دوم ویراپی است. گوشی یک پیامک امضاشده به خط پنل می‌فرستد و پنل آن را به نشانی زیر می‌رساند. ویرانت امضا را بررسی می‌کند و همان فاکتور را تکمیل می‌کند.") }}</div>
+<form method="post" action="/admin/cards/sms" class="fields">
+<label class="tick"><input type="checkbox" name="sms_panel_on" value="1" {% if sms.on %}checked{% endif %}> دریافت از پنل پیامکی روشن باشد</label>
+<div class="money three">
+<label>پنل پیامکی
+<select name="sms_provider">
+{% for pid, label in sms.providers %}
+<option value="{{ pid }}" {% if sms.provider == pid %}selected{% endif %}>{{ label }}</option>
+{% endfor %}
+</select>
+</label>
+<label>خط اختصاصی دریافت<input name="sms_lines" dir="ltr" value="{{ sms.lines }}" placeholder="2000xxxxxx"></label>
+<label>موبایل گوشی ویراپی<input name="sms_sender_mobile" dir="ltr" value="{{ sms.sender }}" placeholder="0912..."></label>
+</div>
+<label>کلید دسترسی پنل<input name="sms_api_key" dir="ltr" type="password" autocomplete="new-password" placeholder="{% if sms.key_set %}ذخیره شده، خالی یعنی بدون تغییر{% else %}کلید API پنل{% endif %}"></label>
+<div class="actions"><button type="submit">ذخیره پنل پیامکی</button></div>
+</form>
+{% if sms.url %}
+<label>نشانی دریافت پنل<input dir="ltr" readonly value="{{ sms.url }}"></label>
+<p class="hint"><button type="button" data-copy="{{ sms.url }}">کپی نشانی</button> این نشانی کلید دارد. در فراز، بخش انتقال‌دهنده، برای همان خط بگذارید.</p>
+{% endif %}
+</section>
 
 <section class="card">
 <div class="hd"><h2>لاگ وب‌هوک ویراپی</h2>{{ h("خبر واریزی که ویراپی می‌فرستد اینجا می‌آید. تا وقتی آن اتصال ساخته نشده، این بخش خالی است.") }}</div>

@@ -1554,7 +1554,8 @@ def cards_page(req: Request):
                   hook_url=_viracard_hook_url(req),
                   token_set=bool(str(db.get("viracard_token") or "").strip()),
                   fresh_token=shown,
-                  dest_json=dest_json, dest_svg=dest_svg)
+                  dest_json=dest_json, dest_svg=dest_svg,
+                  sms=_sms_panel(req))
 
 def _viracard_hook_url(req):
     base = str(db.get("backend_public_url") or "").strip().rstrip("/")
@@ -1623,6 +1624,52 @@ async def cards_token(req: Request):
     db.put("viracard_token", token)
     req.session["viracard_token_once"] = token
     return redir("/admin/cards", "توکن ساخته شد. همین یک بار آن را کپی کنید.")
+
+_SMS_PROVIDERS = (
+    ("faraz", "فراز اس‌ام‌اس"),
+    ("ippanel_edge", "آی‌پی‌پنل"),
+    ("kavenegar", "کاوه‌نگار"),
+    ("smsir", "اس‌ام‌اس‌آی‌آر"),
+    ("ghasedak", "قاصدک"),
+    ("payamresan", "پیام‌رسان"),
+    ("asanak", "آسانک"),
+    ("generic_webhook", "انتقال به نشانی"),
+)
+
+def _sms_panel(req):
+    key = str(db.get("sms_hook_key") or "").strip()
+    if not key:
+        key = secrets.token_urlsafe(18)
+        db.put("sms_hook_key", key)
+    base = _viracard_hook_url(req).replace("/api/viracard/hook", "")
+    provider = str(db.get("sms_provider") or "faraz")
+    if provider not in {item[0] for item in _SMS_PROVIDERS}:
+        provider = "faraz"
+    return {
+        "on": str(db.get("sms_panel_on") or "") == "1",
+        "provider": provider,
+        "providers": _SMS_PROVIDERS,
+        "lines": str(db.get("sms_lines") or ""),
+        "sender": str(db.get("sms_sender_mobile") or ""),
+        "key_set": bool(str(db.get("sms_api_key") or "").strip()),
+        "url": (base + "/api/viracard/sms-in/" + key) if base.startswith("https://") else "",
+    }
+
+@app.post("/admin/cards/sms")
+async def cards_sms(req: Request):
+    need(req)
+    form = await req.form()
+    db.put("sms_panel_on", "1" if form.get("sms_panel_on") == "1" else "0")
+    provider = str(form.get("sms_provider") or "faraz")
+    if provider not in {item[0] for item in _SMS_PROVIDERS}:
+        provider = "faraz"
+    db.put("sms_provider", provider)
+    db.put("sms_lines", str(form.get("sms_lines") or "").strip()[:80])
+    db.put("sms_sender_mobile", "".join(ch for ch in str(form.get("sms_sender_mobile") or "") if ch.isdigit())[:15])
+    secret = str(form.get("sms_api_key") or "").strip()
+    if secret:
+        db.put("sms_api_key", secret[:200])
+    return redir("/admin/cards", "تنظیم پنل پیامکی ذخیره شد")
 
 @app.post("/admin/cards/add")
 async def cards_add(req: Request):

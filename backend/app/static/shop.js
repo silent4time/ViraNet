@@ -47,7 +47,7 @@
   }
   function pending() {
     return (data.orders || []).some(function (o) {
-      return o.status === "pending" || o.status === "processing" || o.status === "paid";
+      return o.status === "pending" || o.status === "processing" || o.status === "review" || o.status === "paid";
     });
   }
   function go(name) {
@@ -458,9 +458,17 @@
   }
 
   function statusText(order) {
-    if (order.status === "done") return "انجام شد";
+    if (order.status === "done") return "تکمیل شد";
+    if (order.status === "processing" || order.status === "review" || order.status === "paid") return "در حال بررسی پرداخت";
     if (order.status === "pending") return "در انتظار واریز";
     return order.status_fa || order.status || "";
+  }
+
+  function stepOf(order) {
+    if (order.status === "done") return 3;
+    if (order.status === "processing" || order.status === "review" || order.status === "paid") return 2;
+    if (order.status === "pending") return 1;
+    return 0;
   }
 
   function drawBill() {
@@ -469,33 +477,49 @@
     var back = el("<button type='button' class='back'>بازگشت</button>");
     back.addEventListener("click", function () { go(homeScreen()); });
     box.appendChild(back);
-    box.appendChild(el("<div class='card'><h2>صورتحساب</h2><p class='muted'>مبلغ هر فاکتور را به همان کارت ویراکارت واریز کنید. با رسیدن واریز، اکانت ساخته یا تمدید می‌شود.</p></div>"));
+    box.appendChild(el("<div class='card'><h2>صورتحساب</h2><p class='muted'>مبلغ را به کارت همین صفحه واریز کنید. وضعیت خودش تازه می‌شود؛ لازم نیست صفحه را دستی نو کنید.</p></div>"));
     var orders = data.orders || [];
     if (!orders.length) box.appendChild(el("<p class='empty'>فاکتوری در این مرورگر نیست.</p>"));
     orders.forEach(function (order) {
-      var item = el("<article class='card bill'><div class='row'><h2></h2><span class='pill'></span></div><p class='pay'><span>مبلغ</span> <code></code> <button type='button' class='tiny'>کپی مبلغ</button></p><p class='muted'></p></article>");
-      item.querySelector("h2").textContent = (order.kind === "renew" ? "تمدید " : "خرید ") + (order.plan || "");
-      item.querySelector(".pill").textContent = statusText(order);
-      item.querySelector("code").textContent = money(order.amount);
-      item.querySelector("button").addEventListener("click", function () { copy(String(order.amount || ""), item.querySelector("button")); });
+      var item = el("<article class='card bill'></article>");
+      var steps = el("<div class='steps'></div>");
+      ["صدور", "واریز", "بررسی", "تکمیل"].forEach(function (label, index) {
+        var bit = el("<span><i></i></span>");
+        bit.appendChild(document.createTextNode(label));
+        if (index <= stepOf(order)) bit.className = index === stepOf(order) ? "on" : "did";
+        steps.appendChild(bit);
+      });
+      item.appendChild(steps);
+      var head = el("<div class='row'><h2></h2><span class='pill'></span></div>");
+      head.querySelector("h2").textContent = (order.kind === "renew" ? "تمدید " : "خرید ") + (order.plan || "");
+      var pill = head.querySelector(".pill");
+      pill.textContent = statusText(order);
+      if (order.status === "done") pill.classList.add("ok");
+      else if (order.status === "processing" || order.status === "review") pill.classList.add("warn");
+      item.appendChild(head);
+      var sum = el("<div class='sumbox'><span>مبلغ قابل واریز</span><b></b><button type='button' class='tiny'>کپی مبلغ</button></div>");
+      sum.querySelector("b").textContent = money(order.amount);
+      sum.querySelector("button").addEventListener("click", function () { copy(String(order.amount || ""), sum.querySelector("button")); });
+      item.appendChild(sum);
       var payNumber = order.pay_number || "";
-      if (order.status === "pending" && payNumber) {
-        var pay = el("<div class='pay'><span>کارت ویراکارت</span><code></code><button type='button' class='tiny'>کپی کارت</button></div>");
+      if ((order.status === "pending" || order.status === "processing" || order.status === "review") && payNumber) {
+        var pay = el("<div class='bankcard'><span>کارت ویراکارت</span><code></code><button type='button' class='tiny'>کپی شماره کارت</button></div>");
         var digits = String(payNumber).replace(/\D/g, "");
         pay.querySelector("code").textContent = digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
         pay.querySelector("button").addEventListener("click", function () { copy(digits, pay.querySelector("button")); });
-        item.insertBefore(pay, item.querySelector(".muted"));
+        item.appendChild(pay);
         var who = [order.pay_bank || data.card_bank, order.pay_holder || data.card_holder].filter(Boolean).join(" — ");
         if (who) {
           var whoLine = el("<p class='muted'></p>");
           whoLine.textContent = who;
-          item.insertBefore(whoLine, item.querySelector(".muted"));
+          item.appendChild(whoLine);
         }
       } else if (order.status === "pending") {
-        var missing = el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>");
-        item.insertBefore(missing, item.querySelector(".muted"));
+        item.appendChild(el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>"));
       }
-      var bits = [];
+      if (order.status === "processing" || order.status === "review") {
+        item.appendChild(el("<p class='live'>واریز در حال بررسی است. به محض تأیید ویراپی، همین‌جا تکمیل می‌شود.</p>"));
+      }
       if (order.status === "done" && (order.username || order.password || order.expire_at_jalali)) {
         var creds = el("<div class='creds'></div>");
         [["نام کاربری", order.username], ["رمز عبور", order.password], ["انقضا", order.expire_at_jalali]].forEach(function (pair) {
@@ -507,10 +531,10 @@
           creds.appendChild(row);
         });
         item.appendChild(creds);
-        item.querySelector(".muted").hidden = true;
-      } else {
-        if (order.username) bits.push("نام کاربری: " + order.username);
-        item.querySelector(".muted").textContent = bits.join(" — ");
+      } else if (order.username) {
+        var note = el("<p class='muted'></p>");
+        note.textContent = "نام کاربری: " + order.username;
+        item.appendChild(note);
       }
       if (order.status === "pending") {
         var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
@@ -645,10 +669,15 @@
   load();
   setInterval(function () {
     if (!data || screen !== "bill" || !pending()) return;
+    var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status; }).join(",");
     fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
-      if (!j.ok) return;
+      if (!j.ok || screen !== "bill") return;
       data.orders = j.orders || [];
-      drawBill();
+      var after = data.orders.map(function (o) { return o.id + ":" + o.status; }).join(",");
+      if (after !== before && data.orders.some(function (o) { return o.status === "done"; })) {
+        say("پرداخت تأیید شد.", false, true);
+      }
+      draw();
     }).catch(function () {});
-  }, 5000);
+  }, 4000);
 })();

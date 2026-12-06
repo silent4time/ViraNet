@@ -241,3 +241,45 @@ button.tiny{min-height:44px;padding:0 12px;background:var(--soft);color:var(--tx
 .copy{margin:8px auto 20px;text-align:center}
 .copy p{margin:0;color:var(--mu);font-size:13px;line-height:1.7}
 body.is-expired .copy{margin-bottom:96px}
+
+.sheet{display:flex;flex-direction:column;gap:16px}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0}
+.steps span{display:flex;flex-direction:column;gap:6px;align-items:center;color:var(--mu);font-size:.75rem;font-weight:700;text-align:center}
+.steps i{display:block;width:100%;height:5px;border-radius:99px;background:var(--soft)}
+.steps span.did,.steps span.on{color:var(--g)}
+.steps span.did i,.steps span.on i{background:linear-gradient(90deg,var(--g),var(--g2))}
+.steps span.on{font-weight:800}
+.sumbox{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--soft);border-radius:16px;padding:14px 16px}
+.sumbox b{font-size:1.35rem;font-weight:800;color:var(--g)}
+.bankcard{
+  display:flex;flex-direction:column;align-items:flex-start;gap:8px;
+  background:linear-gradient(145deg,#0f3a5e,#1a82ac);color:#fff;border-radius:18px;padding:16px 18px
+}
+.bankcard span{font-size:.82rem;opacity:.85}
+.bankcard code{background:transparent;color:#fff;padding:0;font-size:1.28rem;letter-spacing:.06em;font-weight:800}
+.bankcard .tiny{background:rgba(255,255,255,.16);color:#fff}
+.live{margin:0;padding:10px 12px;border-radius:12px;background:var(--warnbg);color:var(--warn);font-weight:700}
+.bill{gap:14px}
+body[data-screen="home"] #content{min-height:calc(100dvh - 320px);display:flex;flex-direction:column;justify-content:center}
+body[data-screen="home"] #stage{margin-top:0}
+@media (min-width:900px){
+  body[data-screen="buy"] .panel{width:min(1040px,100%)}
+  body[data-screen="bill"] .panel{width:min(680px,100%)}
+  body[data-screen="buy"] .sheet{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(260px,.8fr);gap:18px;align-items:start}
+  body[data-screen="buy"] .back,body[data-screen="buy"] .lead,body[data-screen="buy"] .plans{grid-column:1}
+  body[data-screen="buy"] .back,body[data-screen="buy"] .lead{grid-column:1 / -1}
+  body[data-screen="buy"] .cart{position:sticky;top:108px;width:auto;margin:0;grid-column:2;grid-row:3}
+  body[data-screen="buy"] .plans{grid-row:3}
+  .plans{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+}
+@media (min-width:641px) and (max-width:899px){
+  body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:min(760px,100%)}
+  .plans{grid-template-columns:1fr 1fr}
+  .cart{width:100%}
+}
+@media (max-width:640px){
+  .bankcard code{font-size:1.05rem;letter-spacing:.02em}
+  .sumbox{flex-wrap:wrap}
+  .sumbox b{font-size:1.15rem}
+  .steps span{font-size:.68rem}
+}

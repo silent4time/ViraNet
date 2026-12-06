@@ -69,14 +69,65 @@ def register(app):
         # Auto-approve if matched and no receipt
         if result["status"] == "matched" and result.get("order"):
             oid = result["order"]["id"]
-            # Call existing approve logic if available
+            db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
             try:
                 from . import orders as ordmod
                 ordmod.approve(oid)
             except Exception:
-                db.q("UPDATE orders SET status='done', updated=? WHERE id=?", (time.time(), oid))
+                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
 
         return JSONResponse(viracard.webhook_result(result["status"], result.get("order", {}).get("id")))
+
+    @app.api_route("/api/viracard/sms-in/{key}", methods=["GET", "POST"])
+    async def viracard_sms_in(key: str, request: Request):
+        """Inbound SMS from a panel forwarder. The key is the secret in the URL."""
+        import hmac as _hmac
+        expect = str(db.get("sms_hook_key") or "")
+        if not expect or not _hmac.compare_digest(key, expect):
+            return JSONResponse({"ok": False}, status_code=404)
+        if str(db.get("sms_panel_on") or "") != "1":
+            return JSONResponse({"ok": False, "error": "off"}, status_code=403)
+        text = request.query_params.get("text") or request.query_params.get("message") or ""
+        if request.method == "POST":
+            raw = (await request.body()).decode("utf-8", errors="replace")
+            try:
+                body = json.loads(raw) if raw.startswith("{") else {}
+            except Exception:
+                body = {}
+            if isinstance(body, dict):
+                text = text or body.get("text") or body.get("message") or body.get("body") or ""
+            if not text:
+                text = raw
+        parsed = viracard.parse_vp1(text)
+        secret = str(db.get("viracard_sms_secret") or "")
+        store = str(db.get("viracard_store") or "")
+        viracard.ensure_tables()
+        if not parsed or not viracard.vp1_valid(parsed, secret, store):
+            db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
+                 ("sms-" + str(time.time()), "sms-ignored", str(text)[:300], time.time()))
+            return {"ok": True, "stored": False}
+        deposit = {
+            "rial": parsed["rial"],
+            "occurred_at": parsed["ts"],
+            "received_at": time.time(),
+            "tracking": "",
+            "sms_card_last4": parsed["last4"],
+            "sms_account_last4": "",
+            "has_receipt": False,
+        }
+        orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
+        result = viracard.match_deposit(deposit, orders)
+        db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
+             ("sms-" + parsed["nonce"] + str(parsed["ts"]), "sms", json.dumps(deposit, ensure_ascii=False)[:500], time.time()))
+        if result["status"] == "matched" and result.get("order"):
+            oid = result["order"]["id"]
+            db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
+            try:
+                from . import orders as ordmod
+                ordmod.approve(oid)
+            except Exception:
+                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
+        return {"ok": True, "status": result["status"]}
 
     @app.get("/admin/viracard/cards")
     async def admin_cards(request: Request):

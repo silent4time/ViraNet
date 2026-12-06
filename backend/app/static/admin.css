@@ -186,6 +186,9 @@ section.card .plans{grid-template-columns:1fr}
 .card > p + p{margin-top:10px}
 .narrow{max-width:none;display:grid;grid-template-columns:1fr;gap:14px 16px}
 .fields.narrow>label,.fields.narrow>.field{margin:0}
+.destbox{display:flex;flex-direction:column;align-items:stretch;gap:16px}
+.destbox .actions{margin-top:4px}
+.destbox textarea{margin:0}
 .fields.narrow>.wide{grid-column:1 / -1}
 @media(min-width:760px){
   .fields.narrow{grid-template-columns:1fr 1fr}
