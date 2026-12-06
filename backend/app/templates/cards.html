@@ -92,6 +92,14 @@
 </form>
 </section>
 
+<section class="card">
+<div class="hd"><h2>بروزرسانی ویراکارت</h2>{{ h("بررسی آخرین نسخه و CHANGELOG از مخزن GitHub. نیاز به توکن GitHub در تنظیمات دارد (اختیاری).") }}</div>
+<div class="actions">
+<button type="button" id="check-update" style="background:#F5C518;color:#0D0D0D;border:none;">بررسی به‌روزرسانی</button>
+</div>
+<div id="update-result" class="hint" style="margin-top:12px;"></div>
+</section>
+
 <script>
 async function loadLocalCards() {
   const res = await fetch('/admin/viracard/cards');
@@ -126,6 +134,18 @@ document.getElementById('add-local-card').addEventListener('submit', async (e) =
     alert('کارت اضافه شد');
   } else {
     alert('خطا در افزودن کارت');
+  }
+});
+
+document.getElementById('check-update').addEventListener('click', async () => {
+  const box = document.getElementById('update-result');
+  box.textContent = 'در حال بررسی...';
+  const res = await fetch('/admin/viracard/update');
+  const data = await res.json();
+  if (data.ok) {
+    box.innerHTML = `<strong>نسخه: ${data.version}</strong><br>تاریخ: ${data.published || '—'}<br><pre style="white-space:pre-wrap;">${data.body || ''}</pre><a href="${data.html_url}" target="_blank">مشاهده در GitHub</a>`;
+  } else {
+    box.textContent = 'خطا: ' + (data.error || 'نامشخص');
   }
 });
 </script>
