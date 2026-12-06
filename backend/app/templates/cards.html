@@ -81,6 +81,13 @@
 </section>
 
 <section class="card">
+<div class="hd"><h2>لاگ وب‌هوک ویراپی</h2>{{ h("آخرین رویدادهای دریافتی از ویراپی. برای رفع ابهام مفید است.") }}</div>
+<div id="webhook-log">
+<p class="hint">در حال بارگذاری...</p>
+</div>
+</section>
+
+<section class="card">
 <div class="hd"><h2>کارت ذخیرهٔ محلی</h2>{{ h("اگر درگاه کارتی برنگرداند، برنامه همین شماره را نشان می‌دهد. کارت‌های بالا جدا هستند و روی درگاه می‌مانند.") }}</div>
 <form method="post" action="/admin/cards/local" class="fields">
 <div class="money three">
@@ -118,6 +125,25 @@ async function loadLocalCards() {
   `).join('');
 }
 loadLocalCards();
+
+async function loadWebhookLog() {
+  const res = await fetch('/admin/viracard/events');
+  if (!res.ok) return;
+  const data = await res.json();
+  const box = document.getElementById('webhook-log');
+  if (!data.events || !data.events.length) {
+    box.innerHTML = '<p class="hint">هنوز رویدادی ثبت نشده.</p>';
+    return;
+  }
+  box.innerHTML = data.events.map(e => `
+    <article class="card">
+      <strong>${e.kind}</strong> — ${new Date(e.created * 1000).toLocaleString('fa-IR')}
+      <br><small>${e.event_id}</small>
+      <pre style="white-space:pre-wrap;font-size:12px;margin-top:8px;">${e.payload.substring(0, 300)}</pre>
+    </article>
+  `).join('');
+}
+loadWebhookLog();
 
 document.getElementById('add-local-card').addEventListener('submit', async (e) => {
   e.preventDefault();
