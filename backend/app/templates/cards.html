@@ -5,7 +5,7 @@
 <p class="eyebrow">تنظیمات درگاه پرداخت</p>
 <h1>ویراکارت</h1>
 </div>
-{{ h("تنظیم کارت، نمونه پیامک، لاگ واریز و بررسی نسخه ویراکارت اینجاست. درگاه‌های بعدی هم زیر همین منو می‌آیند.") }}
+{{ h("کارت‌های ویراکارت، لاگ واریز و بررسی نسخه اینجاست. کارت‌های درگاه قبلی از این صفحه برداشته شده.") }}
 </div>
 </header>
 {% if shop %}
@@ -18,51 +18,14 @@
 </section>
 {% endif %}
 {% if shop_error %}<div class="card err">{{ shop_error }}</div>{% endif %}
-{% if shop %}
-<div class="stack" id="cards">
-{% for c in shop.cards %}
-<article class="card cardbox" data-previous="{{ c.number }}">
-<div class="plan-head">
-<strong>کارت {{ loop.index }}</strong>
-<div class="rowbtns">
-<button type="button" class="ghost edit-card">ویرایش</button>
-<button type="button" class="r del-card">حذف</button>
-</div>
-</div>
-<div class="money three">
-<label>شماره<input class="card-number" value="{{ c.number }}" dir="ltr" inputmode="numeric" disabled></label>
-<label>صاحب کارت<input class="card-holder" value="{{ c.holder }}" disabled></label>
-<label>بانک{{ bank_select(c.bank, 'class="card-bank" disabled') }}</label>
-</div>
-<div class="actions save-row" hidden>
-<button type="button" class="save-card">ذخیره</button>
-<button type="button" class="ghost cancel-card">انصراف</button>
-</div>
-</article>
-{% else %}
-<p class="hint">هنوز کارتی روی درگاه نیست.</p>
-{% endfor %}
-</div>
-<article class="card">
-<div class="hd"><h2>کارت تازه</h2></div>
-<div class="fields">
-<div class="money three">
-<label>شماره<input id="add-number" dir="ltr" inputmode="numeric" placeholder="شماره کارت"></label>
-<label>صاحب<input id="add-holder"></label>
-<label>بانک{{ bank_select('', 'id="add-bank"') }}</label>
-</div>
-<div class="actions"><button type="button" id="add-card" style="background:#F5C518;color:#0D0D0D;border:none;">افزودن کارت</button></div>
-</div>
-</article>
-{% endif %}
 
 <section class="card">
-<div class="hd"><h2>کارت‌های محلی ویراکارت</h2>{{ h("این کارت‌ها برای تطبیق وب‌هوک ویراپی استفاده می‌شوند. شماره حساب و نمونه پیامک اختیاری است.") }}</div>
+<div class="hd"><h2>کارت‌های ویراکارت</h2>{{ h("همین کارت‌ها برای نمایش به خریدار و تطبیق واریز ویراپی استفاده می‌شوند. شماره حساب و نمونه پیامک اختیاری است.") }}</div>
 <div id="local-cards">
-<p class="hint">در حال بارگذاری از سرور...</p>
+<p class="hint">در حال بارگذاری...</p>
 </div>
 <article class="card">
-<div class="hd"><h2>افزودن کارت محلی</h2></div>
+<div class="hd"><h2>افزودن کارت</h2></div>
 <form id="add-local-card" class="fields">
 <div class="money three">
 <label>شماره کارت<input name="number" dir="ltr" inputmode="numeric" required></label>
@@ -74,7 +37,7 @@
 <label>سرشماره پیامک<input name="sms_sender" dir="ltr"></label>
 <label>نمونه پیامک<input name="sms_sample"></label>
 </div>
-<div class="actions"><button type="submit" style="background:#F5C518;color:#0D0D0D;border:none;">افزودن کارت محلی</button></div>
+<div class="actions"><button type="submit" style="background:#F5C518;color:#0D0D0D;border:none;">افزودن کارت</button></div>
 </form>
 </article>
 </section>
@@ -87,19 +50,7 @@
 </section>
 
 <section class="card">
-<div class="hd"><h2>کارت ذخیرهٔ محلی</h2>{{ h("اگر درگاه کارتی برنگرداند، برنامه همین شماره را نشان می‌دهد. کارت‌های بالا جدا هستند و روی درگاه می‌مانند.") }}</div>
-<form method="post" action="/admin/cards/local" class="fields">
-<div class="money three">
-<label>شماره کارت<input name="card_number" dir="ltr" value="{{ s.card_number }}"></label>
-<label>نام صاحب کارت<input name="card_holder" value="{{ s.card_holder }}"></label>
-<label>بانک{{ bank_select(s.card_bank, 'name="card_bank"') }}</label>
-</div>
-<div class="actions"><button type="submit">ذخیره کارت محلی</button></div>
-</form>
-</section>
-
-<section class="card">
-<div class="hd"><h2>بروزرسانی ویراکارت</h2>{{ h("بررسی آخرین نسخه و CHANGELOG از مخزن GitHub. نیاز به توکن GitHub در تنظیمات دارد (اختیاری).") }}</div>
+<div class="hd"><h2>بروزرسانی ویراکارت</h2>{{ h("فقط آخرین نسخه مخزن گیت‌هاب را نشان می‌دهد و چیزی را نصب نمی‌کند.") }}</div>
 <div class="actions">
 <button type="button" id="check-update" style="background:#F5C518;color:#0D0D0D;border:none;">بررسی به‌روزرسانی</button>
 </div>
@@ -113,7 +64,7 @@ async function loadLocalCards() {
   const data = await res.json();
   const box = document.getElementById('local-cards');
   if (!data.cards || !data.cards.length) {
-    box.innerHTML = '<p class="hint">هنوز کارت محلی ویراکارت ثبت نشده.</p>';
+    box.innerHTML = '<p class="hint">هنوز کارت ویراکارت ثبت نشده.</p>';
     return;
   }
   box.innerHTML = data.cards.map(c => `
