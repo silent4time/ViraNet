@@ -9,12 +9,23 @@
 <link rel="icon" href="/static/admin-icon-192.png?v=1" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/admin-apple-touch-icon.png?v=1">
 <style>
-.side .navgroup{display:flex;flex-direction:column;gap:2px;margin:2px 0}
-.side button.navparent{background:transparent;color:var(--sideink);border:0;box-shadow:none;width:100%;height:auto;min-height:44px;padding:11px 12px;border-radius:12px;justify-content:flex-start;font-weight:700}
-.side .navsub{display:flex;flex-direction:column;gap:2px;padding-inline-start:14px}
-.side .navsub a{opacity:.95}
-.bar .navgroup{display:contents}
-.bar button.navparent{display:none}
+.side details.navgroup{display:block;margin:2px 0}
+.side details.navgroup summary.on,.bar details.navgroup summary.on{background:#e2b56a2b;color:#f8e7c4}
+.side details.navgroup summary{list-style:none;cursor:pointer;color:var(--sideink);background:transparent;border-radius:12px;min-height:44px;padding:11px 12px;display:flex;align-items:center;justify-content:space-between;font-weight:700}
+.side details.navgroup summary::-webkit-details-marker{display:none}
+.side details.navgroup summary::after{content:"";width:7px;height:7px;border-inline-start:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);flex:none}
+.side details.navgroup[open] summary::after{transform:rotate(135deg)}
+.side details.navgroup .navsub{display:none}
+.side details.navgroup[open] .navsub{display:flex;flex-direction:column;gap:2px;margin:2px 8px 8px;padding:6px;background:#ffffff14;border-radius:12px}
+.side .navsub a{border-radius:10px;font-size:15px}
+.bar details.navgroup{position:relative}
+.bar details.navgroup summary{list-style:none;cursor:pointer;color:var(--sideink);border-radius:999px;min-height:44px;padding:8px 10px;display:inline-flex;align-items:center;gap:8px}
+.bar details.navgroup summary::-webkit-details-marker{display:none}
+.bar details.navgroup summary::after{content:"";width:7px;height:7px;border-inline-start:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}
+.bar details.navgroup[open] summary::after{transform:rotate(135deg)}
+.bar details.navgroup .navsub{display:none;position:absolute;top:calc(100% + 6px);inset-inline-end:0;min-width:190px;padding:6px;background:#171410;border:1px solid #ffffff2e;border-radius:12px;z-index:8}
+.bar details.navgroup[open] .navsub{display:flex;flex-direction:column}
+.bar .navsub a{border-radius:10px;justify-content:flex-start}
 </style>
 </head><body{% if request.url.path.startswith('/admin/login') %} class="gate"{% endif %}>
 {% macro theme_btn() -%}
@@ -31,12 +42,12 @@
 <div class="sidehead"><a class="word" href="/admin"><span class="markv" aria-hidden="true"></span><span>{{ s.panel_name }}</span></a><div class="sideacts"><button type="button" class="iconbtn navclose" aria-label="بستن منو"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg></button>{{ theme_btn() }}{{ out_btn() }}</div></div>
 <nav aria-label="ناوبری کناری">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
-<div class="navgroup">
-<button type="button" class="navparent" aria-expanded="true">تنظیمات درگاه پرداخت</button>
+<details class="navgroup">
+<summary class="{{ 'on' if path=='/admin/cards' }}">تنظیمات درگاه پرداخت</summary>
 <div class="navsub">
 <a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">ویراکارت</a>
 </div>
-</div>
+</details>
 <a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
 <a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">مدیریت صفحه پنل کاربری</a>
 <a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
@@ -56,12 +67,12 @@
 <a class="word" href="/admin">{{ s.panel_name }}</a>
 <nav aria-label="ناوبری بالا">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
-<div class="navgroup">
-<button type="button" class="navparent" aria-expanded="true">تنظیمات درگاه پرداخت</button>
+<details class="navgroup">
+<summary class="{{ 'on' if path=='/admin/cards' }}">تنظیمات درگاه پرداخت</summary>
 <div class="navsub">
 <a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">ویراکارت</a>
 </div>
-</div>
+</details>
 <a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
 <a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">مدیریت صفحه پنل کاربری</a>
 <a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
