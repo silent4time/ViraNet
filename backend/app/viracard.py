@@ -42,6 +42,30 @@ def allocate_amount(base_rial: int, used_rials: list[int], unique: bool,
 
 
 # ---------------------------------------------------------------------------
+# Smart card selection: prefer card with fewest open orders of the same amount
+# ---------------------------------------------------------------------------
+
+def select_card(amount_rial: int, cards: list[dict] | None = None) -> dict | None:
+    """Return the best card for a new order of this amount (least occupied)."""
+    if cards is None:
+        cards = [c for c in list_cards() if c.get("enabled")]
+    if not cards:
+        return None
+    # Count open orders per card last4
+    open_orders = db.q("SELECT card_last4, COUNT(*) as cnt FROM orders WHERE status IN ('pending','review') AND amount=? GROUP BY card_last4", (amount_rial,))
+    counts = {str(o.get("card_last4") or ""): int(o.get("cnt") or 0) for o in open_orders}
+    best = None
+    best_count = 10**9
+    for c in cards:
+        last4 = _last4(c.get("number"))
+        cnt = counts.get(last4, 0)
+        if cnt < best_count:
+            best = c
+            best_count = cnt
+    return best
+
+
+# ---------------------------------------------------------------------------
 # Deposit matching (ported and extended from viracard_match_deposit)
 # Works with original amount + time window + optional receipt
 # ---------------------------------------------------------------------------
