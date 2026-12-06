@@ -84,3 +84,22 @@ def register(app):
         if not request.session.get("admin"):
             return JSONResponse({"ok": False, "error": "auth"}, status_code=403)
         return {"ok": True, "cards": viracard.list_cards()}
+
+    @app.post("/admin/viracard/cards")
+    async def admin_add_card(request: Request):
+        """Add a local ViraCard card."""
+        if not request.session.get("admin"):
+            return JSONResponse({"ok": False, "error": "auth"}, status_code=403)
+        try:
+            body = await request.json()
+            cid = viracard.save_card(
+                number=body.get("number", ""),
+                holder=body.get("holder", ""),
+                bank=body.get("bank", ""),
+                account=body.get("account", ""),
+                sms_sender=body.get("sms_sender", ""),
+                sms_sample=body.get("sms_sample", ""),
+            )
+            return {"ok": True, "id": cid}
+        except Exception as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
