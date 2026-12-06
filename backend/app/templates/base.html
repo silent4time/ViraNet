@@ -5,46 +5,9 @@
 <title>{{ s.panel_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=37">
+<link rel="stylesheet" href="/static/admin.css?v=38">
 <link rel="icon" href="/static/admin-icon-192.png?v=1" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/admin-apple-touch-icon.png?v=1">
-<style>
-.side nav{display:flex;flex-direction:column;gap:8px}
-.side nav > a,
-.side details.navgroup summary{
-  width:100%;box-sizing:border-box;color:var(--sideink);background:transparent;
-  border:1px solid #e2b56a;border-radius:14px;min-height:46px;padding:11px 14px;
-  display:flex;align-items:center;justify-content:flex-start;
-}
-.side details.navgroup{display:block;margin:0}
-.side details.navgroup summary{list-style:none;cursor:pointer;font-weight:700;justify-content:space-between}
-.side details.navgroup summary::-webkit-details-marker{display:none}
-.side details.navgroup summary::after{
-  content:"";width:8px;height:8px;flex:none;margin-inline-start:18px;
-  border-right:2px solid #e2b56a;border-bottom:2px solid #e2b56a;transform:rotate(45deg);
-}
-.side details.navgroup[open] summary::after{transform:rotate(-135deg)}
-.side details.navgroup summary.on,.side nav > a.on{background:#e2b56a2b;color:#f8e7c4}
-.side details.navgroup .navsub{display:none}
-.side details.navgroup[open] .navsub{
-  display:flex;flex-direction:column;gap:6px;
-  margin:10px 0 2px 4px;margin-inline-start:28px;
-  padding:8px;background:#ffffff10;border:1px solid #e2b56a;border-radius:14px;
-}
-.side .navsub a{
-  width:100%;box-sizing:border-box;border:1px solid #e2b56aaa;border-radius:12px;
-  min-height:42px;padding:10px 14px;padding-inline-start:22px;font-size:15px;justify-content:flex-start;
-}
-.bar details.navgroup{position:relative}
-.bar details.navgroup summary{list-style:none;cursor:pointer;color:var(--sideink);border:1px solid #e2b56a;border-radius:14px;min-height:44px;padding:8px 12px;display:inline-flex;align-items:center;justify-content:space-between;gap:16px}
-.bar details.navgroup summary::-webkit-details-marker{display:none}
-.bar details.navgroup summary::after{content:"";width:8px;height:8px;flex:none;border-right:2px solid #e2b56a;border-bottom:2px solid #e2b56a;transform:rotate(45deg)}
-.bar details.navgroup[open] summary::after{transform:rotate(-135deg)}
-.bar details.navgroup summary.on{background:#e2b56a2b;color:#f8e7c4}
-.bar details.navgroup .navsub{display:none;position:absolute;top:calc(100% + 8px);inset-inline-end:0;min-width:210px;padding:8px;background:#171410;border:1px solid #e2b56a;border-radius:14px;z-index:8}
-.bar details.navgroup[open] .navsub{display:flex;flex-direction:column;gap:6px}
-.bar .navsub a{border:1px solid #e2b56aaa;border-radius:12px;justify-content:flex-start;padding-inline-start:18px}
-</style>
 </head><body{% if request.url.path.startswith('/admin/login') %} class="gate"{% endif %}>
 {% macro theme_btn() -%}
 <button type="button" class="iconbtn" data-theme aria-label="حالت" title="حالت"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.2a9.8 9.8 0 1 0 9.8 9.8A8 8 0 0 1 12 2.2z"/></svg></button>
