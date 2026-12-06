@@ -621,6 +621,7 @@ def _shop_public_order(o):
 
 def _shop_live_orders(req):
     views = []
+    keep = []
     for item in _shop_order_keys(req):
         o = db.q("SELECT * FROM orders WHERE id=?", (item["id"],), one=True)
         if not o or not hmac.compare_digest(str(o.get("token") or ""), item["token"]):
@@ -629,7 +630,12 @@ def _shop_live_orders(req):
             o = orders.refresh(o)
         except Exception:
             pass
+        if o.get("status") in ("rejected", "expired", "cancelled"):
+            continue
+        keep.append(item)
         views.append(_shop_public_order(o))
+    if keep != _shop_order_keys(req):
+        req.session["shop_orders"] = keep
     return views
 
 @app.get("/favicon.ico", include_in_schema=False)
