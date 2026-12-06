@@ -59,6 +59,18 @@
 <div class="actions"><button type="submit">{{ 'ساخت توکن تازه' if token_set else 'ساخت توکن' }}</button></div>
 </form>
 </section>
+{% if dest_json %}
+<section class="card">
+<div class="hd"><h2>مقصد ویراپی</h2>{{ h("همین را در فروشگاه ویترین گوشی بگذارید. اسکن QR یا جای‌گذاری JSON، هر دو یک مقصد هستند. برای فروشگاه رباتی قبول نمی‌شود.") }}</div>
+<div class="actions">{{ dest_svg|safe }}</div>
+<label>متن JSON<textarea dir="ltr" readonly rows="6">{{ dest_json }}</textarea></label>
+<p class="hint"><button type="button" data-copy="{{ dest_json }}">کپی JSON</button> این متن توکن را هم دارد. در گفتگو نفرستید.</p>
+</section>
+{% elif token_set or fresh_token %}
+<section class="card">
+<p class="hint">توکن هست، ولی آدرس https مقصد ساخته نشد. صفحه را از همان دامنهٔ سایت باز کنید.</p>
+</section>
+{% endif %}
 
 <section class="card">
 <div class="hd"><h2>لاگ وب‌هوک ویراپی</h2>{{ h("خبر واریزی که ویراپی می‌فرستد اینجا می‌آید. تا وقتی آن اتصال ساخته نشده، این بخش خالی است.") }}</div>

@@ -1541,11 +1541,14 @@ def cards_page(req: Request):
     for event in events:
         event["shamsi"] = jalali.to_shamsi(event.get("created") or 0)
         event["payload_short"] = str(event.get("payload") or "")[:300]
+    shown = req.session.pop("viracard_token_once", "") or ""
+    dest_json, dest_svg = _viracard_destination(req)
     return render(req, "cards.html", shop=shop, shop_error=shop_error,
                   cards=viracard.list_cards(), events=events,
                   hook_url=_viracard_hook_url(req),
                   token_set=bool(str(db.get("viracard_token") or "").strip()),
-                  fresh_token=req.session.pop("viracard_token_once", "") or "")
+                  fresh_token=shown,
+                  dest_json=dest_json, dest_svg=dest_svg)
 
 def _viracard_hook_url(req):
     base = str(db.get("backend_public_url") or "").strip().rstrip("/")
@@ -1553,6 +1556,59 @@ def _viracard_hook_url(req):
         return base + "/api/viracard/hook"
     host = (req.headers.get("host") or "").split(":")[0].strip()
     return ("https://" + host + "/api/viracard/hook") if host else ""
+
+def _viracard_destination(req):
+    """JSON the ViraPay phone accepts as a destination QR. Empty until a token exists."""
+    token = str(db.get("viracard_token") or "").strip()
+    api = _viracard_hook_url(req)
+    if len(token) < 16 or any(ch.isspace() for ch in token) or not api.startswith("https://"):
+        return "", ""
+    store = str(db.get("viracard_store") or "").strip()
+    if not re.fullmatch(r"[A-Z0-9]{2,8}", store):
+        store = "VNET"
+        db.put("viracard_store", store)
+    secret = str(db.get("viracard_sms_secret") or "").strip()
+    if not re.fullmatch(r"[A-Z2-7]{52}", secret):
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        secret = "".join(secrets.choice(alphabet) for _ in range(52))
+        db.put("viracard_sms_secret", secret)
+    payload = {
+        "v": 1,
+        "t": "viracard-dest",
+        "kind": "wc",
+        "store": store,
+        "secret": secret,
+        "mac_len": 8,
+        "name": "ویرانت",
+        "api": api,
+        "token": token,
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(raw.encode("utf-8")) > 600:
+        payload.pop("name", None)
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(raw.encode("utf-8")) > 600:
+        return "", ""
+    return raw, _qr_svg(raw)
+
+def _qr_svg(text):
+    from .qrcodegen import QrCode
+    qr = QrCode.encode_text(text, QrCode.Ecc.MEDIUM)
+    border, scale = 2, 4
+    n = qr.get_size()
+    dim = (n + border * 2) * scale
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" width="232" height="232" role="img" aria-label="کد QR مقصد">',
+        f'<rect width="{dim}" height="{dim}" fill="#fff"/>',
+    ]
+    for y in range(n):
+        for x in range(n):
+            if qr.get_module(x, y):
+                parts.append(
+                    f'<rect x="{(x + border) * scale}" y="{(y + border) * scale}" width="{scale}" height="{scale}" fill="#111"/>'
+                )
+    parts.append("</svg>")
+    return "".join(parts)
 
 @app.post("/admin/cards/token")
 async def cards_token(req: Request):
