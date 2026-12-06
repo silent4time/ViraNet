@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block c %}
 <header class="mast"><div><p class="eyebrow">کارت به کارت</p><h1>سفارش‌ها</h1></div></header>
 <section class="card"><div class="table-wrap"><table>
-<thead><tr><th>شماره</th><th>نوع</th><th>پلن</th><th>مبلغ</th><th>کد پیگیری</th><th>کاربر</th><th>تاریخ</th><th>وضعیت</th><th>اقدام</th></tr></thead>
+<thead><tr><th>شماره</th><th>نوع</th><th>پلن</th><th>مبلغ</th><th>کد پیگیری</th><th>کاربر</th><th>تاریخ سفارش</th><th>وضعیت</th><th>اقدام</th></tr></thead>
 <tbody>
 {% for o in orders %}<tr>
 <td>{{o.id}}</td>
@@ -11,10 +11,8 @@
 <td>{{o.tracking}}</td>
 <td>{{o.username}}</td>
 <td>
-  {% if o.created %}
-    <small>میلادی: {{ o.created|default('') }}</small><br>
-    <small>شمسی: {{ o.shamsi|default('—') }}</small>
-  {% else %}—{% endif %}
+  <small>میلادی: {{ o.created_str or '—' }}</small><br>
+  <small>شمسی: {{ o.shamsi or '—' }}</small>
 </td>
 <td>{{ fa.get(o.status,o.status) }} {{o.error or ''}}</td>
 <td>{% if o.status not in ['done','rejected'] %}<div class="acts">
