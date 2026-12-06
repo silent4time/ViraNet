@@ -338,7 +338,7 @@ def api_order(b: OrderIn):
             raise HTTPException(503, "کارتی برای واریز تنظیم نشده است")
         last4 = pay_last4(amount, b.card_last4)
         o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), last4,
-                          method, b.amount or None)
+                          method, amount or None)
     except ValueError as e:
         raise HTTPException(400, str(e))
     bot.notify_order(o)
@@ -961,7 +961,7 @@ async def shop_checkout(req: Request):
             # Amount is chosen on the server. The browser cannot name a price or touch the wallet.
             plan = by_id[pid]
             amount = int(plan.get("renew_toman") or 0) if kind == "renew" else int(plan.get("price_toman") or 0)
-            row = orders.create(kind, pid, username, "", pay_last4(amount), "card", None)
+            row = orders.create(kind, pid, username, "", pay_last4(amount), "card", amount)
             orders.remember_email(row["id"], email)
             row = db.q("SELECT * FROM orders WHERE id=?", (row["id"],), one=True)
             made.append({"id": row["id"], "token": row["token"]})

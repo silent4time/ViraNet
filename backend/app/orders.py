@@ -36,8 +36,9 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
         "tracking": tracking or "",
         "card_last4": card_last4 or "",
     }
-    if amount not in (None, "", 0, "0"):
-        payload["amount_toman"] = int(amount)
+    asked = int(amount) if amount not in (None, "", 0, "0") else 0
+    if asked:
+        payload["amount_toman"] = asked
     body = gateway.place_order(payload)
     if not body.get("ok"):
         raise ValueError(body.get("error_fa") or body.get("error") or "سفارش در nvpanel ثبت نشد")
@@ -48,7 +49,8 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
     now = time.time()
     oid = db.q("INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
                "status,created,updated,remote_id,method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (secrets.token_urlsafe(16), kind, 0, body.get("title") or "", int(body.get("amount_toman") or 0),
+               (secrets.token_urlsafe(16), kind, 0, body.get("title") or "",
+                asked or int(body.get("amount_toman") or 0),
                 str(body.get("product_id") or plan_id), username or "", tracking, card_last4 or "",
                 body.get("status") or "pending", now, now, remote_id, method or "card"))
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
@@ -237,11 +239,6 @@ def send_account_info(username, password, product_id, product_title, email):
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
 
-def _fa_amount(n) -> str:
-    s = f"{int(n):,}".replace(",", "٬")
-    return s.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
-
-
 def public(o):
     r = json.loads(o["result"] or "{}") if o["status"] == "done" else {}
     out = {"id": o["id"], "status": o["status"], "status_fa": STATUS_FA.get(o["status"], o["status"]),
@@ -249,7 +246,7 @@ def public(o):
             "username": r.get("username") or o["username"], "password": r.get("password"),
             "expire_at_jalali": r.get("expire_at_jalali")}
     if o.get("status") == "pending" and (o.get("method") or "card") == "card" and o.get("amount"):
-        out["status_fa"] = "دقیقاً %s تومان را واریز کنید" % _fa_amount(o["amount"])
+        out["status_fa"] = "در انتظار واریز"
     if o.get("remote_id"):
         out["pay_ref"] = o["remote_id"]
     if o.get("method"):

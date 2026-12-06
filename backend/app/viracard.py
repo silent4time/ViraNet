@@ -97,8 +97,8 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
     for o in orders:
         if o.get("status") not in ("pending", "review"):
             continue
-        # Primary match: amount (original, not unique)
-        if int(o.get("amount") or 0) != rial:
+        toman = int(o.get("amount") or 0)
+        if toman <= 0 or rial not in (toman, toman * 10):
             continue
         created = float(o.get("created") or 0)
         if when < created - skew:

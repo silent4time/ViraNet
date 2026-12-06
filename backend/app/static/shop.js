@@ -459,7 +459,7 @@
 
   function statusText(order) {
     if (order.status === "done") return "انجام شد";
-    if (order.status === "pending") return "در انتظار واریز دقیق";
+    if (order.status === "pending") return "در انتظار واریز";
     return order.status_fa || order.status || "";
   }
 
@@ -473,7 +473,7 @@
     var orders = data.orders || [];
     if (!orders.length) box.appendChild(el("<p class='empty'>فاکتوری در این مرورگر نیست.</p>"));
     orders.forEach(function (order) {
-      var item = el("<article class='card bill'><div class='row'><h2></h2><span class='pill'></span></div><p class='pay'><span>مبلغ دقیق</span> <code></code> <button type='button' class='tiny'>کپی مبلغ</button></p><p class='muted'></p></article>");
+      var item = el("<article class='card bill'><div class='row'><h2></h2><span class='pill'></span></div><p class='pay'><span>مبلغ</span> <code></code> <button type='button' class='tiny'>کپی مبلغ</button></p><p class='muted'></p></article>");
       item.querySelector("h2").textContent = (order.kind === "renew" ? "تمدید " : "خرید ") + (order.plan || "");
       item.querySelector(".pill").textContent = statusText(order);
       item.querySelector("code").textContent = money(order.amount);
