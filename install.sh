@@ -164,16 +164,17 @@ fetch(){
     ok "local source copied (سورس محلی کپی شد), version $(cat "$SRC/VERSION" 2>/dev/null || echo '?')"; return 0
   fi
   repo_ok
+  export GIT_TERMINAL_PROMPT=0
   local url="https://github.com/$REPO.git"
   if [ -d "$SRC/.git" ]; then
     git -C "$SRC" remote set-url origin "$url"
-    git_with_token git -c credential.helper= -C "$SRC" fetch -q --depth 1 origin "$ref" || die "download failed (دریافت ناموفق بود): $ref"
+    git_with_token git -c advice.detachedHead=false -c credential.helper= -C "$SRC" fetch -q --depth 1 origin "$ref" || die "download failed (دریافت ناموفق بود): $ref"
     git -C "$SRC" reset -q --hard FETCH_HEAD
   else
     local stage
     stage=$(mktemp -d)
-    git_with_token git -c credential.helper= clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$stage" || { rm -rf "$stage"; die "source download failed, check the token (دریافت سورس ناموفق بود، توکن را بررسی کنید)"; }
-    git -C "$stage" sparse-checkout set --no-cone '/backend/' '!/backend/seed/' '/tools/' '/install.sh' '/README-fa.md' '/VERSION' '/CHANGELOG-fa.md'
+    git_with_token git -c advice.detachedHead=false -c credential.helper= clone -q --depth 1 --filter=blob:none --sparse -b "$ref" "$url" "$stage" || { rm -rf "$stage"; die "source download failed, check the token (دریافت سورس ناموفق بود، توکن را بررسی کنید)"; }
+    git_with_token git -c credential.helper= -C "$stage" sparse-checkout set --no-cone '/backend/' '!/backend/seed/' '/tools/' '/install.sh' '/README-fa.md' '/VERSION' '/CHANGELOG-fa.md' || { rm -rf "$stage"; die "source download failed, check the token (دریافت سورس ناموفق بود، توکن را بررسی کنید)"; }
     rm -rf "$SRC"
     mv "$stage" "$SRC"
   fi
