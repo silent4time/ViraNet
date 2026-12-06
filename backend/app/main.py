@@ -9,7 +9,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login, ovpnutil, profiles, viracard_routes
+from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login, ovpnutil, profiles
 
 HERE = pathlib.Path(__file__).resolve().parent
 IRAN_BANKS = [
@@ -2409,4 +2409,4 @@ def do_update(req: Request):
     return redir("/admin/about", m)
 
 # ViraCard webhook + admin routes
-viracard_routes.register(app)
+# viracard_routes.register(app)  # disabled for now
