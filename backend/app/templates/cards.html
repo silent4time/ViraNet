@@ -26,7 +26,6 @@
 <article class="card">
 <strong dir="ltr">{{ c.number }}</strong> — {{ c.holder or '' }}{% if c.bank %} ({{ c.bank }}){% endif %}
 {% if not c.enabled %}<span class="pill bad">خاموش</span>{% endif %}
-<br><small>حساب: {{ c.account or '—' }} | سرشماره: {{ c.sms_sender or '—' }}</small>
 </article>
 {% endfor %}
 {% else %}
@@ -39,11 +38,6 @@
 <label>شماره کارت<input name="number" dir="ltr" inputmode="numeric" required></label>
 <label>صاحب<input name="holder"></label>
 <label>بانک{{ bank_select('', 'name="bank"') }}</label>
-</div>
-<div class="money three">
-<label>شماره حساب<input name="account" dir="ltr"></label>
-<label>سرشماره پیامک<input name="sms_sender" dir="ltr"></label>
-<label>نمونه پیامک<input name="sms_sample"></label>
 </div>
 <div class="actions"><button type="submit">افزودن کارت</button></div>
 </form>
