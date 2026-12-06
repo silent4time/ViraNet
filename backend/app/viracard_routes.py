@@ -115,14 +115,6 @@ def register(app):
             e["shamsi"] = jalali.to_shamsi(e.get("created") or 0)
         return {"ok": True, "events": events}
 
-    @app.get("/admin/viracard/update")
-    async def admin_update_check(request: Request):
-        """Check for ViraCard updates from GitHub."""
-        if not request.session.get("admin"):
-            return JSONResponse({"ok": False, "error": "auth"}, status_code=403)
-        from . import viracard_update
-        return viracard_update.check_update()
-
     @app.get("/api/viracard/recommend")
     async def recommend_card(request: Request, amount: int = 0):
         """Recommend a card for a new purchase (smart selection). Public for app/panel."""

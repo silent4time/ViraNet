@@ -5,7 +5,7 @@
 <p class="eyebrow">تنظیمات درگاه پرداخت</p>
 <h1>ویراکارت</h1>
 </div>
-{{ h("کارت‌های ویراکارت، لاگ واریز و بررسی نسخه اینجاست. کارت‌های درگاه قبلی از این صفحه برداشته شده.") }}
+{{ h("کارت واریز و خبرهای رسیده از ویراپی اینجاست. کارت‌های درگاه قبلی از این صفحه برداشته شده.") }}
 </div>
 </header>
 {% if shop %}
@@ -20,13 +20,21 @@
 {% if shop_error %}<div class="card err">{{ shop_error }}</div>{% endif %}
 
 <section class="card">
-<div class="hd"><h2>کارت‌های ویراکارت</h2>{{ h("همین کارت‌ها برای نمایش به خریدار و تطبیق واریز ویراپی استفاده می‌شوند. شماره حساب و نمونه پیامک اختیاری است.") }}</div>
-<div id="local-cards">
-<p class="hint">در حال بارگذاری...</p>
-</div>
+<div class="hd"><h2>کارت‌های ویراکارت</h2>{{ h("همین کارت‌ها روی صورتحساب خریدار نشان داده می‌شوند.") }}</div>
+{% if cards %}
+{% for c in cards %}
+<article class="card">
+<strong dir="ltr">{{ c.number }}</strong> — {{ c.holder or '' }}{% if c.bank %} ({{ c.bank }}){% endif %}
+{% if not c.enabled %}<span class="pill bad">خاموش</span>{% endif %}
+<br><small>حساب: {{ c.account or '—' }} | سرشماره: {{ c.sms_sender or '—' }}</small>
+</article>
+{% endfor %}
+{% else %}
+<p class="hint">هنوز کارتی ثبت نشده.</p>
+{% endif %}
 <article class="card">
 <div class="hd"><h2>افزودن کارت</h2></div>
-<form id="add-local-card" class="fields">
+<form method="post" action="/admin/cards/add" class="fields">
 <div class="money three">
 <label>شماره کارت<input name="number" dir="ltr" inputmode="numeric" required></label>
 <label>صاحب<input name="holder"></label>
@@ -37,98 +45,25 @@
 <label>سرشماره پیامک<input name="sms_sender" dir="ltr"></label>
 <label>نمونه پیامک<input name="sms_sample"></label>
 </div>
-<div class="actions"><button type="submit" style="background:#F5C518;color:#0D0D0D;border:none;">افزودن کارت</button></div>
+<div class="actions"><button type="submit">افزودن کارت</button></div>
 </form>
 </article>
 </section>
 
 <section class="card">
-<div class="hd"><h2>لاگ وب‌هوک ویراپی</h2>{{ h("آخرین رویدادهای دریافتی از ویراپی. تاریخ میلادی و شمسی هر دو نمایش داده می‌شود.") }}</div>
-<div id="webhook-log">
-<p class="hint">در حال بارگذاری...</p>
-</div>
+<div class="hd"><h2>لاگ وب‌هوک ویراپی</h2>{{ h("خبر واریزی که ویراپی می‌فرستد اینجا می‌آید. تا وقتی آن اتصال ساخته نشده، این بخش خالی است.") }}</div>
+{% if events %}
+{% for e in events %}
+<article class="card">
+<strong>{{ e.kind or 'رویداد' }}</strong>
+<br><small>میلادی: {{ e.created or '—' }}</small>
+<br><small>شمسی: {{ e.shamsi or '—' }}</small>
+<br><small dir="ltr">{{ e.event_id }}</small>
+{% if e.payload_short %}<pre>{{ e.payload_short }}</pre>{% endif %}
+</article>
+{% endfor %}
+{% else %}
+<p class="hint">هنوز خبری از ویراپی نرسیده.</p>
+{% endif %}
 </section>
-
-<section class="card">
-<div class="hd"><h2>بروزرسانی ویراکارت</h2>{{ h("فقط آخرین نسخه مخزن گیت‌هاب را نشان می‌دهد و چیزی را نصب نمی‌کند.") }}</div>
-<div class="actions">
-<button type="button" id="check-update" style="background:#F5C518;color:#0D0D0D;border:none;">بررسی به‌روزرسانی</button>
-</div>
-<div id="update-result" class="hint" style="margin-top:12px;"></div>
-</section>
-
-<script>
-async function loadLocalCards() {
-  const res = await fetch('/admin/viracard/cards');
-  if (!res.ok) return;
-  const data = await res.json();
-  const box = document.getElementById('local-cards');
-  if (!data.cards || !data.cards.length) {
-    box.innerHTML = '<p class="hint">هنوز کارت ویراکارت ثبت نشده.</p>';
-    return;
-  }
-  box.innerHTML = data.cards.map(c => `
-    <article class="card">
-      <strong>${c.number}</strong> — ${c.holder || ''} (${c.bank || ''})
-      <br><small>حساب: ${c.account || '—'} | سرشماره: ${c.sms_sender || '—'}</small>
-    </article>
-  `).join('');
-}
-loadLocalCards();
-
-async function loadWebhookLog() {
-  const res = await fetch('/admin/viracard/events');
-  if (!res.ok) return;
-  const data = await res.json();
-  const box = document.getElementById('webhook-log');
-  if (!data.events || !data.events.length) {
-    box.innerHTML = '<p class="hint">هنوز رویدادی ثبت نشده.</p>';
-    return;
-  }
-  box.innerHTML = data.events.map(e => {
-    const greg = new Date(e.created * 1000).toLocaleString('en-GB');
-    const shamsi = e.shamsi || '—';
-    return `
-      <article class="card">
-        <strong>${e.kind}</strong>
-        <br><small>میلادی: ${greg}</small>
-        <br><small>شمسی: ${shamsi}</small>
-        <br><small>${e.event_id}</small>
-        <pre style="white-space:pre-wrap;font-size:12px;margin-top:8px;">${e.payload.substring(0, 300)}</pre>
-      </article>
-    `;
-  }).join('');
-}
-loadWebhookLog();
-
-document.getElementById('add-local-card').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const fd = new FormData(e.target);
-  const body = Object.fromEntries(fd);
-  const res = await fetch('/admin/viracard/cards', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json', 'x-csrf-token': document.querySelector('meta[name=csrf]')?.content || ''},
-    body: JSON.stringify(body)
-  });
-  if (res.ok) {
-    e.target.reset();
-    loadLocalCards();
-    alert('کارت اضافه شد');
-  } else {
-    alert('خطا در افزودن کارت');
-  }
-});
-
-document.getElementById('check-update').addEventListener('click', async () => {
-  const box = document.getElementById('update-result');
-  box.textContent = 'در حال بررسی...';
-  const res = await fetch('/admin/viracard/update');
-  const data = await res.json();
-  if (data.ok) {
-    box.innerHTML = `<strong>نسخه: ${data.version}</strong><br>تاریخ: ${data.published || '—'}<br><pre style="white-space:pre-wrap;">${data.body || ''}</pre><a href="${data.html_url}" target="_blank">مشاهده در GitHub</a>`;
-  } else {
-    box.textContent = 'خطا: ' + (data.error || 'نامشخص');
-  }
-});
-</script>
 {% endblock %}

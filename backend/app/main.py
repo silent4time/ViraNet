@@ -1534,8 +1534,35 @@ def _public_users(rows):
 @app.get("/admin/cards", response_class=HTMLResponse)
 def cards_page(req: Request):
     need(req)
+    from . import jalali, viracard
     shop, shop_error = _load_shop()
-    return render(req, "cards.html", shop=shop, shop_error=shop_error)
+    viracard.ensure_tables()
+    events = db.q("SELECT event_id, kind, payload, created FROM viracard_events ORDER BY created DESC LIMIT 30")
+    for event in events:
+        event["shamsi"] = jalali.to_shamsi(event.get("created") or 0)
+        event["payload_short"] = str(event.get("payload") or "")[:300]
+    return render(req, "cards.html", shop=shop, shop_error=shop_error,
+                  cards=viracard.list_cards(), events=events)
+
+@app.post("/admin/cards/add")
+async def cards_add(req: Request):
+    need(req)
+    from . import viracard
+    form = await req.form()
+    try:
+        viracard.save_card(
+            number=str(form.get("number") or ""),
+            holder=str(form.get("holder") or "")[:80],
+            bank=str(form.get("bank") or "")[:80],
+            account=str(form.get("account") or "")[:40],
+            sms_sender=str(form.get("sms_sender") or "")[:40],
+            sms_sample=str(form.get("sms_sample") or "")[:500],
+        )
+    except ValueError as e:
+        return redir("/admin/cards", str(e))
+    except Exception:
+        return redir("/admin/cards", "کارت ذخیره نشد")
+    return redir("/admin/cards", "کارت اضافه شد")
 
 @app.post("/admin/cards/local")
 async def cards_local(req: Request):
