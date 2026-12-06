@@ -2,10 +2,13 @@
 (Bale base URL: https://tapi.bale.ai/bot<token>/). Uses long polling so no public webhook is needed.
 A filled Telegram card and a filled Bale card both receive the payment message."""
 import threading, time, logging, httpx
-from . import db, orders
+from . import db, orders, gateway
 
 log = logging.getLogger("bot")
 BASES = {"telegram": "https://api.telegram.org", "bale": "https://tapi.bale.ai"}
+LOW_BALANCE_THRESHOLD = 1_000_000  # تومان
+_last_low_alert = 0.0
+_ALERT_COOLDOWN = 3600 * 6  # هر ۶ ساعت یک بار
 
 def endpoints():
     found = []
@@ -62,6 +65,21 @@ def send(text):
             last = r
     return last
 
+def check_low_balance():
+    """اگر موجودی زیر ۱ میلیون بود و قبلاً اعلان نداده بود، پیام می‌فرستد."""
+    global _last_low_alert
+    now = time.time()
+    if now - _last_low_alert < _ALERT_COOLDOWN:
+        return
+    try:
+        bal = gateway.balance()
+        amount = int(bal.get("balance") or bal.get("toman") or 0)
+        if amount < LOW_BALANCE_THRESHOLD:
+            send(f"⚠️ موجودی ویرانت زیر ۱ میلیون تومان است\n\nموجودی فعلی: {fmt(amount)} تومان")
+            _last_low_alert = now
+    except Exception as e:
+        log.warning("low balance check failed: %s", e)
+
 def _handle(ep, cb):
     data = cb.get("data", "")
     chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
@@ -81,11 +99,16 @@ def _handle(ep, cb):
 
 def loop():
     offsets = {"telegram": 0, "bale": 0}
+    last_balance_check = 0.0
     while True:
         eps = endpoints()
         if not eps:
             time.sleep(10)
             continue
+        # چک موجودی هر ۱۰ دقیقه
+        if time.time() - last_balance_check > 600:
+            check_low_balance()
+            last_balance_check = time.time()
         progressed = False
         for ep in eps:
             r = call_ep(ep, "getUpdates", offset=offsets[ep["platform"]], timeout=15,
