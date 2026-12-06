@@ -51,10 +51,35 @@
 <label>صاحب<input id="add-holder"></label>
 <label>بانک{{ bank_select('', 'id="add-bank"') }}</label>
 </div>
-<div class="actions"><button type="button" id="add-card">افزودن کارت</button></div>
+<div class="actions"><button type="button" id="add-card" style="background:#F5C518;color:#0D0D0D;border:none;">افزودن کارت</button></div>
 </div>
 </article>
 {% endif %}
+
+<!-- Local ViraCard cards (independent of nvpanel) -->
+<section class="card">
+<div class="hd"><h2>کارت‌های محلی ویراکارت</h2>{{ h("این کارت‌ها برای تطبیق وب‌هوک ویراپی استفاده می‌شوند. شماره حساب و نمونه پیامک اختیاری است.") }}</div>
+<div id="local-cards">
+<p class="hint">در حال بارگذاری از سرور...</p>
+</div>
+<article class="card">
+<div class="hd"><h2>افزودن کارت محلی</h2></div>
+<form id="add-local-card" class="fields">
+<div class="money three">
+<label>شماره کارت<input name="number" dir="ltr" inputmode="numeric" required></label>
+<label>صاحب<input name="holder"></label>
+<label>بانک{{ bank_select('', 'name="bank"') }}</label>
+</div>
+<div class="money three">
+<label>شماره حساب<input name="account" dir="ltr"></label>
+<label>سرشماره پیامک<input name="sms_sender" dir="ltr"></label>
+<label>نمونه پیامک<input name="sms_sample"></label>
+</div>
+<div class="actions"><button type="submit" style="background:#F5C518;color:#0D0D0D;border:none;">افزودن کارت محلی</button></div>
+</form>
+</article>
+</section>
+
 <section class="card">
 <div class="hd"><h2>کارت ذخیرهٔ محلی</h2>{{ h("اگر درگاه کارتی برنگرداند، برنامه همین شماره را نشان می‌دهد. کارت‌های بالا جدا هستند و روی درگاه می‌مانند.") }}</div>
 <form method="post" action="/admin/cards/local" class="fields">
@@ -66,4 +91,42 @@
 <div class="actions"><button type="submit">ذخیره کارت محلی</button></div>
 </form>
 </section>
+
+<script>
+async function loadLocalCards() {
+  const res = await fetch('/admin/viracard/cards');
+  if (!res.ok) return;
+  const data = await res.json();
+  const box = document.getElementById('local-cards');
+  if (!data.cards || !data.cards.length) {
+    box.innerHTML = '<p class="hint">هنوز کارت محلی ویراکارت ثبت نشده.</p>';
+    return;
+  }
+  box.innerHTML = data.cards.map(c => `
+    <article class="card">
+      <strong>${c.number}</strong> — ${c.holder || ''} (${c.bank || ''})
+      <br><small>حساب: ${c.account || '—'} | سرشماره: ${c.sms_sender || '—'}</small>
+    </article>
+  `).join('');
+}
+loadLocalCards();
+
+document.getElementById('add-local-card').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = Object.fromEntries(fd);
+  const res = await fetch('/admin/viracard/cards', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'x-csrf-token': document.querySelector('meta[name=csrf]')?.content || ''},
+    body: JSON.stringify(body)
+  });
+  if (res.ok) {
+    e.target.reset();
+    loadLocalCards();
+    alert('کارت اضافه شد');
+  } else {
+    alert('خطا در افزودن کارت');
+  }
+});
+</script>
 {% endblock %}
