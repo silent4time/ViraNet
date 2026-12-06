@@ -111,3 +111,21 @@ def register(app):
             return JSONResponse({"ok": False, "error": "auth"}, status_code=403)
         from . import viracard_update
         return viracard_update.check_update()
+
+    @app.get("/api/viracard/recommend")
+    async def recommend_card(request: Request, amount: int = 0):
+        """Recommend a card for a new purchase (smart selection). Public for app/panel."""
+        if amount <= 0:
+            return {"ok": False, "error": "amount"}
+        card = viracard.select_card(amount)
+        if not card:
+            return {"ok": False, "error": "no_cards"}
+        return {
+            "ok": True,
+            "card": {
+                "number": card.get("number"),
+                "holder": card.get("holder"),
+                "bank": card.get("bank"),
+                "last4": viracard._last4(card.get("number")),
+            }
+        }
