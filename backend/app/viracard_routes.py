@@ -103,3 +103,11 @@ def register(app):
             return {"ok": True, "id": cid}
         except Exception as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+    @app.get("/admin/viracard/update")
+    async def admin_update_check(request: Request):
+        """Check for ViraCard updates from GitHub."""
+        if not request.session.get("admin"):
+            return JSONResponse({"ok": False, "error": "auth"}, status_code=403)
+        from . import viracard_update
+        return viracard_update.check_update()
