@@ -88,19 +88,23 @@
 <section class="card">
 <div class="hd"><h2>آخرین سفارش‌ها</h2>{{ h("تاریخ انقضا فقط برای سفارشی پر است که ساخت یا تمدیدش انجام شده باشد. سفارشِ در انتظار هنوز تاریخ ندارد.") }}</div>
 <div class="table-wrap"><table>
-<thead><tr><th>شماره</th><th>نوع</th><th>پلن</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ انقضا</th><th>اقدام</th></tr></thead>
+<thead><tr><th>شماره</th><th>نوع</th><th>پلن</th><th>مبلغ</th><th>وضعیت</th><th>تاریخ سفارش</th><th>تاریخ انقضا</th><th>اقدام</th></tr></thead>
 <tbody>
 {% for o in orders %}<tr>
 <td>{{ o.id }}</td><td>{{ 'جدید' if o.kind=='new' else 'تمدید' }}</td><td>{{ o.plan_title }}</td>
 <td dir="ltr">{{ '{:,}'.format(o.amount or 0) }}</td>
 <td><span class="pill {{ 'done' if o.status=='done' else ('bad' if o.status in ['rejected','expired','failed'] else '') }}">{{ fa.get(o.status, o.status) }}</span></td>
+<td>
+  <small>میلادی: {{ o.created_str or '—' }}</small><br>
+  <small>شمسی: {{ o.shamsi or '—' }}</small>
+</td>
 <td dir="ltr">{{ o.expire }}</td>
 <td>{% if o.status not in ['done','rejected','expired'] %}
 <div class="acts">
 <form method="post" action="/admin/orders/{{ o.id }}/approve"><button>تأیید</button></form>
 <form method="post" action="/admin/orders/{{ o.id }}/reject"><button class="r">رد</button></form>
 </div>
-{% else %}—{% endif %}</td></tr>{% else %}<tr><td colspan="7">هنوز سفارشی نیست.</td></tr>{% endfor %}
+{% else %}—{% endif %}</td></tr>{% else %}<tr><td colspan="8">هنوز سفارشی نیست.</td></tr>{% endfor %}
 </tbody></table></div>
 </section>
 {% endblock %}
