@@ -1038,6 +1038,14 @@ def _order_rows(rows):
         except Exception:
             exp = ""
         d["expire"] = exp or "—"
+        # Add Shamsi and Gregorian display strings
+        created = d.get("created") or 0
+        try:
+            d["shamsi"] = _jalali(created) or "—"
+            d["created_str"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(created))) if created else "—"
+        except Exception:
+            d["shamsi"] = "—"
+            d["created_str"] = "—"
         d.pop("result", None)
         d.pop("token", None)
         out.append(d)
