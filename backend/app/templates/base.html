@@ -8,6 +8,14 @@
 <link rel="stylesheet" href="/static/admin.css?v=37">
 <link rel="icon" href="/static/admin-icon-192.png?v=1" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/admin-apple-touch-icon.png?v=1">
+<style>
+.side .navgroup{display:flex;flex-direction:column;gap:2px;margin:2px 0}
+.side button.navparent{background:transparent;color:var(--sideink);border:0;box-shadow:none;width:100%;height:auto;min-height:44px;padding:11px 12px;border-radius:12px;justify-content:flex-start;font-weight:700}
+.side .navsub{display:flex;flex-direction:column;gap:2px;padding-inline-start:14px}
+.side .navsub a{opacity:.95}
+.bar .navgroup{display:contents}
+.bar button.navparent{display:none}
+</style>
 </head><body{% if request.url.path.startswith('/admin/login') %} class="gate"{% endif %}>
 {% macro theme_btn() -%}
 <button type="button" class="iconbtn" data-theme aria-label="حالت" title="حالت"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.2a9.8 9.8 0 1 0 9.8 9.8A8 8 0 0 1 12 2.2z"/></svg></button>
@@ -23,7 +31,12 @@
 <div class="sidehead"><a class="word" href="/admin"><span class="markv" aria-hidden="true"></span><span>{{ s.panel_name }}</span></a><div class="sideacts"><button type="button" class="iconbtn navclose" aria-label="بستن منو"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg></button>{{ theme_btn() }}{{ out_btn() }}</div></div>
 <nav aria-label="ناوبری کناری">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
-<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
+<div class="navgroup">
+<button type="button" class="navparent" aria-expanded="true">تنظیمات درگاه پرداخت</button>
+<div class="navsub">
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">ویراکارت</a>
+</div>
+</div>
 <a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
 <a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">مدیریت صفحه پنل کاربری</a>
 <a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
@@ -43,7 +56,12 @@
 <a class="word" href="/admin">{{ s.panel_name }}</a>
 <nav aria-label="ناوبری بالا">
 <a href="/admin" class="{{ 'on' if path=='/admin' }}">میز کار</a>
-<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">کارت‌ها</a>
+<div class="navgroup">
+<button type="button" class="navparent" aria-expanded="true">تنظیمات درگاه پرداخت</button>
+<div class="navsub">
+<a href="/admin/cards" class="{{ 'on' if path=='/admin/cards' }}">ویراکارت</a>
+</div>
+</div>
 <a href="/admin/panel" class="{{ 'on' if path=='/admin/panel' }}">پنل</a>
 <a href="/admin/store" class="{{ 'on' if path=='/admin/store' }}">مدیریت صفحه پنل کاربری</a>
 <a href="/admin/users" class="{{ 'on' if path=='/admin/users' }}">کاربران</a>
