@@ -1219,7 +1219,17 @@ async def tools_post(req: Request):
                 bits = [body.get("username") or user, body.get("product") or "", body.get("status") or ""]
                 if body.get("service_id"):
                     bits.append("سرویس " + str(body.get("service_id")))
-                bits.append("انقضا " + str(body.get("expire_at") or "—"))
+                exp_raw = body.get("expire_at") or ""
+                exp_shamsi = "—"
+                if exp_raw:
+                    try:
+                        from datetime import datetime
+                        dt = datetime.fromisoformat(str(exp_raw).replace("Z", "+00:00"))
+                        ts = dt.timestamp()
+                        exp_shamsi = _jalali(ts) or str(exp_raw)
+                    except Exception:
+                        exp_shamsi = str(exp_raw)
+                bits.append("انقضا " + exp_shamsi)
                 return redir("/admin/tools", "پیدا شد: " + " — ".join(str(x) for x in bits if x))
         elif action == "test":
             body = gateway.panel_tool("test")
