@@ -492,7 +492,7 @@
           item.insertBefore(whoLine, item.querySelector(".muted"));
         }
       } else if (order.status === "pending") {
-        var missing = el("<p class='muted'>کارت ویراکارت این فاکتور فعال نیست. در بخش ویراکارت یک کارت روشن بگذارید.</p>");
+        var missing = el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>");
         item.insertBefore(missing, item.querySelector(".muted"));
       }
       var bits = [];
