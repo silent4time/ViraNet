@@ -210,6 +210,43 @@ class LoginIn(BaseModel):
     username: str
     password: str
 
+def customer_cards():
+    """Cards a buyer may pay. Only ViraCard. The old gateway list is not shown."""
+    from . import viracard
+    out = []
+    try:
+        rows = viracard.list_cards()
+    except Exception:
+        rows = []
+    for c in rows:
+        if not int(c.get("enabled") or 0):
+            continue
+        number = "".join(ch for ch in str(c.get("number") or "") if ch.isdigit())
+        if len(number) < 16:
+            continue
+        out.append({
+            "number": number,
+            "holder": str(c.get("holder") or ""),
+            "bank": str(c.get("bank") or ""),
+            "last4": number[-4:],
+        })
+    return out
+
+
+def pay_last4(amount, preferred=""):
+    """Keep a last4 the buyer already chose when it is a ViraCard. Otherwise pick one."""
+    from . import viracard
+    cards = customer_cards()
+    known = {c["last4"] for c in cards}
+    pref = "".join(ch for ch in str(preferred or "") if ch.isdigit())[-4:]
+    if pref and pref in known:
+        return pref
+    card = viracard.select_card(int(amount or 0), cards)
+    if not card:
+        return ""
+    return "".join(ch for ch in str(card.get("number") or "") if ch.isdigit())[-4:]
+
+
 def public_catalog():
     """Prices and cards the customer may see. Never includes tokens or wallet access."""
     s = db.all_settings()
@@ -243,21 +280,13 @@ def public_catalog():
                     "product_id": str(pid),
                 })
             methods = remote.get("methods") or methods
-            cards = remote.get("cards") or []
-    card_number = s["card_number"]
-    card_holder = s["card_holder"]
-    card_bank = s["card_bank"]
-    if cards:
-        card_number = cards[0].get("number") or card_number
-        card_holder = cards[0].get("holder") or card_holder
-        card_bank = cards[0].get("bank") or card_bank
+    cards = customer_cards()
+    card_number = cards[0]["number"] if cards else ""
+    card_holder = cards[0]["holder"] if cards else ""
+    card_bank = cards[0]["bank"] if cards else ""
     return {"app_name": s["app_name"], "card_number": card_number, "card_holder": card_holder,
             "card_bank": card_bank, "support_text": s["support_text"], "plans": plans,
-            "methods": methods, "cards": [
-                {"number": c.get("number") or "", "holder": c.get("holder") or "",
-                 "bank": c.get("bank") or "", "last4": c.get("last4") or ""}
-                for c in cards
-            ], "price_source": source}
+            "methods": methods, "cards": cards, "price_source": source}
 
 @app.get("/api/config")
 def api_config():
@@ -300,7 +329,15 @@ def api_order(b: OrderIn):
         except login.LoginError:
             raise HTTPException(401, "برای تمدید ابتدا وارد حساب شوید")
     try:
-        o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), b.card_last4.strip()[-4:],
+        cat = public_catalog()
+        plan = next((p for p in cat["plans"] if int(p.get("id") or 0) == int(b.plan_id)), None)
+        amount = 0
+        if plan:
+            amount = int(plan.get("renew_toman") or 0) if b.kind == "renew" else int(plan.get("price_toman") or 0)
+        if not customer_cards():
+            raise HTTPException(503, "کارتی برای واریز تنظیم نشده است")
+        last4 = pay_last4(amount, b.card_last4)
+        o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), last4,
                           method, b.amount or None)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -570,6 +607,16 @@ def _shop_public_order(o):
     if o.get("kind") != "new":
         view.pop("password", None)
     view.pop("pay_ref", None)
+    if o.get("status") == "pending":
+        last4 = "".join(ch for ch in str(o.get("card_last4") or "") if ch.isdigit())[-4:]
+        match = next((c for c in customer_cards() if c["last4"] == last4), None) if last4 else None
+        if not match:
+            cards = customer_cards()
+            match = cards[0] if cards and not last4 else None
+        if match:
+            view["pay_number"] = match["number"]
+            view["pay_holder"] = match["holder"]
+            view["pay_bank"] = match["bank"]
     return view
 
 def _shop_live_orders(req):
@@ -867,6 +914,8 @@ async def shop_checkout(req: Request):
     cat = public_catalog()
     if not cat["methods"].get("card"):
         return JSONResponse({"ok": False, "error": "پرداخت کارت‌به‌کارت خاموش است."}, status_code=503)
+    if not customer_cards():
+        return JSONResponse({"ok": False, "error": "کارتی برای واریز تنظیم نشده. در ویراکارت یک کارت اضافه کنید."}, status_code=503)
     by_id = {int(p["id"]): p for p in cat["plans"]}
     accounts = {a["username"].lower(): a for a in _shop_accounts(req)}
     units = []
@@ -910,7 +959,9 @@ async def shop_checkout(req: Request):
     try:
         for kind, pid, username in units:
             # Amount is chosen on the server. The browser cannot name a price or touch the wallet.
-            row = orders.create(kind, pid, username, "", "", "card", None)
+            plan = by_id[pid]
+            amount = int(plan.get("renew_toman") or 0) if kind == "renew" else int(plan.get("price_toman") or 0)
+            row = orders.create(kind, pid, username, "", pay_last4(amount), "card", None)
             orders.remember_email(row["id"], email)
             row = db.q("SELECT * FROM orders WHERE id=?", (row["id"],), one=True)
             made.append({"id": row["id"], "token": row["token"]})
@@ -1332,23 +1383,6 @@ async def shop_save(req: Request):
             "kind": form.get("add_kind") or "both",
             "enabled": True,
         })
-    cards = []
-    numbers = form.getlist("card_number")
-    holders = form.getlist("card_holder")
-    banks = form.getlist("card_bank")
-    for i, number in enumerate(numbers):
-        if str(number).strip():
-            cards.append({
-                "number": number,
-                "holder": holders[i] if i < len(holders) else "",
-                "bank": banks[i] if i < len(banks) else "",
-            })
-    if str(form.get("add_card_number") or "").strip():
-        cards.append({
-            "number": form.get("add_card_number"),
-            "holder": form.get("add_card_holder") or "",
-            "bank": form.get("add_card_bank") or "",
-        })
     current = {}
     if gateway.orders_ready():
         try:
@@ -1356,6 +1390,8 @@ async def shop_save(req: Request):
         except Exception:
             current = {}
     methods = current.get("methods") if isinstance(current.get("methods"), dict) else {}
+    # Buyer cards live in ViraCard. This price form must not write or wipe the old gateway list.
+    cards = [c for c in (current.get("cards") or []) if isinstance(c, dict)]
     payload = {
         "offers": rows,
         "methods": {
@@ -1467,51 +1503,6 @@ async def api_method(req: Request):
     if err:
         return _api_fail(err, 502)
     return {"ok": True, "card": bool(saved["methods"].get("card"))}
-
-@app.post("/admin/api/card")
-async def api_card(req: Request):
-    need(req)
-    body = await req.json()
-    shop, err = _load_shop()
-    if err:
-        return _api_fail(err, 502)
-    number = "".join(ch for ch in str(body.get("number") or "") if ch.isdigit())
-    if len(number) < 8:
-        return _api_fail("شماره کارت کوتاه است")
-    cards = shop.get("cards") or []
-    previous = "".join(ch for ch in str(body.get("previous") or "") if ch.isdigit())
-    target = previous or number
-    found = False
-    for card in cards:
-        if "".join(ch for ch in str(card.get("number") or "") if ch.isdigit()) == target:
-            card["number"] = number
-            card["holder"] = str(body.get("holder") or "")[:80]
-            card["bank"] = str(body.get("bank") or "")[:80]
-            found = True
-    if not found:
-        cards.append({"number": number, "holder": str(body.get("holder") or "")[:80], "bank": str(body.get("bank") or "")[:80]})
-    shop["cards"] = cards
-    saved, err = _commit_shop(shop)
-    if err:
-        return _api_fail(err, 502)
-    return {"ok": True, "cards": saved["cards"]}
-
-@app.post("/admin/api/card/delete")
-async def api_card_delete(req: Request):
-    need(req)
-    body = await req.json()
-    shop, err = _load_shop()
-    if err:
-        return _api_fail(err, 502)
-    number = "".join(ch for ch in str(body.get("number") or "") if ch.isdigit())
-    shop["cards"] = [
-        c for c in (shop.get("cards") or [])
-        if "".join(ch for ch in str(c.get("number") or "") if ch.isdigit()) != number
-    ]
-    saved, err = _commit_shop(shop)
-    if err:
-        return _api_fail(err, 502)
-    return {"ok": True, "cards": saved["cards"]}
 
 @app.post("/admin/api/offer/delete")
 async def api_offer_delete(req: Request):

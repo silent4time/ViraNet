@@ -412,7 +412,8 @@
     mail.querySelector("input").addEventListener("input", function (e) { emailDraft = e.target.value; });
     box.appendChild(mail);
     box.appendChild(el("<p class='muted'>بعد از تأیید پرداخت، مشخصات اکانت به همین ایمیل هم فرستاده می‌شود. رمز ورود به این صفحه ایمیل نمی‌شود.</p>"));
-    var goBtn = el("<button type='button' class='pri'>تأیید و صدور فاکتور</button>");
+    box.appendChild(el("<p class='muted'>با تأیید، فاکتور صادر می‌شود و همان‌جا کارت ویراکارت برای واریز این مبلغ نشان داده می‌شود.</p>"));
+    var goBtn = el("<button type='button' class='pri'>صدور فاکتور و نمایش کارت</button>");
     goBtn.disabled = busy || !data.orders_open;
     goBtn.addEventListener("click", checkout);
     box.appendChild(goBtn);
@@ -446,6 +447,7 @@
     if (!pending() || !box) return;
     var open = (data.orders || []).filter(function (o) { return o.status === "pending" || o.status === "processing" || o.status === "paid"; })[0];
     var link = el("<div class='banner pay' role='status'><span>یک فاکتور باز دارید</span><div class='banner-actions'><button type='button' class='pri'>پرداخت</button></div></div>");
+    link.querySelector(".pri").textContent = "پرداخت با ویراکارت";
     link.querySelector(".pri").addEventListener("click", function () { go("bill"); });
     if (open && open.status === "pending") {
       var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
@@ -467,14 +469,7 @@
     var back = el("<button type='button' class='back'>بازگشت</button>");
     back.addEventListener("click", function () { go(homeScreen()); });
     box.appendChild(back);
-    box.appendChild(el("<div class='card'><h2>صورتحساب</h2><p class='muted'>دقیقاً مبلغ هر ردیف را جداگانه کارت‌به‌کارت کنید. با رسیدن پیامک بانک، همان اکانت ساخته یا تمدید می‌شود.</p></div>"));
-    if (data.card_number) {
-      var card = el("<div class='card'><div class='pay'><span>شماره کارت</span><code></code><button type='button' class='tiny'>کپی</button></div><p class='muted'></p></div>");
-      card.querySelector("code").textContent = data.card_number;
-      card.querySelector("p").textContent = [data.card_bank, data.card_holder].filter(Boolean).join(" — ");
-      card.querySelector("button").addEventListener("click", function () { copy(data.card_number, card.querySelector("button")); });
-      box.appendChild(card);
-    }
+    box.appendChild(el("<div class='card'><h2>صورتحساب</h2><p class='muted'>مبلغ هر فاکتور را به همان کارت ویراکارت واریز کنید. با رسیدن واریز، اکانت ساخته یا تمدید می‌شود.</p></div>"));
     var orders = data.orders || [];
     if (!orders.length) box.appendChild(el("<p class='empty'>فاکتوری در این مرورگر نیست.</p>"));
     orders.forEach(function (order) {
@@ -483,6 +478,23 @@
       item.querySelector(".pill").textContent = statusText(order);
       item.querySelector("code").textContent = money(order.amount);
       item.querySelector("button").addEventListener("click", function () { copy(String(order.amount || ""), item.querySelector("button")); });
+      var payNumber = order.pay_number || "";
+      if (order.status === "pending" && payNumber) {
+        var pay = el("<div class='pay'><span>کارت ویراکارت</span><code></code><button type='button' class='tiny'>کپی کارت</button></div>");
+        var digits = String(payNumber).replace(/\D/g, "");
+        pay.querySelector("code").textContent = digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
+        pay.querySelector("button").addEventListener("click", function () { copy(digits, pay.querySelector("button")); });
+        item.insertBefore(pay, item.querySelector(".muted"));
+        var who = [order.pay_bank || data.card_bank, order.pay_holder || data.card_holder].filter(Boolean).join(" — ");
+        if (who) {
+          var whoLine = el("<p class='muted'></p>");
+          whoLine.textContent = who;
+          item.insertBefore(whoLine, item.querySelector(".muted"));
+        }
+      } else if (order.status === "pending") {
+        var missing = el("<p class='muted'>کارت ویراکارت این فاکتور فعال نیست. در بخش ویراکارت یک کارت روشن بگذارید.</p>");
+        item.insertBefore(missing, item.querySelector(".muted"));
+      }
       var bits = [];
       if (order.status === "done" && (order.username || order.password || order.expire_at_jalali)) {
         var creds = el("<div class='creds'></div>");
@@ -538,7 +550,7 @@
       data.orders = j.orders || [];
       screen = "bill";
       draw();
-      say("فاکتور صادر شد. مبلغ دقیق هر ردیف را واریز کنید.");
+      say("فاکتور صادر شد. مبلغ را به کارت ویراکارت همین صفحه واریز کنید.");
     }).catch(function () { busy = false; say("ارتباط برقرار نشد", true); draw(); });
   }
 
