@@ -104,6 +104,15 @@ def register(app):
         except Exception as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
 
+    @app.get("/admin/viracard/events")
+    async def admin_events(request: Request):
+        """List recent webhook events for admin."""
+        if not request.session.get("admin"):
+            return JSONResponse({"ok": False, "error": "auth"}, status_code=403)
+        viracard.ensure_tables()
+        events = db.q("SELECT event_id, kind, payload, created FROM viracard_events ORDER BY created DESC LIMIT 30")
+        return {"ok": True, "events": events}
+
     @app.get("/admin/viracard/update")
     async def admin_update_check(request: Request):
         """Check for ViraCard updates from GitHub."""
