@@ -612,8 +612,46 @@
     body.append("file", file);
     busy = true;
     var old = button.textContent;
+    var outcome = null;
+    var revealed = false;
+    var counted = false;
     button.disabled = true;
-    button.textContent = "در حال ارسال";
+    say("");
+    function reveal() {
+      if (!counted || revealed || !outcome || outcome.pending) return;
+      revealed = true;
+      busy = false;
+      button.disabled = false;
+      button.textContent = old;
+      if (!outcome.ok) { say(outcome.error || "رسید فرستاده نشد", true); return; }
+      data.orders = outcome.orders || [];
+      delete receiptFiles[id];
+      say("رسید برای مدیر فرستاده شد.", false, true);
+      draw();
+    }
+    var left = 20;
+    button.textContent = "در حال ارسال " + fa(left);
+    var timer = setInterval(function () {
+      left -= 1;
+      if (left > 0) {
+        button.textContent = "در حال ارسال " + fa(left);
+        return;
+      }
+      clearInterval(timer);
+      counted = true;
+      if (outcome && outcome.pending) {
+        fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+          var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
+          outcome = row && row.receipt ? { ok: true, orders: j.orders || [] } : { ok: false, error: "ارتباط برقرار نشد" };
+          reveal();
+        }).catch(function () {
+          outcome = { ok: false, error: "ارتباط برقرار نشد" };
+          reveal();
+        });
+        return;
+      }
+      reveal();
+    }, 1000);
     fetch("/shop/orders/receipt", {
       method: "POST",
       credentials: "same-origin",
@@ -622,40 +660,20 @@
     }).then(function (r) {
       return r.json().then(function (j) { j._status = r.status; return j; });
     }).then(function (j) {
-      busy = false;
-      button.disabled = false;
-      button.textContent = old;
-      if (!j.ok) { say(j.error || "رسید فرستاده نشد", true); return; }
-      data.orders = j.orders || [];
-      delete receiptFiles[id];
-      say("رسید برای مدیر فرستاده شد.", false, true);
-      draw();
+      outcome = j.ok ? { ok: true, orders: j.orders || [] } : { ok: false, error: j.error || "رسید فرستاده نشد" };
+      reveal();
     }).catch(function () {
-      say("رسید در حال فرستادن است. چند ثانیه بمانید.", false);
-      button.textContent = "در حال ارسال";
-      function look(left) {
-        return fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+      outcome = { pending: true };
+      if (counted) {
+        fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
           var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
-          if (row && row.receipt) return j;
-          if (left <= 0) return null;
-          return new Promise(function (done) { setTimeout(function () { done(look(left - 1)); }, 2000); });
+          outcome = row && row.receipt ? { ok: true, orders: j.orders || [] } : { ok: false, error: "ارتباط برقرار نشد" };
+          reveal();
+        }).catch(function () {
+          outcome = { ok: false, error: "ارتباط برقرار نشد" };
+          reveal();
         });
       }
-      look(12).then(function (j) {
-        busy = false;
-        button.disabled = false;
-        button.textContent = old;
-        if (!j) { say("ارتباط برقرار نشد", true); return; }
-        data.orders = j.orders || [];
-        delete receiptFiles[id];
-        say("رسید برای مدیر فرستاده شد.", false, true);
-        draw();
-      }).catch(function () {
-        busy = false;
-        button.disabled = false;
-        button.textContent = old;
-        say("ارتباط برقرار نشد", true);
-      });
     });
   }
 
@@ -787,6 +805,7 @@
     fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j.ok || screen !== "bill") return;
       data.orders = j.orders || [];
+      if (busy) return;
       var after = data.orders.map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0); }).join(",");
       if (after === before) return;
       if (data.orders.some(function (o) { return o.status === "done"; })) {
