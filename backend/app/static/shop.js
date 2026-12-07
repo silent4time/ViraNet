@@ -446,8 +446,7 @@
   function drawPendingLink(box) {
     if (!pending() || !box) return;
     var open = (data.orders || []).filter(function (o) { return o.status === "pending" || o.status === "processing" || o.status === "paid"; })[0];
-    var link = el("<div class='banner pay' role='status'><span>یک فاکتور باز دارید</span><div class='banner-actions'><button type='button' class='pri'>پرداخت</button></div></div>");
-    link.querySelector(".pri").textContent = "پرداخت با ویراکارت";
+    var link = el("<div class='banner pay' role='status'><span>یک فاکتور باز دارید</span><div class='banner-actions'><button type='button' class='pri'>مشاهده فاکتور</button></div></div>");
     link.querySelector(".pri").addEventListener("click", function () { go("bill"); });
     if (open && open.status === "pending") {
       var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
