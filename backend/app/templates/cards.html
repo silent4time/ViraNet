@@ -94,8 +94,11 @@
 <div class="actions"><button type="submit">ذخیره پنل پیامکی</button></div>
 </form>
 {% if sms.url %}
+<div class="destbox">
 <label>نشانی دریافت پنل<input dir="ltr" readonly value="{{ sms.url }}"></label>
-<p class="hint"><button type="button" data-copy="{{ sms.url }}">کپی نشانی</button> این نشانی کلید دارد. در فراز، بخش انتقال‌دهنده، برای همان خط بگذارید.</p>
+<div class="actions"><button type="button" data-copy="{{ sms.url }}">کپی نشانی</button></div>
+<p class="hint">این نشانی کلید دارد. در فراز، بخش انتقال‌دهنده، برای همان خط بگذارید.</p>
+</div>
 {% endif %}
 </section>
 
