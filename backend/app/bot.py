@@ -107,6 +107,33 @@ def send(text):
         notes.append(name + ": " + desc[:80])
     return {"ok": ok, "error": "؛ ".join(notes)}
 
+def wallet_toman():
+    """Same wallet the admin desk shows. /balance sometimes reports 0 in the wrong field."""
+    try:
+        bal = gateway.balance()
+    except Exception:
+        bal = None
+    if isinstance(bal, dict):
+        for key in ("balance_toman", "toman", "balance"):
+            if bal.get(key) in (None, ""):
+                continue
+            try:
+                amount = int(bal[key])
+            except (TypeError, ValueError):
+                continue
+            if key != "balance" or amount:
+                return amount
+    try:
+        body = gateway.ops(None, 1)
+    except Exception:
+        return None
+    if isinstance(body, dict) and body.get("balance_toman") not in (None, ""):
+        try:
+            return int(body["balance_toman"])
+        except (TypeError, ValueError):
+            return None
+    return None
+
 def check_low_balance():
     """اگر موجودی زیر ۱ میلیون بود و قبلاً اعلان نداده بود، پیام می‌فرستد."""
     global _last_low_alert
@@ -114,11 +141,11 @@ def check_low_balance():
     if now - _last_low_alert < _ALERT_COOLDOWN:
         return
     try:
-        bal = gateway.balance()
-        amount = int(bal.get("balance") or bal.get("toman") or 0)
-        if amount < LOW_BALANCE_THRESHOLD:
-            send(f"⚠️ موجودی ویرانت زیر ۱ میلیون تومان است\n\nموجودی فعلی: {fmt(amount)} تومان")
-            _last_low_alert = now
+        amount = wallet_toman()
+        if amount is None or amount >= LOW_BALANCE_THRESHOLD:
+            return
+        send(f"⚠️ موجودی ویرانت زیر ۱ میلیون تومان است\n\nموجودی فعلی: {fmt(amount)} تومان")
+        _last_low_alert = now
     except Exception as e:
         log.warning("low balance check failed: %s", e)
 

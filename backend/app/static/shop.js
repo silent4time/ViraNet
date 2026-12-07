@@ -631,10 +631,25 @@
       say("رسید برای مدیر فرستاده شد.", false, true);
       draw();
     }).catch(function () {
-      busy = false;
-      button.disabled = false;
-      button.textContent = old;
-      say("ارتباط برقرار نشد", true);
+      fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+        var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
+        busy = false;
+        button.disabled = false;
+        button.textContent = old;
+        if (row && row.receipt) {
+          data.orders = j.orders || [];
+          delete receiptFiles[id];
+          say("رسید برای مدیر فرستاده شد.", false, true);
+          draw();
+          return;
+        }
+        say("ارتباط برقرار نشد", true);
+      }).catch(function () {
+        busy = false;
+        button.disabled = false;
+        button.textContent = old;
+        say("ارتباط برقرار نشد", true);
+      });
     });
   }
 
