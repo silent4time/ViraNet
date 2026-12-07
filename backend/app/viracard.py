@@ -150,7 +150,11 @@ def _disambiguate_same_price(found: list[dict], deposit: dict) -> list[dict]:
             pool = positive
             narrowed_by_last4 = True
         else:
-            pool = [order for order in pool if not _payer_last4s(order)]
+            known = [order for order in pool if _payer_last4s(order)]
+            if known and len(known) == len(pool):
+                pool = []
+            # A payer card that matches nobody must not settle the leftover invoice
+            # that has no card on file. Leave the whole set ambiguous.
     if len(pool) > 1:
         with_receipt = [order for order in pool if _order_receipt(order)]
         if with_receipt and len(with_receipt) < len(pool):
@@ -338,6 +342,10 @@ def ensure_tables():
     )""")
 
 
+def _transfer_dest(row: dict) -> str:
+    return _last4(row.get("sms_card_last4") or row.get("card_last4") or row.get("sms_account_last4"))
+
+
 def find_deposit(sms_id: str | None = None, event_id: str | None = None):
     ensure_tables()
     if sms_id:
@@ -349,12 +357,46 @@ def find_deposit(sms_id: str | None = None, event_id: str | None = None):
     return None
 
 
+def find_same_transfer(deposit: dict):
+    """One bank transfer can arrive from ViraPay and from the SMS forwarder under different ids.
+
+    Same rial and the same SMS timestamp are the same transfer, unless tracking or a
+    card last4 on both sides disagrees.
+    """
+    rial = int(deposit.get("rial") or 0)
+    when = int(deposit.get("occurred_at") or 0)
+    if rial <= 0 or when <= 0:
+        return None
+    rows = db.q(
+        "SELECT * FROM viracard_deposits WHERE rial=? AND occurred_at=? ORDER BY id",
+        (rial, when),
+    )
+    incoming_track = str(deposit.get("tracking") or "").strip()
+    incoming_payer = _last4(deposit.get("payer_last4"))
+    incoming_dest = _transfer_dest(deposit)
+    for row in rows:
+        track = str(row.get("tracking") or "").strip()
+        if incoming_track and track and incoming_track != track:
+            continue
+        payer = _last4(row.get("payer_last4"))
+        if incoming_payer and payer and incoming_payer != payer:
+            continue
+        dest = _transfer_dest(row)
+        if incoming_dest and dest and incoming_dest != dest:
+            continue
+        return row
+    return None
+
+
 def remember_deposit(deposit: dict, event_id: str = "") -> dict | None:
-    """Store a bank deposit once. The same ViraPay sms id or event id returns the first row."""
+    """Store a bank deposit once.
+
+    The same ViraPay sms id, event id, or rial-and-timestamp transfer returns the first row.
+    """
     ensure_tables()
     sms_id = _clean_id(deposit.get("sms_id"))
     eid = _clean_id(event_id or deposit.get("event_id"))
-    existing = find_deposit(sms_id, eid)
+    existing = find_deposit(sms_id, eid) or find_same_transfer(deposit)
     if existing:
         return existing
     payload = json.dumps({

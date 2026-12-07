@@ -98,6 +98,12 @@ class MatchDepositTests(unittest.TestCase):
         result = viracard.match_deposit(_deposit(payer="4321"), rows, now=NOW)
         self.assertEqual(result["status"], "none")
 
+    def test_unknown_payer_does_not_settle_a_blank_invoice(self):
+        rows = [_order(1, payer_last4="1111"), _order(2)]
+        result = viracard.match_deposit(_deposit(payer="4321"), rows, now=NOW)
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertIsNone(result["order"])
+
     def test_receipt_photo_breaks_a_same_price_tie(self):
         rows = [_order(1, receipt=0), _order(2, receipt=1, created=NOW - 40)]
         result = viracard.match_deposit(_deposit(), rows, now=NOW)
@@ -302,6 +308,32 @@ class HookTests(unittest.TestCase):
         self.assertIsNotNone(saved)
         self.assertEqual(int(saved["consumed"]), 1)
         self.assertEqual(int(saved["order_id"]), oid)
+
+    def test_webhook_and_sms_channel_share_one_deposit(self):
+        first = self._insert()
+        when = int(time.time())
+        response = self._post(AMOUNT * 10, "t-hook-once", payer="4321", when=when)
+        self.assertEqual(response.json()["order_id"], first)
+        second = self._insert()
+        self.sms_ids.append("sms-NONCE%d" % when)
+        again = viracard.remember_deposit({
+            "sms_id": "sms-NONCE%d" % when,
+            "rial": AMOUNT * 10,
+            "occurred_at": when,
+            "sms_card_last4": "",
+        }, "sms-NONCE%d" % when)
+        self.assertEqual(int(again["id"]), int(self._deposit("t-hook-once")["id"]))
+        self.assertEqual(int(again["order_id"]), first)
+        self.assertFalse(orders.claim_saved_deposit(again["id"], second))
+        self.assertEqual(db.q("SELECT status FROM orders WHERE id=?", (second,), one=True)["status"], "pending")
+        other = viracard.remember_deposit({
+            "sms_id": "t-other-payer",
+            "rial": AMOUNT * 10,
+            "occurred_at": when,
+            "payer_last4": "9999",
+        }, "t-other-payer")
+        self.sms_ids.append("t-other-payer")
+        self.assertNotEqual(int(other["id"]), int(again["id"]))
 
     def test_register_failure_is_logged(self):
         with mock.patch("app.viracard_routes.register", side_effect=RuntimeError("register-boom")):
