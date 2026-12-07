@@ -76,19 +76,36 @@
   function drawHome() {
     var box = document.getElementById("stage");
     clear(box);
-    var form = el("<form class='card form gate'><h2>ورود به پنل کاربری</h2><p class='muted'>برای مشاهده مشخصات اکانت، لینک‌های نرم‌افزار و کانفیگ‌های آماده وارد شوید.</p><label>نام کاربری<input name='username' autocomplete='username' dir='ltr' required></label><label>رمز عبور<input name='password' type='password' autocomplete='current-password' dir='ltr' required></label><button class='pri' type='submit'>ورود</button><button class='ghost' type='button'>خرید جدید</button><p class='err' hidden></p></form>");
+    var form = el("<form class='card form gate' novalidate><h2>ورود به پنل کاربری</h2><p class='muted'>برای مشاهده مشخصات اکانت، لینک‌های نرم‌افزار و کانفیگ‌های آماده وارد شوید.</p><label>نام کاربری<input name='username' autocomplete='username' dir='ltr'></label><label>رمز عبور<input name='password' type='password' autocomplete='current-password' dir='ltr'></label><button class='pri' type='submit'>ورود</button><button class='ghost' type='button'>خرید جدید</button><p class='err' hidden></p></form>");
     form.querySelector(".ghost").addEventListener("click", openBuy);
+    var button = form.querySelector(".pri");
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var err = form.querySelector(".err");
       err.hidden = true;
-      var button = form.querySelector(".pri");
+      if (form.username.value.trim() === "" || form.password.value === "") {
+        err.hidden = false;
+        err.textContent = "نام کاربری و رمز عبور را وارد کنید";
+        return;
+      }
       button.disabled = true;
+      var slow = setTimeout(function () {
+        button.disabled = false;
+        if (!err.hidden) return;
+        err.hidden = false;
+        err.textContent = "ارتباط برقرار نشد";
+      }, 20000);
       api("/shop/login", { username: form.username.value, password: form.password.value }).then(function (j) {
+        clearTimeout(slow);
         button.disabled = false;
         if (!j.ok) { err.hidden = false; err.textContent = j.error || "ورود انجام نشد"; return; }
         return load("panel");
-      }).catch(function () { button.disabled = false; err.hidden = false; err.textContent = "ارتباط برقرار نشد"; });
+      }).catch(function () {
+        clearTimeout(slow);
+        button.disabled = false;
+        err.hidden = false;
+        err.textContent = "ارتباط برقرار نشد";
+      });
     });
     drawPendingLink(box);
     box.appendChild(form);
