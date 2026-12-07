@@ -642,17 +642,19 @@
       button.disabled = false;
       button.textContent = "ارسال ناموفق بود";
     }
-    function watch(left) {
-      fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
-        var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
-        if (row && row.receipt) { showResult(true, j.orders || []); return; }
-        if (left <= 0) { showResult(false); return; }
+    function watch(tries) {
+      fetch("/shop/orders/receipt-status?id=" + encodeURIComponent(id), { credentials: "same-origin" }).then(function (r) {
+        return r.json();
+      }).then(function (j) {
+        if (j.state === "sent") { showResult(true); return; }
+        if (j.state === "failed") { showResult(false); return; }
+        if (tries <= 0) { showResult(false); return; }
         button.disabled = true;
         button.textContent = "در حال ارسال";
-        setTimeout(function () { watch(left - 1); }, 2000);
+        setTimeout(function () { watch(tries - 1); }, 2000);
       }).catch(function () {
-        if (left <= 0) { showResult(false); return; }
-        setTimeout(function () { watch(left - 1); }, 2000);
+        if (tries <= 0) { showResult(false); return; }
+        setTimeout(function () { watch(tries - 1); }, 2000);
       });
     }
     var left = 20;
@@ -665,9 +667,8 @@
       }
       clearInterval(timer);
       counted = true;
-      if (outcome && outcome.ok && !outcome.waiting) showResult(true, outcome.orders);
-      else if (outcome && outcome.error) showResult(false);
-      else watch(8);
+      if (outcome && outcome.error) showResult(false);
+      else watch(30);
     }, 1000);
     fetch("/shop/orders/receipt", {
       method: "POST",
@@ -677,10 +678,8 @@
     }).then(function (r) {
       return r.json().then(function (j) { j._status = r.status; return j; });
     }).then(function (j) {
-      if (!j.ok) outcome = { ok: false, error: j.error || "رسید فرستاده نشد" };
-      else if (j.waiting) outcome = { waiting: true };
-      else outcome = { ok: true, orders: j.orders || [] };
-      if (counted && outcome.ok) showResult(true, outcome.orders);
+      if (!j.ok) outcome = { error: j.error || "رسید فرستاده نشد" };
+      else outcome = { waiting: true };
       if (counted && outcome.error) showResult(false);
     }).catch(function () {
       outcome = { waiting: true };

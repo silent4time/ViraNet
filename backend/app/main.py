@@ -1058,6 +1058,31 @@ def _receipt_kind(blob: bytes):
     return ""
 
 
+_receipt_job = {}
+
+def _receipt_saved(oid):
+    row = db.q("SELECT receipt FROM orders WHERE id=?", (oid,), one=True)
+    return bool(row and row["receipt"])
+
+def _deliver_receipt(oid, row, blob, mime):
+    _receipt_job[oid] = "sending"
+    try:
+        if not bot.notify_receipt(row, blob, mime):
+            if not _receipt_saved(oid):
+                _receipt_job[oid] = "failed"
+            return
+        orders._set(oid, receipt=1)
+        _receipt_job[oid] = "sent"
+        fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+        if fresh and fresh.get("status") == "review":
+            orders.approve(oid)
+        elif fresh and fresh.get("status") == "pending":
+            viracard_routes.settle_saved_payment(fresh)
+    except Exception:
+        log.warning("receipt delivery failed", exc_info=True)
+        if not _receipt_saved(oid):
+            _receipt_job[oid] = "failed"
+
 @app.post("/shop/orders/receipt")
 async def shop_receipt(req: Request):
     _need_shop_host(req)
@@ -1084,21 +1109,20 @@ async def shop_receipt(req: Request):
     if not mime:
         return JSONResponse({"ok": False, "error": "فقط عکس JPG، PNG یا WEBP قبول می‌شود."}, status_code=400)
 
-    def deliver():
-        try:
-            if not bot.notify_receipt(row, blob, mime):
-                return
-            orders._set(oid, receipt=1)
-            fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
-            if fresh and fresh.get("status") == "review":
-                orders.approve(oid)
-            elif fresh and fresh.get("status") == "pending":
-                viracard_routes.settle_saved_payment(fresh)
-        except Exception:
-            log.warning("receipt delivery failed", exc_info=True)
-
-    threading.Thread(target=deliver, daemon=True).start()
+    threading.Thread(target=_deliver_receipt, args=(oid, row, blob, mime), daemon=True).start()
     return {"ok": True, "waiting": True, "orders": _shop_live_orders(req)}
+
+@app.get("/shop/orders/receipt-status")
+def shop_receipt_status(req: Request, id: int):
+    _need_shop_host(req)
+    owned = next((item for item in _shop_order_keys(req) if int(item["id"]) == id), None)
+    if not owned:
+        return JSONResponse({"ok": False}, status_code=404)
+    if _receipt_saved(id) or _receipt_job.get(id) == "sent":
+        return {"ok": True, "state": "sent"}
+    if _receipt_job.get(id) == "failed":
+        return {"ok": True, "state": "failed"}
+    return {"ok": True, "state": "sending"}
 
 
 @app.get("/shop/orders")
