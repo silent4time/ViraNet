@@ -1,4 +1,4 @@
-import hashlib, hmac, json, os, secrets, time, re, pathlib, threading
+import hashlib, hmac, json, logging, os, secrets, time, re, pathlib, threading
 from urllib.parse import quote, urlparse, urlunparse
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse, Response
@@ -12,6 +12,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login, ovpnutil, profiles, viracard_routes
 
 HERE = pathlib.Path(__file__).resolve().parent
+log = logging.getLogger("viranet")
 IRAN_BANKS = [
     "بانک ملی ایران", "بانک سپه", "بانک تجارت", "بانک ملت", "بانک صادرات ایران",
     "بانک رفاه کارگران", "بانک کشاورزی", "بانک مسکن", "بانک توسعه تعاون", "پست بانک ایران",
@@ -610,6 +611,22 @@ def app_windows_url():
         return ""
     return apk[: -len("latest.apk")] + updater.windows_download_url(asset).rsplit("/", 1)[-1]
 
+_windows_warm = {"busy": False}
+
+def _warm_windows_download():
+    if _windows_warm["busy"]:
+        return
+    blob = db.DATA_DIR / "app-windows.bin"
+    if blob.is_file() and not blob.is_symlink() and str(db.get("win_asset_name") or "").endswith((".exe", ".zip")):
+        return
+    _windows_warm["busy"] = True
+    try:
+        updater.ensure_windows_release(blob)
+    except Exception:
+        log.warning("windows release fetch failed", exc_info=True)
+    finally:
+        _windows_warm["busy"] = False
+
 def _need_shop_host(req):
     if not shop_allowed(req):
         raise HTTPException(404, "پیدا نشد")
@@ -715,6 +732,7 @@ def shop_data(req: Request):
         prev = req.session.get("shop_cfg_token") or ""
         cfg_token = _shop_cfg_touch(prev, accounts[0])
         req.session["shop_cfg_token"] = cfg_token
+    threading.Thread(target=_warm_windows_download, daemon=True).start()
     return {
         "ok": True,
         "csrf": _shop_csrf(req),

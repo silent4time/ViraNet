@@ -416,6 +416,41 @@ def ensure_app_release(dest):
     return True
 
 
+def _recent_windows_asset(repo, tok):
+    """Newest Windows zip or exe on the last few releases, when the latest release has none."""
+    url = "https://api.github.com/repos/%s/releases?per_page=8" % repo
+    updateguard.validate_https_url(url, frozenset({updateguard.API_HOST}), allow_query=True)
+    raw = _get_bytes(url, repo, tok, "application/vnd.github+json", updateguard.MAX_META_BYTES, 0)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError, TypeError):
+        return None
+    if not isinstance(data, list):
+        return None
+    best = None
+    for rel in data:
+        if not isinstance(rel, dict):
+            continue
+        tag = str(rel.get("tag_name") or "")
+        for item in rel.get("assets") or []:
+            if not isinstance(item, dict):
+                continue
+            asset_name = item.get("name")
+            if not isinstance(asset_name, str) or not _WIN_RE.match(asset_name):
+                continue
+            link = item.get("url")
+            if not isinstance(link, str):
+                continue
+            try:
+                link = updateguard.validate_asset_api(link, repo)
+            except updateguard.UrlRejected:
+                continue
+            rank = (_ver(_WIN_RE.match(asset_name).group(1)), asset_name.endswith(".exe"))
+            if best is None or rank > best[0]:
+                best = (rank, {"name": asset_name, "url": link, "tag": tag})
+    return best[1] if best else None
+
+
 def ensure_windows_release(dest):
     """Cache the newest Windows asset (exe or zip) from GitHub. Never touches the Android APK.
 
@@ -430,9 +465,15 @@ def ensure_windows_release(dest):
         raise RuntimeError(info.get("error") or "نسخه‌ای در گیت‌هاب پیدا نشد")
     assets = info.get("assets") or {}
     name = pick_windows_asset(list(assets))
-    if not name:
-        return False
     tag = str(info.get("tag") or info.get("version"))
+    asset_url = assets.get(name) if name else ""
+    if not name:
+        older = _recent_windows_asset(info.get("repo") or _repo(), tok)
+        if not older:
+            return False
+        name = older["name"]
+        asset_url = older["url"]
+        tag = older["tag"]
     matched = _WIN_RE.match(name)
     ver = matched.group(1) if matched else str(info.get("version") or "")
     code = version_code_of(ver)
@@ -447,9 +488,9 @@ def ensure_windows_release(dest):
     if not windows_should_replace(local_code, code, present):
         return False
     repo = info.get("repo") or _repo()
-    url = updateguard.validate_asset_api(assets[name], repo)
+    url = updateguard.validate_asset_api(asset_url, repo)
     expected = ""
-    sums_url = assets.get(SUMS_ASSET)
+    sums_url = assets.get(SUMS_ASSET) if name in assets else ""
     if sums_url:
         blob = _get_bytes(updateguard.validate_asset_api(sums_url, repo), repo, tok,
                           "application/octet-stream", updateguard.MAX_SUMS_BYTES, 3)
