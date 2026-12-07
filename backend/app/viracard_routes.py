@@ -6,28 +6,25 @@ To enable, add to main.py after other imports:
 
 The webhook is public (signature-verified). Admin routes require existing session.
 """
-import json, time
+import json, logging, time
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import db, viracard, jalali
+from . import db, viracard, jalali, orders as ordmod
+
+log = logging.getLogger("viracard")
 
 
-def open_orders_for_virapay():
-    """Invoices ViraPay can match. Only after the customer has sent the receipt photo."""
-    now = time.time()
-    rows = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
+def open_orders_for_virapay(now=None):
+    """Unpaid invoices inside the pay window, including those with no receipt photo yet.
+
+    The response fields stay the ones ViraPay already reads.
+    """
     items = []
-    for order in rows:
-        if not order.get("receipt"):
-            continue
+    for order in viracard.payable_orders(now):
         created = float(order.get("created") or 0)
-        expires = float(order.get("expires") or (created + 1800))
-        if expires < now:
-            continue
+        expires = float(order.get("expires") or (created + viracard.PAY_WINDOW))
         amount = int(order.get("amount") or 0)
-        if amount <= 0:
-            continue
         items.append({
             "id": int(order["id"]),
             "amount": amount,
@@ -48,59 +45,122 @@ def _orders_auth_ok(request: Request) -> bool:
     return bool(token) and auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip(), token)
 
 
-def settle_saved_payment(order):
-    """If ViraPay already reported this invoice, finish it once the photo is in."""
-    if not order or order.get("status") not in ("pending", "review"):
+def _restore_unapproved(oid, before):
+    target = "review" if int((before or {}).get("receipt") or 0) else "pending"
+    db.q(
+        "UPDATE orders SET status=?, updated=? WHERE id=? AND status='processing'",
+        (target, time.time(), oid),
+    )
+    return target
+
+
+def finish_approval(oid):
+    """Run orders.approve. If it does not approve, do not leave the invoice in processing."""
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+    if not fresh or fresh.get("status") not in ("pending", "review"):
+        return bool(fresh and fresh.get("status") == "done")
+    if not int(fresh.get("receipt") or 0):
+        if fresh.get("status") == "pending":
+            db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
+        return True
+    db.q(
+        "UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')",
+        (time.time(), oid),
+    )
+    msg = ""
+    try:
+        msg = ordmod.approve(oid) or ""
+    except Exception:
+        log.exception("viracard approve raised for order %s", oid)
+        _restore_unapproved(oid, fresh)
+        return False
+    after = db.q("SELECT status FROM orders WHERE id=?", (oid,), one=True) or {}
+    if after.get("status") == "done":
+        return True
+    if after.get("status") == "processing":
+        target = _restore_unapproved(oid, fresh)
+        log.warning("viracard approve did not approve order %s (%s); status returned to %s", oid, msg, target)
+        return False
+    log.warning("viracard approve left order %s as %s (%s)", oid, after.get("status"), msg)
+    return False
+
+
+def _remember_payer(oid, deposit_row):
+    payer = viracard._last4((deposit_row or {}).get("payer_last4"))
+    if not payer:
         return
-    viracard.ensure_tables()
-    rows = db.q("SELECT payload FROM viracard_events WHERE kind='payment' ORDER BY id DESC LIMIT 30")
-    for row in rows:
-        try:
-            data = json.loads(row["payload"] or "{}")
-        except Exception:
-            continue
-        if not isinstance(data, dict):
-            continue
-        deposit = {
-            "rial": int(data.get("rial") or 0),
-            "occurred_at": int(data.get("occurred_at") or 0),
-            "received_at": time.time(),
-            "tracking": str(data.get("tracking") or ""),
-            "sms_card_last4": str(data.get("sms_card_last4") or data.get("card_last4") or ""),
-            "sms_account_last4": str(data.get("sms_account_last4") or ""),
-        }
-        result = viracard.match_deposit(deposit, [order])
-        if result["status"] == "matched":
-            from . import orders as ordmod
-            fresh = db.q("SELECT * FROM orders WHERE id=?", (order["id"],), one=True) or order
-            if not fresh.get("receipt"):
-                return
-            if fresh.get("status") == "pending":
-                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'",
-                     (time.time(), order["id"]))
-            try:
-                ordmod.approve(order["id"])
-            except Exception:
-                pass
-            return
+    db.q(
+        "UPDATE orders SET payer_last4=? WHERE id=? AND (payer_last4 IS NULL OR payer_last4='')",
+        (payer, oid),
+    )
+
+
+def settle_matched(order, deposit_row=None):
+    """Bind a matched deposit to one invoice, then build the account once a receipt is in."""
+    oid = order["id"]
+    if deposit_row is not None and not ordmod.claim_saved_deposit(deposit_row["id"], oid):
+        log.warning("viracard deposit %s already bound; skipped order %s", deposit_row.get("id"), oid)
+        return False
+    if deposit_row is not None:
+        _remember_payer(oid, deposit_row)
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) or order
+    if fresh.get("status") not in ("pending", "review"):
+        return False
+    if not int(fresh.get("receipt") or 0):
+        db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
+        return True
+    finish_approval(oid)
+    return True
+
+
+def _candidate_orders(now=None):
+    bound = viracard.bound_order_ids()
+    return [order for order in viracard.payable_orders(now) if int(order["id"]) not in bound]
+
+
+def settle_saved_payment(order):
+    """After a receipt arrives, bind one saved deposit to this invoice and try to approve it.
+
+    The deposit is marked consumed so it cannot confirm a second order. If several
+    invoices still fit, the deposit stays unconsumed.
+    """
+    if not order or order.get("status") not in ("pending", "review"):
+        return False
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (order["id"],), one=True) or order
+    if fresh.get("status") not in ("pending", "review"):
+        return False
+    if not int(fresh.get("receipt") or 0):
+        return False
+    viracard.backfill_deposits_from_events()
+    if int(fresh["id"]) in viracard.bound_order_ids():
+        return finish_approval(fresh["id"]) if fresh.get("status") == "review" else False
+    candidates = _candidate_orders()
+    if not any(int(item["id"]) == int(fresh["id"]) for item in candidates):
+        candidates.insert(0, fresh)
+    for dep in viracard.unconsumed_deposits():
+        result = viracard.match_deposit(viracard.deposit_for_match(dep), candidates)
+        if result["status"] == "matched" and result.get("order") and int(result["order"]["id"]) == int(fresh["id"]):
+            return settle_matched(fresh, dep)
+    if fresh.get("status") == "review":
+        return finish_approval(fresh["id"])
+    return False
+
+
+def _apply_hook_result(result, deposit_row):
+    if deposit_row is not None:
+        viracard.set_deposit_result(deposit_row["id"], result["status"])
+    if result["status"] != "matched" or not result.get("order") or deposit_row is None:
+        return result
+    if settle_matched(result["order"], deposit_row):
+        return result
+    rebound = viracard.deposit_by_id(deposit_row["id"])
+    if rebound and int(rebound.get("order_id") or 0) == int(result["order"]["id"]):
+        return result
+    viracard.set_deposit_result(deposit_row["id"], "ambiguous")
+    return {"status": "ambiguous", "order": None, "orders": [], "reason": "واریز قبلاً به فاکتور دیگری بسته شده است."}
 
 
 def register(app):
-    def _settle_matched(order):
-        oid = order["id"]
-        fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) or order
-        if fresh.get("status") not in ("pending", "review"):
-            return
-        if not fresh.get("receipt"):
-            db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
-            return
-        db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')", (time.time(), oid))
-        try:
-            from . import orders as ordmod
-            ordmod.approve(oid)
-        except Exception:
-            db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
-
     @app.get("/api/viracard/orders")
     @app.get("/api/viracard/hook")
     async def viracard_orders(request: Request):
@@ -138,34 +198,34 @@ def register(app):
         if event != "payment":
             return JSONResponse({"ok": False, "error": "event"}, status_code=400)
 
-        # Build deposit dict
+        event_id = headers.get("x-virapay-id", "")
         deposit = {
+            "sms_id": str(data.get("sms_id") or ""),
             "rial": int(data.get("rial") or 0),
             "occurred_at": int(data.get("occurred_at") or 0),
             "received_at": time.time(),
             "tracking": str(data.get("tracking") or ""),
+            "card_last4": str(data.get("card_last4") or ""),
             "sms_card_last4": str(data.get("sms_card_last4") or data.get("card_last4") or ""),
             "sms_account_last4": str(data.get("sms_account_last4") or ""),
+            "payer_last4": str(data.get("payer_last4") or ""),
             "receipt_url": data.get("receipt_url") or "",
             "has_receipt": bool(data.get("receipt_url") or data.get("has_receipt")),
         }
 
-        # Open orders (pending/review)
-        orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
-        result = viracard.match_deposit(deposit, orders)
-
-        # Log event
-        viracard.ensure_tables()
-        event_id = headers.get("x-virapay-id", "")
+        viracard.backfill_deposits_from_events()
+        saved = viracard.remember_deposit(deposit, event_id)
         if event_id:
             db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
                  (event_id, "payment", raw[:2000], time.time()))
+        if saved and int(saved.get("consumed") or 0):
+            return JSONResponse(viracard.webhook_result(saved.get("result") or "matched", saved.get("order_id")))
 
-        # A matched deposit waits for the customer's receipt photo, then the account is built.
-        if result["status"] in ("matched", "review") and result.get("order"):
-            _settle_matched(result["order"])
-
-        return JSONResponse(viracard.webhook_result(result["status"], result.get("order", {}).get("id")))
+        orders = _candidate_orders()
+        result = viracard.match_deposit(deposit, orders)
+        result = _apply_hook_result(result, saved)
+        matched = result.get("order") or {}
+        return JSONResponse(viracard.webhook_result(result["status"], matched.get("id")))
 
     @app.api_route("/api/viracard/sms-in/{key}", methods=["GET", "POST"])
     async def viracard_sms_in(key: str, request: Request):
@@ -195,21 +255,26 @@ def register(app):
             db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
                  ("sms-" + str(time.time()), "sms-ignored", str(text)[:300], time.time()))
             return {"ok": True, "stored": False}
+        sms_key = "sms-" + parsed["nonce"] + str(parsed["ts"])
         deposit = {
+            "sms_id": sms_key,
             "rial": parsed["rial"],
             "occurred_at": parsed["ts"],
             "received_at": time.time(),
             "tracking": "",
             "sms_card_last4": parsed["last4"],
             "sms_account_last4": "",
+            "payer_last4": "",
             "has_receipt": False,
         }
-        orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
-        result = viracard.match_deposit(deposit, orders)
+        saved = viracard.remember_deposit(deposit, sms_key)
         db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
-             ("sms-" + parsed["nonce"] + str(parsed["ts"]), "sms", json.dumps(deposit, ensure_ascii=False)[:500], time.time()))
-        if result["status"] in ("matched", "review") and result.get("order"):
-            _settle_matched(result["order"])
+             (sms_key, "sms", json.dumps(deposit, ensure_ascii=False)[:500], time.time()))
+        if saved and int(saved.get("consumed") or 0):
+            return {"ok": True, "status": saved.get("result") or "matched"}
+        orders = _candidate_orders()
+        result = viracard.match_deposit(deposit, orders)
+        result = _apply_hook_result(result, saved)
         return {"ok": True, "status": result["status"]}
 
     @app.get("/admin/viracard/cards")

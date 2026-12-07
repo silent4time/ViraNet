@@ -110,6 +110,27 @@ def approve(oid):
     _set(oid, status=st, error=code, result=json.dumps(r, ensure_ascii=False))
     return f"⚠️ {code} (با دکمه تایید دوباره، همان کلید تکرار می‌شود و خرید دوباره انجام نمی‌شود)"
 
+def claim_saved_deposit(deposit_id, order_id):
+    """Bind one saved card deposit to this invoice.
+
+    A deposit already consumed by another invoice stays there and returns False,
+    so the same bank SMS cannot confirm two orders.
+    """
+    from . import viracard
+    viracard.ensure_tables()
+    deposit_id = int(deposit_id)
+    order_id = int(order_id)
+    db.q(
+        "UPDATE viracard_deposits SET consumed=1, order_id=?, result='matched' "
+        "WHERE id=? AND (COALESCE(consumed,0)=0 OR order_id=?)",
+        (order_id, deposit_id, order_id),
+    )
+    row = db.q("SELECT consumed, order_id FROM viracard_deposits WHERE id=?", (deposit_id,), one=True)
+    if not row:
+        return False
+    return int(row.get("consumed") or 0) == 1 and int(row.get("order_id") or 0) == order_id
+
+
 def remember_email(oid, email):
     _set(oid, customer_email=email)
     row = db.q("SELECT username FROM orders WHERE id=?", (oid,), one=True)

@@ -1078,9 +1078,7 @@ def _deliver_receipt(oid, row, blob, mime):
         _receipt_job[oid] = "sent"
         _receipt_note.pop(oid, None)
         fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
-        if fresh and fresh.get("status") == "review":
-            orders.approve(oid)
-        elif fresh and fresh.get("status") == "pending":
+        if fresh and fresh.get("status") in ("pending", "review"):
             viracard_routes.settle_saved_payment(fresh)
     except Exception as exc:
         log.warning("receipt delivery failed", exc_info=True)
@@ -2713,10 +2711,10 @@ def do_update(req: Request):
     return redir("/admin/about", m)
 
 # ViraCard webhook + admin routes
-# viracard_routes.register(app)  # disabled for now
+def install_viracard(application=None):
+    try:
+        viracard_routes.register(application or app)
+    except Exception:
+        log.exception("ثبت مسیرهای ویراکارت ناموفق بود")
 
-# Enable ViraCard routes
-try:
-    viracard_routes.register(app)
-except Exception:
-    pass
+install_viracard()
