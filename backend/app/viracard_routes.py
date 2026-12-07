@@ -14,6 +14,21 @@ from . import db, viracard, jalali
 
 
 def register(app):
+    def _settle_matched(order):
+        oid = order["id"]
+        fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) or order
+        if fresh.get("status") not in ("pending", "review"):
+            return
+        if not fresh.get("receipt"):
+            db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
+            return
+        db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')", (time.time(), oid))
+        try:
+            from . import orders as ordmod
+            ordmod.approve(oid)
+        except Exception:
+            db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
+
     @app.post("/api/viracard/hook")
     async def viracard_hook(request: Request):
         """ViraPay webhook endpoint. Signature is verified."""
@@ -66,15 +81,9 @@ def register(app):
             db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
                  (event_id, "payment", raw[:2000], time.time()))
 
-        # Auto-approve if matched and no receipt
+        # A matched deposit waits for the customer's receipt photo, then the account is built.
         if result["status"] == "matched" and result.get("order"):
-            oid = result["order"]["id"]
-            db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
-            try:
-                from . import orders as ordmod
-                ordmod.approve(oid)
-            except Exception:
-                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
+            _settle_matched(result["order"])
 
         return JSONResponse(viracard.webhook_result(result["status"], result.get("order", {}).get("id")))
 
@@ -120,13 +129,7 @@ def register(app):
         db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
              ("sms-" + parsed["nonce"] + str(parsed["ts"]), "sms", json.dumps(deposit, ensure_ascii=False)[:500], time.time()))
         if result["status"] == "matched" and result.get("order"):
-            oid = result["order"]["id"]
-            db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
-            try:
-                from . import orders as ordmod
-                ordmod.approve(oid)
-            except Exception:
-                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
+            _settle_matched(result["order"])
         return {"ok": True, "status": result["status"]}
 
     @app.get("/admin/viracard/cards")

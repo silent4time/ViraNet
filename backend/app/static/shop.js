@@ -459,8 +459,10 @@
 
   function statusText(order) {
     if (order.status === "done") return "تکمیل شد";
+    if ((order.status === "review" || order.status === "processing") && !order.receipt) return "ارسال رسید الزامی است";
     if (order.status === "processing" || order.status === "review" || order.status === "paid") return "در حال بررسی پرداخت";
-    if (order.status === "pending") return "در انتظار واریز";
+    if (order.status === "pending" && order.receipt) return "رسید فرستاده شد؛ در انتظار تأیید واریز";
+    if (order.status === "pending") return "در انتظار واریز و رسید";
     return order.status_fa || order.status || "";
   }
 
@@ -477,7 +479,7 @@
     var back = el("<button type='button' class='back'>بازگشت</button>");
     back.addEventListener("click", function () { go(homeScreen()); });
     box.appendChild(back);
-    box.appendChild(el("<div class='card'><h2>صورتحساب</h2><p class='muted'>مبلغ را به کارت همین صفحه واریز کنید. وضعیت خودش تازه می‌شود؛ لازم نیست صفحه را دستی نو کنید.</p></div>"));
+    box.appendChild(el("<div class='card'><h2>صورتحساب</h2><p class='muted'>مبلغ را به کارت همین صفحه واریز کنید. ارسال عکس رسید برای مدیر اجباری است و بدون آن سفارش تکمیل نمی‌شود.</p></div>"));
     var orders = data.orders || [];
     if (!orders.length) box.appendChild(el("<p class='empty'>فاکتوری در این مرورگر نیست.</p>"));
     orders.forEach(function (order) {
@@ -517,8 +519,10 @@
       } else if (order.status === "pending") {
         item.appendChild(el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>"));
       }
-      if (order.status === "processing" || order.status === "review") {
-        item.appendChild(el("<p class='live'>واریز در حال بررسی است. به محض تأیید ویراپی، همین‌جا تکمیل می‌شود.</p>"));
+      if ((order.status === "processing" || order.status === "review") && !order.receipt) {
+        item.appendChild(el("<p class='live'>واریز دیده شد. تا عکس رسید را نفرستید، سفارش تکمیل نمی‌شود.</p>"));
+      } else if (order.status === "processing" || order.status === "review") {
+        item.appendChild(el("<p class='live'>رسید رسیده است. سفارش در حال تکمیل است.</p>"));
       }
       if (order.status === "done" && (order.username || order.password || order.expire_at_jalali)) {
         var creds = el("<div class='creds'></div>");
@@ -537,10 +541,10 @@
         item.appendChild(note);
       }
       if (order.status === "pending" || order.status === "review" || order.status === "processing") {
-        var shot = el("<div class='receipt'><p class='muted'></p><label class='file'>عکس رسید<input type='file' accept='image/jpeg,image/png,image/webp'></label><button type='button' class='ghost'>ارسال رسید برای مدیر</button></div>");
+        var shot = el("<div class='receipt'><p class='muted'></p><label class='file'>عکس رسید، الزامی<input type='file' accept='image/jpeg,image/png,image/webp'></label><button type='button' class='pri'>ارسال رسید</button></div>");
         shot.querySelector("p").textContent = order.receipt
-          ? "رسید برای مدیر فرستاده شد. اگر عکس دیگری دارید می‌توانید دوباره بفرستید."
-          : "اگر واریز شما با خرید کس دیگری هم‌زمان شد، عکس رسید را بفرستید تا مدیر همان فاکتور را ببیند.";
+          ? "رسید برای مدیر فرستاده شد."
+          : "بعد از واریز، عکس رسید بانکی را همین‌جا بفرستید. بدون این عکس سفارش تمام نمی‌شود.";
         shot.querySelector("button").addEventListener("click", function () {
           var file = shot.querySelector("input").files && shot.querySelector("input").files[0];
           sendReceipt(order.id, file, shot.querySelector("button"));

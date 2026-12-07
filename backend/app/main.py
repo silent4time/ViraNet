@@ -1047,6 +1047,12 @@ async def shop_receipt(req: Request):
     if not bot.notify_receipt(row, blob, mime):
         return JSONResponse({"ok": False, "error": "رسید به ربات مدیر نرسید. کمی بعد دوباره بفرستید."}, status_code=502)
     orders._set(oid, receipt=1)
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+    if fresh and fresh.get("status") == "review":
+        try:
+            orders.approve(oid)
+        except Exception:
+            pass
     return {"ok": True, "orders": _shop_live_orders(req)}
 
 
