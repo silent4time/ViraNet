@@ -153,7 +153,7 @@ def verify_webhook(token: str, auth: str, timestamp: str, event_id: str,
 
 
 _VP1 = re.compile(
-    r"^VP1 ([A-Z0-9]{2,8}) ([1-9][0-9]{3,12}) ([1-9][0-9]{9}) ([A-Z0-9]{2,6}) ([0-9]{4}|-) ([A-Z2-7]{4}) ([A-Z2-7]{8,12})$"
+    r"VP1 ([A-Z0-9]{2,8}) ([1-9][0-9]{3,12}) ([1-9][0-9]{9}) ([A-Z0-9]{2,6}) ([0-9]{4}|-) ([A-Z2-7]{4}) ([A-Z2-7]{8,12})"
 )
 
 
@@ -161,7 +161,7 @@ def parse_vp1(text: str) -> dict | None:
     cleaned = str(text or "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
     cleaned = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip().upper()
-    found = _VP1.match(cleaned)
+    found = _VP1.search(cleaned)
     if not found:
         return None
     return {
