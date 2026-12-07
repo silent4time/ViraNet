@@ -80,6 +80,21 @@
     var form = el("<form class='card form gate' novalidate><h2>ورود به پنل کاربری</h2><p class='muted'>برای مشاهده مشخصات اکانت، لینک‌های نرم‌افزار و کانفیگ‌های آماده وارد شوید.</p><label>نام کاربری<input name='username' autocomplete='username' dir='ltr'></label><label>رمز عبور<input name='password' type='password' autocomplete='current-password' dir='ltr'></label><button class='pri' type='submit'>ورود</button><button class='ghost' type='button'>خرید جدید</button><p class='err' hidden></p></form>");
     form.querySelector(".ghost").addEventListener("click", openBuy);
     var button = form.querySelector(".pri");
+    function loginReady() {
+      button.disabled = form.username.value.trim() === "" || form.password.value === "";
+    }
+    loginReady();
+    form.addEventListener("input", loginReady);
+    form.addEventListener("change", loginReady);
+    form.addEventListener("animationstart", function (e) {
+      if (e.animationName === "autofillstart") setTimeout(loginReady, 50);
+    });
+    var seen = 0;
+    var watch = setInterval(function () {
+      loginReady();
+      seen += 1;
+      if (!button.disabled || seen > 24) clearInterval(watch);
+    }, 250);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var err = form.querySelector(".err");
