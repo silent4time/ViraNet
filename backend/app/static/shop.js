@@ -5,6 +5,7 @@
   var booted = false;
   var busy = false;
   var emailDraft = "";
+  var receiptFiles = {};
 
   function fa(n) {
     return String(n).replace(/\d/g, function (d) { return "۰۱۲۳۴۵۶۷۸۹"[d]; });
@@ -574,13 +575,21 @@
         function openFile() { fileInput.click(); }
         shot.querySelector(".pick").addEventListener("click", openFile);
         fileHint.addEventListener("click", openFile);
+        var kept = receiptFiles[order.id];
+        if (kept) {
+          fileHint.textContent = kept.name;
+          fileHint.classList.add("on");
+        }
         fileInput.addEventListener("change", function () {
           var chosen = fileInput.files && fileInput.files[0];
-          fileHint.textContent = chosen ? chosen.name : "فایلی انتخاب نشده";
-          fileHint.classList.toggle("on", !!chosen);
+          if (chosen) receiptFiles[order.id] = chosen;
+          else delete receiptFiles[order.id];
+          var show = receiptFiles[order.id];
+          fileHint.textContent = show ? show.name : "فایلی انتخاب نشده";
+          fileHint.classList.toggle("on", !!show);
         });
         shot.querySelector(".pri").addEventListener("click", function () {
-          var file = fileInput.files && fileInput.files[0];
+          var file = receiptFiles[order.id] || (fileInput.files && fileInput.files[0]);
           sendReceipt(order.id, file, shot.querySelector(".pri"));
         });
         item.appendChild(shot);
@@ -618,6 +627,7 @@
       button.textContent = old;
       if (!j.ok) { say(j.error || "رسید فرستاده نشد", true); return; }
       data.orders = j.orders || [];
+      delete receiptFiles[id];
       say("رسید برای مدیر فرستاده شد.", false, true);
       draw();
     }).catch(function () {
@@ -752,12 +762,13 @@
   load();
   setInterval(function () {
     if (!data || screen !== "bill" || !pending()) return;
-    var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status; }).join(",");
+    var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0); }).join(",");
     fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j.ok || screen !== "bill") return;
       data.orders = j.orders || [];
-      var after = data.orders.map(function (o) { return o.id + ":" + o.status; }).join(",");
-      if (after !== before && data.orders.some(function (o) { return o.status === "done"; })) {
+      var after = data.orders.map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0); }).join(",");
+      if (after === before) return;
+      if (data.orders.some(function (o) { return o.status === "done"; })) {
         say("پرداخت تأیید شد.", false, true);
       }
       draw();
