@@ -588,10 +588,16 @@
           fileHint.textContent = show ? show.name : "فایلی انتخاب نشده";
           fileHint.classList.toggle("on", !!show);
         });
-        shot.querySelector(".pri").addEventListener("click", function () {
-          var file = receiptFiles[order.id] || (fileInput.files && fileInput.files[0]);
-          sendReceipt(order.id, file, shot.querySelector(".pri"));
-        });
+        var sendBtn = shot.querySelector(".pri");
+        if (order.receipt) {
+          sendBtn.textContent = "ارسال موفق بود";
+          sendBtn.disabled = true;
+        } else {
+          sendBtn.addEventListener("click", function () {
+            var file = receiptFiles[order.id] || (fileInput.files && fileInput.files[0]);
+            sendReceipt(order.id, file, sendBtn);
+          });
+        }
         item.appendChild(shot);
       }
       if (order.status === "pending") {
@@ -617,17 +623,37 @@
     var counted = false;
     button.disabled = true;
     say("");
-    function reveal() {
-      if (!counted || revealed || !outcome || outcome.pending) return;
+    function showResult(ok, orders) {
+      if (revealed) return;
       revealed = true;
       busy = false;
+      say("");
+      if (ok) {
+        delete receiptFiles[id];
+        (orders || data.orders || []).forEach(function (o) {
+          if (String(o.id) === String(id)) o.receipt = true;
+        });
+        if (orders) data.orders = orders;
+        button.disabled = true;
+        button.textContent = "ارسال موفق بود";
+        draw();
+        return;
+      }
       button.disabled = false;
-      button.textContent = old;
-      if (!outcome.ok) { say(outcome.error || "رسید فرستاده نشد", true); return; }
-      data.orders = outcome.orders || [];
-      delete receiptFiles[id];
-      say("رسید برای مدیر فرستاده شد.", false, true);
-      draw();
+      button.textContent = "ارسال ناموفق بود";
+    }
+    function watch(left) {
+      fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+        var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
+        if (row && row.receipt) { showResult(true, j.orders || []); return; }
+        if (left <= 0) { showResult(false); return; }
+        button.disabled = true;
+        button.textContent = "در حال ارسال";
+        setTimeout(function () { watch(left - 1); }, 2000);
+      }).catch(function () {
+        if (left <= 0) { showResult(false); return; }
+        setTimeout(function () { watch(left - 1); }, 2000);
+      });
     }
     var left = 20;
     button.textContent = "در حال ارسال " + fa(left);
@@ -639,18 +665,9 @@
       }
       clearInterval(timer);
       counted = true;
-      if (outcome && outcome.pending) {
-        fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
-          var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
-          outcome = row && row.receipt ? { ok: true, orders: j.orders || [] } : { ok: false, error: "ارتباط برقرار نشد" };
-          reveal();
-        }).catch(function () {
-          outcome = { ok: false, error: "ارتباط برقرار نشد" };
-          reveal();
-        });
-        return;
-      }
-      reveal();
+      if (outcome && outcome.ok && !outcome.waiting) showResult(true, outcome.orders);
+      else if (outcome && outcome.error) showResult(false);
+      else watch(8);
     }, 1000);
     fetch("/shop/orders/receipt", {
       method: "POST",
@@ -660,20 +677,13 @@
     }).then(function (r) {
       return r.json().then(function (j) { j._status = r.status; return j; });
     }).then(function (j) {
-      outcome = j.ok ? { ok: true, orders: j.orders || [] } : { ok: false, error: j.error || "رسید فرستاده نشد" };
-      reveal();
+      if (!j.ok) outcome = { ok: false, error: j.error || "رسید فرستاده نشد" };
+      else if (j.waiting) outcome = { waiting: true };
+      else outcome = { ok: true, orders: j.orders || [] };
+      if (counted && outcome.ok) showResult(true, outcome.orders);
+      if (counted && outcome.error) showResult(false);
     }).catch(function () {
-      outcome = { pending: true };
-      if (counted) {
-        fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
-          var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
-          outcome = row && row.receipt ? { ok: true, orders: j.orders || [] } : { ok: false, error: "ارتباط برقرار نشد" };
-          reveal();
-        }).catch(function () {
-          outcome = { ok: false, error: "ارتباط برقرار نشد" };
-          reveal();
-        });
-      }
+      outcome = { waiting: true };
     });
   }
 

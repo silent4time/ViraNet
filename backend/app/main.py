@@ -1083,21 +1083,22 @@ async def shop_receipt(req: Request):
     mime = _receipt_kind(blob)
     if not mime:
         return JSONResponse({"ok": False, "error": "فقط عکس JPG، PNG یا WEBP قبول می‌شود."}, status_code=400)
-    if not bot.notify_receipt(row, blob, mime):
-        return JSONResponse({"ok": False, "error": "رسید به ربات مدیر نرسید. کمی بعد دوباره بفرستید."}, status_code=502)
-    orders._set(oid, receipt=1)
-    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
-    if fresh and fresh.get("status") == "review":
+
+    def deliver():
         try:
-            orders.approve(oid)
+            if not bot.notify_receipt(row, blob, mime):
+                return
+            orders._set(oid, receipt=1)
+            fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+            if fresh and fresh.get("status") == "review":
+                orders.approve(oid)
+            elif fresh and fresh.get("status") == "pending":
+                viracard_routes.settle_saved_payment(fresh)
         except Exception:
-            pass
-    elif fresh and fresh.get("status") == "pending":
-        try:
-            viracard_routes.settle_saved_payment(fresh)
-        except Exception:
-            pass
-    return {"ok": True, "orders": _shop_live_orders(req)}
+            log.warning("receipt delivery failed", exc_info=True)
+
+    threading.Thread(target=deliver, daemon=True).start()
+    return {"ok": True, "waiting": True, "orders": _shop_live_orders(req)}
 
 
 @app.get("/shop/orders")
