@@ -267,8 +267,12 @@ body.is-expired .copy{margin-bottom:96px}
 .bankcard .tiny{background:rgba(255,255,255,.16);color:#fff}
 .live{margin:0;padding:10px 12px;border-radius:12px;background:var(--warnbg);color:var(--warn);font-weight:700}
 .receipt{display:flex;flex-direction:column;gap:18px;margin-top:8px}
-.receipt .file{font-weight:700;gap:10px}
-.receipt input[type=file]{padding:12px;min-height:52px}
+.receipt .filelabel{font-weight:800}
+.filebox{position:relative;display:flex;align-items:center;gap:12px;min-height:56px;padding:8px;border:1px solid var(--bd);border-radius:14px;background:var(--soft)}
+.filebox .filehint{flex:1;min-width:0;text-align:right;color:var(--mu);font-weight:700;padding-inline:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.filebox .filehint.on{color:var(--tx);direction:ltr;text-align:right}
+.filebox .pick{flex:none;border:0;border-radius:12px;min-height:40px;padding:0 16px;background:var(--card);color:var(--tx);font-weight:800;box-shadow:0 0 0 1px var(--bd);cursor:pointer}
+.filebox input{position:absolute;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
 .receipt .pri{width:100%;margin-top:8px}
 body[data-screen="home"] #content{min-height:calc(100dvh - 320px);display:flex;flex-direction:column;justify-content:center}
 body[data-screen="home"] #stage{margin-top:0}

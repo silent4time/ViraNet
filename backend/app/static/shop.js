@@ -541,13 +541,23 @@
         item.appendChild(note);
       }
       if (order.status === "pending" || order.status === "review" || order.status === "processing") {
-        var shot = el("<div class='receipt'><p class='muted'></p><label class='file'>عکس رسید، الزامی<input type='file' accept='image/jpeg,image/png,image/webp'></label><button type='button' class='pri'>ارسال رسید</button></div>");
+        var shot = el("<div class='receipt'><p class='muted'></p><span class='filelabel'>عکس رسید، الزامی</span><div class='filebox'><span class='filehint'>فایلی انتخاب نشده</span><button type='button' class='pick'>انتخاب فایل</button><input type='file' accept='image/jpeg,image/png,image/webp'></div><button type='button' class='pri'>ارسال رسید</button></div>");
         shot.querySelector("p").textContent = order.receipt
           ? "رسید برای مدیر فرستاده شد."
           : "بعد از واریز، عکس رسید بانکی را همین‌جا بفرستید. بدون این عکس سفارش تمام نمی‌شود.";
-        shot.querySelector("button").addEventListener("click", function () {
-          var file = shot.querySelector("input").files && shot.querySelector("input").files[0];
-          sendReceipt(order.id, file, shot.querySelector("button"));
+        var fileInput = shot.querySelector("input");
+        var fileHint = shot.querySelector(".filehint");
+        function openFile() { fileInput.click(); }
+        shot.querySelector(".pick").addEventListener("click", openFile);
+        fileHint.addEventListener("click", openFile);
+        fileInput.addEventListener("change", function () {
+          var chosen = fileInput.files && fileInput.files[0];
+          fileHint.textContent = chosen ? chosen.name : "فایلی انتخاب نشده";
+          fileHint.classList.toggle("on", !!chosen);
+        });
+        shot.querySelector(".pri").addEventListener("click", function () {
+          var file = fileInput.files && fileInput.files[0];
+          sendReceipt(order.id, file, shot.querySelector(".pri"));
         });
         item.appendChild(shot);
       }
