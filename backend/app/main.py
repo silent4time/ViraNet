@@ -1220,7 +1220,8 @@ def _order_rows(rows):
         created = d.get("created") or 0
         try:
             d["shamsi"] = _jalali(created) or "—"
-            d["created_str"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(created))) if created else "—"
+            from . import jalali
+            d["created_str"] = jalali.to_gregorian(float(created)) if created else "—"
         except Exception:
             d["shamsi"] = "—"
             d["created_str"] = "—"
@@ -1667,6 +1668,7 @@ def cards_page(req: Request):
     events = db.q("SELECT event_id, kind, payload, created FROM viracard_events ORDER BY created DESC LIMIT 30")
     for event in events:
         event["shamsi"] = jalali.to_shamsi(event.get("created") or 0)
+        event["when"] = jalali.to_gregorian(event.get("created") or 0)
         event["payload_short"] = str(event.get("payload") or "")[:300]
     shown = req.session.pop("viracard_token_once", "") or ""
     dest_json, dest_svg = _viracard_destination(req)
@@ -2288,8 +2290,9 @@ TEMPLATE_URL = "https://github.com/silent4time/ViraNet/releases"
 @app.get("/admin/app", response_class=HTMLResponse)
 def app_page(req: Request):
     need(req)
+    from . import jalali
     info = {"has": APK_PATH.exists(), "size": APK_PATH.stat().st_size // 1024 if APK_PATH.exists() else 0,
-            "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(APK_PATH.stat().st_mtime)) if APK_PATH.exists() else ""}
+            "when": jalali.to_gregorian(APK_PATH.stat().st_mtime) if APK_PATH.exists() else ""}
     info.update(code=db.get("app_version_code"), name=db.get("app_version_name"), notes=db.get("app_notes"),
                 tpl=updater.TEMPLATE_PATH.exists(), tpl_ver=db.get("template_version"),
                 win_has=WIN_PATH.is_file() and not WIN_PATH.is_symlink(),

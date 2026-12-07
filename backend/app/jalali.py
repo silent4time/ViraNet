@@ -25,9 +25,18 @@ def gregorian_to_jalali(gy, gm, gd):
         jd = 1 + ((days - 186) % 30)
     return jy, jm, jd
 
+def _tehran(ts):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(float(ts), ZoneInfo("Asia/Tehran"))
+
 def to_shamsi(ts):
-    """Convert unix timestamp to Shamsi string YYYY/MM/DD HH:MM."""
-    import time
-    t = time.localtime(ts)
-    jy, jm, jd = gregorian_to_jalali(t.tm_year, t.tm_mon, t.tm_mday)
-    return f"{jy:04d}/{jm:02d}/{jd:02d} {t.tm_hour:02d}:{t.tm_min:02d}"
+    """Shamsi clock in Tehran: YYYY/MM/DD HH:MM."""
+    t = _tehran(ts)
+    jy, jm, jd = gregorian_to_jalali(t.year, t.month, t.day)
+    return f"{jy:04d}/{jm:02d}/{jd:02d} {t.hour:02d}:{t.minute:02d}"
+
+def to_gregorian(ts):
+    """Gregorian clock in Tehran: YYYY/MM/DD HH:MM."""
+    t = _tehran(ts)
+    return f"{t.year:04d}/{t.month:02d}/{t.day:02d} {t.hour:02d}:{t.minute:02d}"

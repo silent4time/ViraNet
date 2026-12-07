@@ -103,12 +103,12 @@
 </section>
 
 <section class="card">
-<div class="hd"><h2>لاگ وب‌هوک ویراپی</h2>{{ h("خبر واریزی که ویراپی می‌فرستد اینجا می‌آید. تا وقتی آن اتصال ساخته نشده، این بخش خالی است.") }}</div>
+<div class="hd"><h2>لاگ وب‌هوک ویراپی</h2>{{ h("خبر واریزی که ویراپی می‌فرستد اینجا می‌آید. ساعت‌ها به وقت تهران است.") }}</div>
 {% if events %}
 {% for e in events %}
 <article class="card">
 <strong>{{ e.kind or 'رویداد' }}</strong>
-<br><small>میلادی: {{ e.created or '—' }}</small>
+<br><small>میلادی، تهران: {{ e.when or '—' }}</small>
 <br><small>شمسی: {{ e.shamsi or '—' }}</small>
 <br><small dir="ltr">{{ e.event_id }}</small>
 {% if e.payload_short %}<pre>{{ e.payload_short }}</pre>{% endif %}

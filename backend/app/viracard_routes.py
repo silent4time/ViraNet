@@ -247,6 +247,7 @@ def register(app):
         events = db.q("SELECT event_id, kind, payload, created FROM viracard_events ORDER BY created DESC LIMIT 30")
         for e in events:
             e["shamsi"] = jalali.to_shamsi(e.get("created") or 0)
+            e["when"] = jalali.to_gregorian(e.get("created") or 0)
         return {"ok": True, "events": events}
 
     @app.get("/api/viracard/recommend")
