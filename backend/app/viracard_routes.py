@@ -13,6 +13,43 @@ from fastapi.responses import JSONResponse
 from . import db, viracard, jalali
 
 
+def settle_saved_payment(order):
+    """If ViraPay already reported this invoice, finish it once the photo is in."""
+    if not order or order.get("status") not in ("pending", "review"):
+        return
+    viracard.ensure_tables()
+    rows = db.q("SELECT payload FROM viracard_events WHERE kind='payment' ORDER BY id DESC LIMIT 30")
+    for row in rows:
+        try:
+            data = json.loads(row["payload"] or "{}")
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        deposit = {
+            "rial": int(data.get("rial") or 0),
+            "occurred_at": int(data.get("occurred_at") or 0),
+            "received_at": time.time(),
+            "tracking": str(data.get("tracking") or ""),
+            "sms_card_last4": str(data.get("sms_card_last4") or data.get("card_last4") or ""),
+            "sms_account_last4": str(data.get("sms_account_last4") or ""),
+        }
+        result = viracard.match_deposit(deposit, [order])
+        if result["status"] == "matched":
+            from . import orders as ordmod
+            fresh = db.q("SELECT * FROM orders WHERE id=?", (order["id"],), one=True) or order
+            if not fresh.get("receipt"):
+                return
+            if fresh.get("status") == "pending":
+                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'",
+                     (time.time(), order["id"]))
+            try:
+                ordmod.approve(order["id"])
+            except Exception:
+                pass
+            return
+
+
 def register(app):
     def _settle_matched(order):
         oid = order["id"]
@@ -82,7 +119,7 @@ def register(app):
                  (event_id, "payment", raw[:2000], time.time()))
 
         # A matched deposit waits for the customer's receipt photo, then the account is built.
-        if result["status"] == "matched" and result.get("order"):
+        if result["status"] in ("matched", "review") and result.get("order"):
             _settle_matched(result["order"])
 
         return JSONResponse(viracard.webhook_result(result["status"], result.get("order", {}).get("id")))
@@ -128,7 +165,7 @@ def register(app):
         result = viracard.match_deposit(deposit, orders)
         db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
              ("sms-" + parsed["nonce"] + str(parsed["ts"]), "sms", json.dumps(deposit, ensure_ascii=False)[:500], time.time()))
-        if result["status"] == "matched" and result.get("order"):
+        if result["status"] in ("matched", "review") and result.get("order"):
             _settle_matched(result["order"])
         return {"ok": True, "status": result["status"]}
 

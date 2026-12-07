@@ -1092,6 +1092,11 @@ async def shop_receipt(req: Request):
             orders.approve(oid)
         except Exception:
             pass
+    elif fresh and fresh.get("status") == "pending":
+        try:
+            viracard_routes.settle_saved_payment(fresh)
+        except Exception:
+            pass
     return {"ok": True, "orders": _shop_live_orders(req)}
 
 

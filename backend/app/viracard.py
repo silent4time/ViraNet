@@ -82,16 +82,14 @@ def _last4(s: Any) -> str:
 def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, skew: int = 180) -> dict:
     """Return {status: matched|ambiguous|none|review, order, orders, reason}.
 
-    Matching is primarily by amount (original invoice amount) and time window.
-    Card last4 and tracking are secondary filters.
-    Receipt photo presence can force review status.
+    Matching is by the invoice amount and the time window.
+    A card last4 is used only when it matches; a different last4 does not reject the only invoice.
     """
     now = now or time.time()
     rial = int(deposit.get("rial") or 0)
     when = int(deposit.get("occurred_at") or deposit.get("received_at") or now)
     dest = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4") or deposit.get("sms_account_last4"))
     track = str(deposit.get("tracking") or "").strip()
-    has_receipt = bool(deposit.get("receipt_url") or deposit.get("has_receipt"))
 
     found = []
     for o in orders:
@@ -107,19 +105,19 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
         expires = float(o.get("expires") or (created + 1800))
         if when > expires:
             continue
-        o_last4 = _last4(o.get("card_last4"))
-        if dest and o_last4 and dest != o_last4:
-            continue
         o_track = str(o.get("tracking") or "").strip()
         if track and o_track and track != o_track:
             continue
         found.append(o)
 
+    if dest:
+        exact = [o for o in found if _last4(o.get("card_last4")) == dest]
+        # A sender-card last4 must not hide the only invoice with this amount.
+        if exact:
+            found = exact
+
     if len(found) == 1:
-        status = "matched"
-        if has_receipt:
-            status = "review"  # receipt requires manual check
-        return {"status": status, "order": found[0], "orders": found, "reason": ""}
+        return {"status": "matched", "order": found[0], "orders": found, "reason": ""}
     if len(found) > 1:
         return {"status": "ambiguous", "order": None, "orders": found,
                 "reason": "چند سفارش با همین مبلغ باز است."}
