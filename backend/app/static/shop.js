@@ -643,33 +643,45 @@
       button.textContent = "ارسال ناموفق بود";
     }
     function watch(tries) {
-      fetch("/shop/orders/receipt-status?id=" + encodeURIComponent(id), { credentials: "same-origin" }).then(function (r) {
+      if (revealed) return;
+      button.disabled = true;
+      button.textContent = "در حال ارسال";
+      var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      var killer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 8000);
+      fetch("/shop/orders/receipt-status?id=" + encodeURIComponent(id), {
+        credentials: "same-origin",
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (r) {
         return r.json();
       }).then(function (j) {
+        clearTimeout(killer);
+        if (revealed) return;
         if (j.state === "sent") { showResult(true); return; }
         if (j.state === "failed") { showResult(false); return; }
         if (tries <= 0) { showResult(false); return; }
-        button.disabled = true;
-        button.textContent = "در حال ارسال";
         setTimeout(function () { watch(tries - 1); }, 2000);
       }).catch(function () {
+        clearTimeout(killer);
+        if (revealed) return;
         if (tries <= 0) { showResult(false); return; }
         setTimeout(function () { watch(tries - 1); }, 2000);
       });
     }
-    var left = 20;
-    button.textContent = "در حال ارسال " + fa(left);
-    var timer = setInterval(function () {
-      left -= 1;
+    var ends = Date.now() + 20000;
+    function tick() {
+      if (revealed) return;
+      var left = Math.ceil((ends - Date.now()) / 1000);
       if (left > 0) {
         button.textContent = "در حال ارسال " + fa(left);
+        setTimeout(tick, 250);
         return;
       }
-      clearInterval(timer);
+      button.textContent = "در حال ارسال";
       counted = true;
       if (outcome && outcome.error) showResult(false);
       else watch(30);
-    }, 1000);
+    }
+    tick();
     fetch("/shop/orders/receipt", {
       method: "POST",
       credentials: "same-origin",
