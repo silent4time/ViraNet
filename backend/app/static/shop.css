@@ -165,7 +165,8 @@ a.appbtn svg,button.appbtn svg{width:26px;height:26px;flex:none;display:block}
 .appbtn.on{border-color:var(--g2);box-shadow:0 0 0 2px color-mix(in srgb,var(--g2) 40%,transparent)}
 .appbtn:disabled{opacity:.55;cursor:not-allowed}
 .configs.is-off{opacity:.72}
-label{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:.88rem;margin:0}
+label{display:flex;flex-direction:column;gap:10px;font-weight:700;font-size:.88rem;margin:0}
+input[type=file]{height:auto;min-height:52px;padding:12px}
 input{width:100%;min-height:46px;font:inherit;padding:10px 12px;border-radius:12px;border:1px solid var(--bd);background:var(--soft);outline:0}
 input[dir="ltr"]{text-align:left}
 .row{display:flex;gap:12px;align-items:center;justify-content:space-between}
@@ -179,7 +180,7 @@ button.tiny{min-height:44px;padding:0 12px;background:var(--soft);color:var(--tx
 .plan .pri,.form .pri,.form .ghost,.account .pri,.cart .pri{width:100%}
 .renewrow .pri{width:auto;flex:1 1 180px}
 .renewrow .ghost{min-height:46px;padding:10px 16px;flex:none}
-.cart{margin-top:4px;padding:14px;background:var(--soft);border-radius:14px;display:flex;flex-direction:column;gap:12px;width:min(440px,100%);align-self:flex-start}
+.cart{margin-top:4px;padding:14px;background:var(--soft);border-radius:14px;display:flex;flex-direction:column;gap:16px;width:100%;align-self:stretch}
 .cart h2{margin:0;font-size:1rem}
 .total{display:flex;justify-content:space-between;gap:12px;font-weight:800}
 .pay{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0}
@@ -263,9 +264,10 @@ body.is-expired .copy{margin-bottom:96px}
 .bankcard code{background:transparent;color:#fff;padding:0;font-size:1.28rem;letter-spacing:.06em;font-weight:800}
 .bankcard .tiny{background:rgba(255,255,255,.16);color:#fff}
 .live{margin:0;padding:10px 12px;border-radius:12px;background:var(--warnbg);color:var(--warn);font-weight:700}
-.receipt{display:flex;flex-direction:column;gap:8px;padding-top:4px}
-.receipt .file{font-weight:700}
-.receipt input[type=file]{padding:8px}
+.receipt{display:flex;flex-direction:column;gap:18px;margin-top:8px}
+.receipt .file{font-weight:700;gap:10px}
+.receipt input[type=file]{padding:12px;min-height:52px}
+.receipt .pri{width:100%;margin-top:8px}
 body[data-screen="home"] #content{min-height:calc(100dvh - 320px);display:flex;flex-direction:column;justify-content:center}
 body[data-screen="home"] #stage{margin-top:0}
 body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:100%;max-width:640px}

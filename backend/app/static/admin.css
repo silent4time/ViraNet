@@ -187,7 +187,13 @@ section.card .plans{grid-template-columns:1fr}
 .narrow{max-width:none;display:grid;grid-template-columns:1fr;gap:14px 16px}
 .fields.narrow>label,.fields.narrow>.field{margin:0}
 .destbox{display:flex;flex-direction:column;align-items:stretch;gap:16px}
-.destbox .actions{margin-top:4px}
+input[type=file]{height:auto;min-height:52px;padding:12px}
+.card{display:flex;flex-direction:column;gap:18px}
+.card > .hd{margin-bottom:0}
+.card > form + .hint,.card > form + p,.card > p + p{margin-top:0}
+label,.field{gap:10px}
+.fields,.stack,.destbox,.settings,.bots{gap:18px}
+.destbox .actions,.fields > .actions,form > .actions{margin-top:0}
 .destbox textarea{margin:0}
 .fields.narrow>.wide{grid-column:1 / -1}
 @media(min-width:760px){
