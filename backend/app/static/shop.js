@@ -309,7 +309,7 @@
     vbox.appendChild(el("<p class='soon'>نسخه iOS و ویندوز به‌زودی</p>"));
     box.appendChild(vira);
 
-    var ovpn = el("<section class='card ovpn'><h2 class='with-ico'><img src='/static/openvpn.svg' alt='' width='36' height='36'>OpenVPN</h2><p class='muted'>کلاینت استاندارد برای اتصال با کانفیگ‌ها</p><div class='osgrid'></div></section>");
+    var ovpn = el("<section class='card ovpn'><h2 class='with-ico'><img src='/static/openvpn.png' alt='' width='36' height='36'>OpenVPN</h2><p class='muted'>کلاینت استاندارد برای اتصال با کانفیگ‌ها</p><div class='osgrid'></div></section>");
     var grid = ovpn.querySelector(".osgrid");
     var mine = thisOs();
     (data.openvpn_links || []).forEach(function (item) {
