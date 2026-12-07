@@ -263,7 +263,9 @@ body.is-expired .copy{margin-bottom:96px}
 .bankcard code{background:transparent;color:#fff;padding:0;font-size:1.28rem;letter-spacing:.06em;font-weight:800}
 .bankcard .tiny{background:rgba(255,255,255,.16);color:#fff}
 .live{margin:0;padding:10px 12px;border-radius:12px;background:var(--warnbg);color:var(--warn);font-weight:700}
-.bill{gap:14px}
+.receipt{display:flex;flex-direction:column;gap:8px;padding-top:4px}
+.receipt .file{font-weight:700}
+.receipt input[type=file]{padding:8px}
 body[data-screen="home"] #content{min-height:calc(100dvh - 320px);display:flex;flex-direction:column;justify-content:center}
 body[data-screen="home"] #stage{margin-top:0}
 body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:100%;max-width:640px}

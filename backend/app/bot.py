@@ -1,7 +1,7 @@
 """Admin notification bot. Telegram and Bale share the same Bot API shape
 (Bale base URL: https://tapi.bale.ai/bot<token>/). Uses long polling so no public webhook is needed.
 A filled Telegram card and a filled Bale card both receive the payment message."""
-import threading, time, logging, httpx
+import json, threading, time, logging, httpx
 from . import db, orders, gateway
 
 log = logging.getLogger("bot")
@@ -56,6 +56,31 @@ def notify_order(o):
             sent = r
     if sent:
         db.q("UPDATE orders SET tg_msg=? WHERE id=?", (str(sent["result"]["message_id"]), o["id"]))
+
+def notify_receipt(o, photo: bytes, mime: str):
+    """Send the customer's bank-receipt photo to every configured admin chat."""
+    kind = "خرید اکانت جدید" if o["kind"] == "new" else f"تمدید اکانت {o['username']}"
+    caption = (f"رسید بانکی مشتری\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
+               f"مبلغ: {fmt(o['amount'])} تومان\nشماره سفارش: {o['id']}\n"
+               f"ایمیل: {o.get('customer_email') or '-'}")
+    kb = {"inline_keyboard": [[{"text": "✅ تایید پرداخت", "callback_data": f"ok:{o['id']}"},
+                               {"text": "❌ رد", "callback_data": f"no:{o['id']}"}]]}
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(mime, "jpg")
+    sent = False
+    for ep in endpoints():
+        url = f"{BASES[ep['platform']]}/bot{ep['token']}/sendPhoto"
+        try:
+            r = httpx.post(url, data={
+                "chat_id": ep["chat"],
+                "caption": caption,
+                "reply_markup": json.dumps(kb, ensure_ascii=False),
+            }, files={"photo": (f"receipt.{ext}", photo, mime)}, timeout=40).json()
+        except Exception as e:
+            log.warning("bot %s receipt failed: %s", ep["platform"], e)
+            r = None
+        if r and r.get("ok"):
+            sent = True
+    return sent
 
 def send(text):
     last = {"ok": False}

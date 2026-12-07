@@ -123,6 +123,8 @@ def migrate():
         q("ALTER TABLE orders ADD COLUMN mailed INTEGER DEFAULT 0")
     if "completed_at" not in ocols:
         q("ALTER TABLE orders ADD COLUMN completed_at REAL")
+    if "receipt" not in ocols:
+        q("ALTER TABLE orders ADD COLUMN receipt INTEGER DEFAULT 0")
 
 def init():
     with _lock:

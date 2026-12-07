@@ -1009,6 +1009,47 @@ async def shop_cancel_order(req: Request):
     return {"ok": True, "orders": _shop_live_orders(req)}
 
 
+def _receipt_kind(blob: bytes):
+    if blob.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if blob.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(blob) > 12 and blob.startswith(b"RIFF") and blob[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+@app.post("/shop/orders/receipt")
+async def shop_receipt(req: Request):
+    _need_shop_host(req)
+    if not _shop_csrf_ok(req):
+        return JSONResponse({"ok": False, "error": "نشست منقضی شده. صفحه را تازه کنید."}, status_code=403)
+    if not bot.endpoints():
+        return JSONResponse({"ok": False, "error": "ربات مدیر هنوز در اتصال تنظیم نشده است."}, status_code=503)
+    form = await req.form()
+    try:
+        oid = int(form.get("id"))
+    except (TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "فاکتور نامعتبر است."}, status_code=400)
+    owned = next((item for item in _shop_order_keys(req) if int(item["id"]) == oid), None)
+    row = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) if owned else None
+    if not row or not hmac.compare_digest(str(row.get("token") or ""), str(owned["token"])):
+        return JSONResponse({"ok": False, "error": "فاکتور پیدا نشد."}, status_code=404)
+    if row.get("status") not in ("pending", "review", "processing"):
+        return JSONResponse({"ok": False, "error": "برای این فاکتور دیگر نمی‌شود رسید فرستاد."}, status_code=409)
+    upload = form.get("file")
+    blob = await upload.read() if upload is not None and hasattr(upload, "read") else b""
+    if not blob or len(blob) > 4_000_000:
+        return JSONResponse({"ok": False, "error": "عکس رسید را انتخاب کنید. حداکثر ۴ مگابایت."}, status_code=400)
+    mime = _receipt_kind(blob)
+    if not mime:
+        return JSONResponse({"ok": False, "error": "فقط عکس JPG، PNG یا WEBP قبول می‌شود."}, status_code=400)
+    if not bot.notify_receipt(row, blob, mime):
+        return JSONResponse({"ok": False, "error": "رسید به ربات مدیر نرسید. کمی بعد دوباره بفرستید."}, status_code=502)
+    orders._set(oid, receipt=1)
+    return {"ok": True, "orders": _shop_live_orders(req)}
+
+
 @app.get("/shop/orders")
 def shop_orders(req: Request):
     _need_shop_host(req)

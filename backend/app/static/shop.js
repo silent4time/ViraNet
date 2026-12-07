@@ -536,12 +536,57 @@
         note.textContent = "نام کاربری: " + order.username;
         item.appendChild(note);
       }
+      if (order.status === "pending" || order.status === "review" || order.status === "processing") {
+        var shot = el("<div class='receipt'><p class='muted'></p><label class='file'>عکس رسید<input type='file' accept='image/jpeg,image/png,image/webp'></label><button type='button' class='ghost'>ارسال رسید برای مدیر</button></div>");
+        shot.querySelector("p").textContent = order.receipt
+          ? "رسید برای مدیر فرستاده شد. اگر عکس دیگری دارید می‌توانید دوباره بفرستید."
+          : "اگر واریز شما با خرید کس دیگری هم‌زمان شد، عکس رسید را بفرستید تا مدیر همان فاکتور را ببیند.";
+        shot.querySelector("button").addEventListener("click", function () {
+          var file = shot.querySelector("input").files && shot.querySelector("input").files[0];
+          sendReceipt(order.id, file, shot.querySelector("button"));
+        });
+        item.appendChild(shot);
+      }
       if (order.status === "pending") {
         var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
         stop.addEventListener("click", function () { askCancel(order.id); });
         item.appendChild(stop);
       }
       box.appendChild(item);
+    });
+  }
+
+  function sendReceipt(id, file, button) {
+    if (busy) return;
+    if (!file) { say("اول عکس رسید را انتخاب کنید", true); return; }
+    if (file.size > 4000000) { say("عکس باید کمتر از ۴ مگابایت باشد", true); return; }
+    var body = new FormData();
+    body.append("id", String(id));
+    body.append("file", file);
+    busy = true;
+    var old = button.textContent;
+    button.disabled = true;
+    button.textContent = "در حال ارسال";
+    fetch("/shop/orders/receipt", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "x-shop-csrf": data && data.csrf || "" },
+      body: body
+    }).then(function (r) {
+      return r.json().then(function (j) { j._status = r.status; return j; });
+    }).then(function (j) {
+      busy = false;
+      button.disabled = false;
+      button.textContent = old;
+      if (!j.ok) { say(j.error || "رسید فرستاده نشد", true); return; }
+      data.orders = j.orders || [];
+      say("رسید برای مدیر فرستاده شد.", false, true);
+      draw();
+    }).catch(function () {
+      busy = false;
+      button.disabled = false;
+      button.textContent = old;
+      say("ارتباط برقرار نشد", true);
     });
   }
 

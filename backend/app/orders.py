@@ -244,7 +244,8 @@ def public(o):
     out = {"id": o["id"], "status": o["status"], "status_fa": STATUS_FA.get(o["status"], o["status"]),
             "kind": o["kind"], "plan": o["plan_title"], "amount": o["amount"],
             "username": r.get("username") or o["username"], "password": r.get("password"),
-            "expire_at_jalali": r.get("expire_at_jalali")}
+            "expire_at_jalali": r.get("expire_at_jalali"),
+            "receipt": bool(o.get("receipt"))}
     if o.get("status") == "pending" and (o.get("method") or "card") == "card" and o.get("amount"):
         out["status_fa"] = "در انتظار واریز"
     if o.get("remote_id"):
