@@ -631,19 +631,25 @@
       say("رسید برای مدیر فرستاده شد.", false, true);
       draw();
     }).catch(function () {
-      fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
-        var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
+      say("رسید در حال فرستادن است. چند ثانیه بمانید.", false);
+      button.textContent = "در حال ارسال";
+      function look(left) {
+        return fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+          var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
+          if (row && row.receipt) return j;
+          if (left <= 0) return null;
+          return new Promise(function (done) { setTimeout(function () { done(look(left - 1)); }, 2000); });
+        });
+      }
+      look(12).then(function (j) {
         busy = false;
         button.disabled = false;
         button.textContent = old;
-        if (row && row.receipt) {
-          data.orders = j.orders || [];
-          delete receiptFiles[id];
-          say("رسید برای مدیر فرستاده شد.", false, true);
-          draw();
-          return;
-        }
-        say("ارتباط برقرار نشد", true);
+        if (!j) { say("ارتباط برقرار نشد", true); return; }
+        data.orders = j.orders || [];
+        delete receiptFiles[id];
+        say("رسید برای مدیر فرستاده شد.", false, true);
+        draw();
       }).catch(function () {
         busy = false;
         button.disabled = false;
