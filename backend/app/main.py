@@ -598,6 +598,18 @@ def app_download_url():
         return ""
     return base + "/download/latest.apk"
 
+def app_windows_url():
+    apk = app_download_url()
+    if not apk.endswith("/download/latest.apk"):
+        return ""
+    asset = str(db.get("win_asset_name") or "")
+    if not asset.endswith((".exe", ".zip")):
+        return ""
+    blob = db.DATA_DIR / "app-windows.bin"
+    if not blob.is_file() or blob.is_symlink():
+        return ""
+    return apk[: -len("latest.apk")] + updater.windows_download_url(asset).rsplit("/", 1)[-1]
+
 def _need_shop_host(req):
     if not shop_allowed(req):
         raise HTTPException(404, "پیدا نشد")
@@ -710,6 +722,7 @@ def shop_data(req: Request):
         "support_text": cat["support_text"],
         "support_links": shop_support_links(),
         "app_download": app_download_url(),
+        "app_windows": app_windows_url(),
         "app_version": str(db.get("app_version_name") or ""),
         "orders_open": orders.enabled() and gateway.orders_ready() and bool(cat["methods"].get("card")),
         "plans": sale_plans,

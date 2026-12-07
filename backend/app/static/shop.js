@@ -323,7 +323,12 @@
       dl.href = data.app_download;
       vbox.appendChild(dl);
     }
-    vbox.appendChild(el("<p class='soon'>نسخه iOS و ویندوز به‌زودی</p>"));
+    if (data.app_windows) {
+      var win = el("<a class='pri dl' target='_blank' rel='noopener'>دانلود برای ویندوز</a>");
+      win.href = data.app_windows;
+      vbox.appendChild(win);
+    }
+    vbox.appendChild(el("<p class='soon'>نسخه iOS به‌زودی</p>"));
     box.appendChild(vira);
 
     var ovpn = el("<section class='card ovpn'><h2 class='with-ico'><img src='/static/openvpn.png' alt='' width='36' height='36'>OpenVPN</h2><p class='muted'>کلاینت استاندارد برای اتصال با کانفیگ‌ها</p><div class='osgrid'></div></section>");
