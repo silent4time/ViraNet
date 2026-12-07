@@ -13,6 +13,41 @@ from fastapi.responses import JSONResponse
 from . import db, viracard, jalali
 
 
+def open_orders_for_virapay():
+    """Invoices ViraPay can match. Only after the customer has sent the receipt photo."""
+    now = time.time()
+    rows = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
+    items = []
+    for order in rows:
+        if not order.get("receipt"):
+            continue
+        created = float(order.get("created") or 0)
+        expires = float(order.get("expires") or (created + 1800))
+        if expires < now:
+            continue
+        amount = int(order.get("amount") or 0)
+        if amount <= 0:
+            continue
+        items.append({
+            "id": int(order["id"]),
+            "amount": amount,
+            "rial": amount * 10,
+            "created": int(created),
+            "expires": int(expires),
+            "card_last4": str(order.get("card_last4") or ""),
+            "kind": str(order.get("kind") or ""),
+            "plan": str(order.get("plan_title") or ""),
+        })
+    return items
+
+
+def _orders_auth_ok(request: Request) -> bool:
+    import hmac
+    token = str(db.get("viracard_token") or "").strip()
+    auth = request.headers.get("authorization", "")
+    return bool(token) and auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip(), token)
+
+
 def settle_saved_payment(order):
     """If ViraPay already reported this invoice, finish it once the photo is in."""
     if not order or order.get("status") not in ("pending", "review"):
@@ -65,6 +100,14 @@ def register(app):
             ordmod.approve(oid)
         except Exception:
             db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
+
+    @app.get("/api/viracard/orders")
+    @app.get("/api/viracard/hook")
+    async def viracard_orders(request: Request):
+        """Open invoices for the ViraPay phone. Same token as the destination QR."""
+        if not _orders_auth_ok(request):
+            return JSONResponse({"ok": False, "error": "auth"}, status_code=401)
+        return {"ok": True, "event": "orders", "orders": open_orders_for_virapay()}
 
     @app.post("/api/viracard/hook")
     async def viracard_hook(request: Request):
