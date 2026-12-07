@@ -70,6 +70,14 @@ app.add_middleware(Guard)
 app.add_middleware(SessionMiddleware, secret_key=SECRET, max_age=7 * 86400, same_site="lax",
                    https_only=os.environ.get("VIRANET_COOKIE_INSECURE") != "1")
 app.add_middleware(GZipMiddleware, minimum_size=800)
+
+class SkipGzipForDownloads(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        if request.url.path.startswith("/download/"):
+            request.scope["headers"] = [(k, v) for k, v in request.scope["headers"] if k.lower() != b"accept-encoding"]
+        return await call_next(request)
+
+app.add_middleware(SkipGzipForDownloads)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 T = Jinja2Templates(directory=HERE / "templates")
 # Public update checks stay anonymous (existing apps send no credential).
@@ -609,7 +617,7 @@ def app_windows_url():
     blob = db.DATA_DIR / "app-windows.bin"
     if not blob.is_file() or blob.is_symlink():
         return ""
-    return apk[: -len("latest.apk")] + updater.windows_download_url(asset).rsplit("/", 1)[-1]
+    return apk[: -len("latest.apk")] + "latest-windows.exe"
 
 _windows_warm = {"busy": False}
 
@@ -2563,7 +2571,11 @@ def _serve_windows(req: Request, suffix: str):
     if not download_limiter.allow(updateguard.client_ip(req)):
         too_many(60)
     asset = str(db.get("win_asset_name") or "")
-    if not asset.endswith("." + suffix):
+    if suffix == "exe":
+        path, filename = _windows_exe_file(asset)
+    elif asset.endswith(".zip"):
+        path, filename = WIN_PATH, asset
+    else:
         raise HTTPException(404)
     if not download_gate.try_enter():
         too_many(30)
@@ -2572,9 +2584,36 @@ def _serve_windows(req: Request, suffix: str):
     except HTTPException:
         download_gate.leave()
         raise
-    headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
-    return GuardedFileResponse(WIN_PATH, filename=asset, media_type="application/octet-stream",
+    size = path.stat().st_size
+    headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff",
+               "Referrer-Policy": "no-referrer", "Content-Length": str(size)}
+    return GuardedFileResponse(path, filename=filename, media_type="application/octet-stream",
                                headers=headers, on_done=download_gate.leave)
+
+def _windows_exe_file(asset: str):
+    if asset.endswith(".exe"):
+        if not WIN_PATH.is_file() or WIN_PATH.is_symlink():
+            raise HTTPException(404)
+        return WIN_PATH, asset
+    if not asset.endswith(".zip") or not WIN_PATH.is_file() or WIN_PATH.is_symlink():
+        raise HTTPException(404)
+    exe = db.DATA_DIR / "ViraNet.exe"
+    fresh = exe.is_file() and not exe.is_symlink() and exe.stat().st_mtime >= WIN_PATH.stat().st_mtime
+    if not fresh:
+        import zipfile
+        tmp = db.DATA_DIR / "ViraNet.exe.part"
+        with zipfile.ZipFile(WIN_PATH) as zipped:
+            member = next((n for n in zipped.namelist() if n.replace("\\", "/").endswith("/ViraNet.exe") or n == "ViraNet.exe"), "")
+            if not member:
+                raise HTTPException(404)
+            with zipped.open(member) as src, open(tmp, "wb") as out:
+                while True:
+                    chunk = src.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+        os.replace(tmp, exe)
+    return exe, "ViraNet.exe"
 
 @app.get("/download/latest-windows.exe")
 def public_windows_exe(req: Request):
