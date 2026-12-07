@@ -24,8 +24,12 @@ button,input{font:inherit;color:inherit}
 a{color:inherit}
 :focus{outline:none}
 :focus-visible{outline:3px solid var(--g2);outline-offset:2px}
-.skip{position:absolute;inset-inline-start:-999px}
-.skip:focus,.skip:focus-visible{inset-inline-start:12px;top:12px;background:var(--card);padding:8px 12px;z-index:5}
+html{overflow-x:clip}
+.skip{
+  position:fixed;top:8px;inset-inline-start:12px;z-index:5;
+  transform:translateY(-150%);background:var(--card);padding:8px 12px
+}
+.skip:focus,.skip:focus-visible{transform:none}
 .wrap{max-width:1040px;margin:0 auto;padding:0 20px}
 .hd{
   position:sticky;top:0;z-index:20;
@@ -262,15 +266,13 @@ body.is-expired .copy{margin-bottom:96px}
 .bill{gap:14px}
 body[data-screen="home"] #content{min-height:calc(100dvh - 320px);display:flex;flex-direction:column;justify-content:center}
 body[data-screen="home"] #stage{margin-top:0}
-@media (min-width:900px){
-  body[data-screen="buy"] .panel{width:min(1040px,100%)}
-  body[data-screen="bill"] .panel{width:min(680px,100%)}
-  body[data-screen="buy"] .sheet{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(260px,.8fr);gap:18px;align-items:start}
-  body[data-screen="buy"] .back,body[data-screen="buy"] .lead,body[data-screen="buy"] .plans{grid-column:1}
+body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:100%;max-width:640px}
+.cart{width:100%}
+@media (min-width:960px){
+  body[data-screen="buy"] .panel{max-width:1040px}
+  body[data-screen="buy"] .sheet{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,.75fr);gap:18px;align-items:start}
   body[data-screen="buy"] .back,body[data-screen="buy"] .lead{grid-column:1 / -1}
-  body[data-screen="buy"] .cart{position:sticky;top:108px;width:auto;margin:0;grid-column:2;grid-row:3}
-  body[data-screen="buy"] .plans{grid-row:3}
-  .plans{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+  body[data-screen="buy"] .cart{position:sticky;top:108px}
 }
 @media (min-width:641px) and (max-width:899px){
   body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:min(760px,100%)}
