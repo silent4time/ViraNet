@@ -44,14 +44,12 @@ def fmt(n):
 
 def notify_order(o):
     kind = "خرید اکانت جدید" if o["kind"] == "new" else f"تمدید اکانت {o['username']}"
-    text = (f"یک پرداخت جدید انجام شده است\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
-            f"مبلغ: {fmt(o['amount'])} تومان\nکد پیگیری: {o['tracking']}\n"
-            f"چهار رقم آخر کارت: {o['card_last4'] or '-'}\nشماره سفارش: {o['id']}")
-    kb = {"inline_keyboard": [[{"text": "✅ تایید پرداخت", "callback_data": f"ok:{o['id']}"},
-                               {"text": "❌ رد", "callback_data": f"no:{o['id']}"}]]}
+    text = (f"یک پیش‌فاکتور صادر شد\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
+            f"مبلغ: {fmt(o['amount'])} تومان\nشماره سفارش: {o['id']}\n"
+            f"هنوز پرداخت نشده و رسیدی نرسیده است.")
     sent = None
     for ep in endpoints():
-        r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text, reply_markup=kb)
+        r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text)
         if r and r.get("ok") and sent is None:
             sent = r
     if sent:
@@ -60,9 +58,10 @@ def notify_order(o):
 def notify_receipt(o, photo: bytes, mime: str):
     """Send the customer's bank-receipt photo to every configured admin chat."""
     kind = "خرید اکانت جدید" if o["kind"] == "new" else f"تمدید اکانت {o['username']}"
-    caption = (f"رسید بانکی مشتری\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
+    caption = (f"رسید ارسال شد\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
                f"مبلغ: {fmt(o['amount'])} تومان\nشماره سفارش: {o['id']}\n"
-               f"ایمیل: {o.get('customer_email') or '-'}")
+               f"ایمیل: {o.get('customer_email') or '-'}\n\n"
+               f"اگر پیامک واریز با این فاکتور جور شود، خودکار تأیید می‌شود. وگرنه از دکمه‌ها استفاده کنید.")
     kb = {"inline_keyboard": [[{"text": "✅ تایید پرداخت", "callback_data": f"ok:{o['id']}"},
                                {"text": "❌ رد", "callback_data": f"no:{o['id']}"}]]}
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(mime, "jpg")
