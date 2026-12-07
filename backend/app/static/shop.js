@@ -638,7 +638,7 @@
     var counted = false;
     button.disabled = true;
     say("");
-    function showResult(ok, orders) {
+    function showResult(ok, orders, error) {
       if (revealed) return;
       revealed = true;
       busy = false;
@@ -656,6 +656,14 @@
       }
       button.disabled = false;
       button.textContent = "ارسال ناموفق بود";
+      if (error) say(error, true);
+    }
+    function saved(then) {
+      fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
+        var row = (j.orders || []).filter(function (o) { return String(o.id) === String(id); })[0];
+        if (row && row.receipt) { showResult(true, j.orders || []); return; }
+        then();
+      }).catch(then);
     }
     function watch(tries) {
       if (revealed) return;
@@ -672,13 +680,22 @@
         clearTimeout(killer);
         if (revealed) return;
         if (j.state === "sent") { showResult(true); return; }
-        if (j.state === "failed") { showResult(false); return; }
-        if (tries <= 0) { showResult(false); return; }
+        if (j.state === "failed") {
+          saved(function () { showResult(false, null, j.error || "ربات مدیر عکس را قبول نکرد."); });
+          return;
+        }
+        if (tries <= 0) {
+          saved(function () { showResult(false, null, "رسید هنوز ثبت نشد. یک بار دیگر بفرستید."); });
+          return;
+        }
         setTimeout(function () { watch(tries - 1); }, 2000);
       }).catch(function () {
         clearTimeout(killer);
         if (revealed) return;
-        if (tries <= 0) { showResult(false); return; }
+        if (tries <= 0) {
+          saved(function () { showResult(false, null, "وضعیت رسید خوانده نشد."); });
+          return;
+        }
         setTimeout(function () { watch(tries - 1); }, 2000);
       });
     }
@@ -693,7 +710,7 @@
       }
       button.textContent = "در حال ارسال";
       counted = true;
-      if (outcome && outcome.error) showResult(false);
+      if (outcome && outcome.error) showResult(false, null, outcome.error);
       else watch(30);
     }
     tick();
@@ -707,7 +724,7 @@
     }).then(function (j) {
       if (!j.ok) outcome = { error: j.error || "رسید فرستاده نشد" };
       else outcome = { waiting: true };
-      if (counted && outcome.error) showResult(false);
+      if (counted && outcome.error) showResult(false, null, outcome.error);
     }).catch(function () {
       outcome = { waiting: true };
     });

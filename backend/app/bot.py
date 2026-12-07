@@ -66,20 +66,26 @@ def notify_receipt(o, photo: bytes, mime: str):
                                {"text": "❌ رد", "callback_data": f"no:{o['id']}"}]]}
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(mime, "jpg")
     sent = False
+    notes = []
     for ep in endpoints():
         url = f"{BASES[ep['platform']]}/bot{ep['token']}/sendPhoto"
         try:
-            r = httpx.post(url, data={
+            resp = httpx.post(url, data={
                 "chat_id": ep["chat"],
                 "caption": caption,
                 "reply_markup": json.dumps(kb, ensure_ascii=False),
-            }, files={"photo": (f"receipt.{ext}", photo, mime)}, timeout=40).json()
+            }, files={"photo": (f"receipt.{ext}", photo, mime)}, timeout=60)
+            r = resp.json()
         except Exception as e:
             log.warning("bot %s receipt failed: %s", ep["platform"], e)
-            r = None
+            notes.append(ep["platform"] + ": " + str(e))
+            continue
         if r and r.get("ok"):
             sent = True
-    return sent
+        else:
+            desc = (r or {}).get("description") or resp.text[:180]
+            notes.append(ep["platform"] + ": " + str(desc))
+    return sent, "؛ ".join(notes)
 
 def send(text):
     eps = endpoints()

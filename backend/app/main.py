@@ -1059,6 +1059,7 @@ def _receipt_kind(blob: bytes):
 
 
 _receipt_job = {}
+_receipt_note = {}
 
 def _receipt_saved(oid):
     row = db.q("SELECT receipt FROM orders WHERE id=?", (oid,), one=True)
@@ -1067,21 +1068,25 @@ def _receipt_saved(oid):
 def _deliver_receipt(oid, row, blob, mime):
     _receipt_job[oid] = "sending"
     try:
-        if not bot.notify_receipt(row, blob, mime):
+        ok, note = bot.notify_receipt(row, blob, mime)
+        if not ok:
             if not _receipt_saved(oid):
                 _receipt_job[oid] = "failed"
+                _receipt_note[oid] = note or "ربات مدیر عکس را قبول نکرد."
             return
         orders._set(oid, receipt=1)
         _receipt_job[oid] = "sent"
+        _receipt_note.pop(oid, None)
         fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
         if fresh and fresh.get("status") == "review":
             orders.approve(oid)
         elif fresh and fresh.get("status") == "pending":
             viracard_routes.settle_saved_payment(fresh)
-    except Exception:
+    except Exception as exc:
         log.warning("receipt delivery failed", exc_info=True)
         if not _receipt_saved(oid):
             _receipt_job[oid] = "failed"
+            _receipt_note[oid] = str(exc)[:180]
 
 @app.post("/shop/orders/receipt")
 async def shop_receipt(req: Request):
@@ -1121,7 +1126,7 @@ def shop_receipt_status(req: Request, id: int):
     if _receipt_saved(id) or _receipt_job.get(id) == "sent":
         return {"ok": True, "state": "sent"}
     if _receipt_job.get(id) == "failed":
-        return {"ok": True, "state": "failed"}
+        return {"ok": True, "state": "failed", "error": _receipt_note.get(id) or "ربات مدیر عکس را قبول نکرد."}
     return {"ok": True, "state": "sending"}
 
 
