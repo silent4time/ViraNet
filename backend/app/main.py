@@ -2082,7 +2082,11 @@ async def test(req: Request, what: str):
         r = gateway.health() if what == "gateway" else (bot.send("پیام آزمایشی viranet ✅") or {"ok": False})
     except Exception:
         r = {"ok": False}
-    return redir(dest, "موفق" if r.get("ok") else "ناموفق")
+    if what == "gateway":
+        note = "موفق" if r.get("ok") else "ناموفق"
+    else:
+        note = ("موفق. " if r.get("ok") else "ناموفق. ") + str(r.get("error") or "")
+    return redir(dest, note.strip())
 
 @app.get("/admin/servers", response_class=HTMLResponse)
 def servers_page(req: Request):

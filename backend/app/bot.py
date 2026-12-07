@@ -83,12 +83,29 @@ def notify_receipt(o, photo: bytes, mime: str):
     return sent
 
 def send(text):
-    last = {"ok": False}
-    for ep in endpoints():
+    eps = endpoints()
+    if not eps:
+        return {"ok": False, "error": "توکن یا شناسه چت ذخیره نشده. اول ذخیره تنظیمات را بزنید."}
+    notes = []
+    ok = False
+    for ep in eps:
+        name = "تلگرام" if ep["platform"] == "telegram" else "بله"
         r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text)
         if r and r.get("ok"):
-            last = r
-    return last
+            ok = True
+            notes.append(name + " رسید")
+            continue
+        desc = str((r or {}).get("description") or "").strip()
+        if "can't initiate" in desc or "bot was blocked" in desc:
+            desc = "اول در خود ربات دکمه شروع را بزنید"
+        elif "chat not found" in desc:
+            desc = "شناسه چت پیدا نشد"
+        elif "Unauthorized" in desc or "unauthorized" in desc:
+            desc = "توکن اشتباه است"
+        elif not desc:
+            desc = "پاسخ نداد"
+        notes.append(name + ": " + desc[:80])
+    return {"ok": ok, "error": "؛ ".join(notes)}
 
 def check_low_balance():
     """اگر موجودی زیر ۱ میلیون بود و قبلاً اعلان نداده بود، پیام می‌فرستد."""
