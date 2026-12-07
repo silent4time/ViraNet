@@ -438,6 +438,7 @@
       busy = false;
       if (!j.ok) { say(j.error || "فاکتور لغو نشد", true); draw(); return; }
       data.orders = j.orders || [];
+      screen = homeScreen();
       say("فاکتور لغو شد.", false, true);
       draw();
     }).catch(function () { busy = false; say("ارتباط برقرار نشد", true); draw(); });
