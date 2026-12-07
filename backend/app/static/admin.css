@@ -193,7 +193,7 @@ input[type=file]{height:auto;min-height:52px;padding:12px}
 .card > form + .hint,.card > form + p,.card > p + p{margin-top:0}
 label,.field{gap:10px}
 .fields,.stack,.destbox,.settings,.bots{gap:18px}
-.destbox .actions,.fields > .actions,form > .actions{margin-top:0}
+.hint button{margin-inline-end:12px;vertical-align:middle}
 .destbox textarea{margin:0}
 .fields.narrow>.wide{grid-column:1 / -1}
 @media(min-width:760px){

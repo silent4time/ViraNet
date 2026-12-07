@@ -182,6 +182,8 @@ button.tiny{min-height:44px;padding:0 12px;background:var(--soft);color:var(--tx
 .renewrow .ghost{min-height:46px;padding:10px 16px;flex:none}
 .cart{margin-top:4px;padding:14px;background:var(--soft);border-radius:14px;display:flex;flex-direction:column;gap:16px;width:100%;align-self:stretch}
 .cart h2{margin:0;font-size:1rem}
+#cart{display:flex;flex-direction:column;gap:16px}
+#cart .muted{margin:8px 0 0;line-height:1.85}
 .total{display:flex;justify-content:space-between;gap:12px;font-weight:800}
 .pay{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0}
 .pay code,.cred code{direction:ltr;background:#0b2742;color:#eaf6ff;border-radius:12px;padding:8px 12px;max-width:100%}

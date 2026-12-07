@@ -48,11 +48,8 @@
 <div class="hd"><h2>توکن ویراپی</h2>{{ h("این رمز مشترک را بعداً در برنامهٔ گوشی می‌گذارید. ویرانت توکن ذخیره‌شده را دوباره نشان نمی‌دهد.") }}</div>
 {% if hook_url %}<p class="hint">آدرس خبر: <code dir="ltr">{{ hook_url }}</code></p>{% endif %}
 {% if fresh_token %}
-<div class="destbox">
 <label>توکن تازه<input dir="ltr" readonly value="{{ fresh_token }}"></label>
-<div class="actions"><button type="button" data-copy="{{ fresh_token }}">کپی توکن</button></div>
-<p class="hint">این توکن را در گفتگو نفرستید.</p>
-</div>
+<p class="hint"><button type="button" data-copy="{{ fresh_token }}">کپی توکن</button> این توکن را در گفتگو نفرستید.</p>
 {% elif token_set %}
 <p class="hint">یک توکن ذخیره شده است. اگر آن را گم کرده‌اید، توکن تازه توکن قبلی را باطل می‌کند.</p>
 {% else %}
