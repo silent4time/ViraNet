@@ -263,7 +263,7 @@ body.is-expired .copy{margin-bottom:96px}
   background:linear-gradient(145deg,#0f3a5e,#1a82ac);color:#fff;border-radius:18px;padding:16px 18px
 }
 .bankcard span{font-size:.82rem;opacity:.85}
-.bankcard code{background:transparent;color:#fff;padding:0;font-size:1.28rem;letter-spacing:.06em;font-weight:800}
+.bankcard code{display:block;width:100%;direction:ltr;unicode-bidi:isolate;text-align:left;background:transparent;color:#fff;padding:0;font-size:1.28rem;letter-spacing:.06em;font-weight:800}
 .bankcard .tiny{background:rgba(255,255,255,.16);color:#fff}
 .live{margin:0;padding:10px 12px;border-radius:12px;background:var(--warnbg);color:var(--warn);font-weight:700}
 .receipt{display:flex;flex-direction:column;gap:18px;margin-top:8px}

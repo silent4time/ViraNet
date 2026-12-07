@@ -194,6 +194,7 @@ input[type=file]{height:auto;min-height:52px;padding:12px}
 label,.field{gap:10px}
 .fields,.stack,.destbox,.settings,.bots{gap:18px}
 .hint button{margin-inline-end:12px;vertical-align:middle}
+.pan{direction:ltr;unicode-bidi:isolate;display:inline-block;text-align:left;letter-spacing:.04em}
 .destbox textarea{margin:0}
 .fields.narrow>.wide{grid-column:1 / -1}
 @media(min-width:760px){

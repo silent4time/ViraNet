@@ -529,7 +529,9 @@
       if ((order.status === "pending" || order.status === "processing" || order.status === "review") && payNumber) {
         var pay = el("<div class='bankcard'><span>کارت ویراکارت</span><code></code><button type='button' class='tiny'>کپی شماره کارت</button></div>");
         var digits = String(payNumber).replace(/\D/g, "");
-        pay.querySelector("code").textContent = digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
+        var code = pay.querySelector("code");
+        code.dir = "ltr";
+        code.textContent = digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
         pay.querySelector("button").addEventListener("click", function () { copy(digits, pay.querySelector("button")); });
         item.appendChild(pay);
         var who = [order.pay_bank || data.card_bank, order.pay_holder || data.card_holder].filter(Boolean).join(" — ");

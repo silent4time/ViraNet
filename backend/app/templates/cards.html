@@ -24,7 +24,7 @@
 {% if cards %}
 {% for c in cards %}
 <article class="card">
-<strong dir="ltr">{{ c.number }}</strong> — {{ c.holder or '' }}{% if c.bank %} ({{ c.bank }}){% endif %}
+<strong class="pan" dir="ltr">{% for i in range(0, c.number|length, 4) %}{{ c.number[i:i+4] }} {% endfor %}</strong> — {{ c.holder or '' }}{% if c.bank %} ({{ c.bank }}){% endif %}
 {% if not c.enabled %}<span class="pill bad">خاموش</span>{% endif %}
 </article>
 {% endfor %}
