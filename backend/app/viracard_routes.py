@@ -14,13 +14,11 @@ from . import db, viracard, jalali
 
 
 def open_orders_for_virapay():
-    """Invoices ViraPay can match. Only after the customer has sent the receipt photo."""
+    """Open invoices ViraPay can match. A receipt photo is not required."""
     now = time.time()
     rows = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
     items = []
     for order in rows:
-        if not order.get("receipt"):
-            continue
         created = float(order.get("created") or 0)
         expires = float(order.get("expires") or (created + 1800))
         if expires < now:
@@ -49,9 +47,9 @@ def _orders_auth_ok(request: Request) -> bool:
 
 
 def settle_saved_payment(order):
-    """If ViraPay already reported this invoice, finish it once the photo is in."""
+    """Finish an invoice when a matching bank deposit was already stored. The photo is not required."""
     if not order or order.get("status") not in ("pending", "review"):
-        return
+        return False
     viracard.ensure_tables()
     rows = db.q("SELECT payload FROM viracard_events WHERE kind='payment' ORDER BY id DESC LIMIT 30")
     for row in rows:
@@ -71,35 +69,32 @@ def settle_saved_payment(order):
         }
         result = viracard.match_deposit(deposit, [order])
         if result["status"] == "matched":
-            from . import orders as ordmod
-            fresh = db.q("SELECT * FROM orders WHERE id=?", (order["id"],), one=True) or order
-            if not fresh.get("receipt"):
-                return
-            if fresh.get("status") == "pending":
-                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'",
-                     (time.time(), order["id"]))
-            try:
-                ordmod.approve(order["id"])
-            except Exception:
-                pass
-            return
+            return _finish_order(order["id"])
+    return False
+
+
+def _finish_order(oid):
+    """Buy or renew as soon as the bank deposit matches. Returns True only when the order is done."""
+    from . import orders as ordmod
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+    if not fresh or fresh.get("status") not in ("pending", "review", "processing"):
+        return bool(fresh and fresh.get("status") == "done")
+    if fresh.get("status") != "processing":
+        db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')",
+             (time.time(), oid))
+    try:
+        ordmod.approve(oid)
+    except Exception:
+        db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
+    fresh = db.q("SELECT status FROM orders WHERE id=?", (oid,), one=True) or {}
+    return fresh.get("status") == "done"
 
 
 def register(app):
     def _settle_matched(order):
-        oid = order["id"]
-        fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) or order
-        if fresh.get("status") not in ("pending", "review"):
-            return
-        if not fresh.get("receipt"):
-            db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'", (time.time(), oid))
-            return
-        db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')", (time.time(), oid))
-        try:
-            from . import orders as ordmod
-            ordmod.approve(oid)
-        except Exception:
-            db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='processing'", (time.time(), oid))
+        if not order:
+            return False
+        return _finish_order(order["id"])
 
     @app.get("/api/viracard/orders")
     @app.get("/api/viracard/hook")
@@ -161,11 +156,12 @@ def register(app):
             db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
                  (event_id, "payment", raw[:2000], time.time()))
 
-        # A matched deposit waits for the customer's receipt photo, then the account is built.
-        if result["status"] in ("matched", "review") and result.get("order"):
-            _settle_matched(result["order"])
-
-        return JSONResponse(viracard.webhook_result(result["status"], result.get("order", {}).get("id")))
+        # A matched bank deposit finishes the order. The receipt photo is not required.
+        paid = False
+        if result["status"] == "matched" and result.get("order"):
+            paid = _settle_matched(result["order"])
+        word = "matched" if paid else ("review" if result["status"] == "matched" else result["status"])
+        return JSONResponse(viracard.webhook_result(word, result.get("order", {}).get("id") if result.get("order") else None))
 
     @app.api_route("/api/viracard/sms-in/{key}", methods=["GET", "POST"])
     async def viracard_sms_in(key: str, request: Request):

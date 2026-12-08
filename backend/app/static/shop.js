@@ -497,7 +497,6 @@
 
   function statusText(order) {
     if (order.status === "done") return "تکمیل شد";
-    if ((order.status === "review" || order.status === "processing") && !order.receipt) return "ارسال رسید الزامی است";
     if (order.status === "processing" || order.status === "review" || order.status === "paid") return "در حال بررسی پرداخت";
     if (order.status === "pending" && order.receipt) return "رسید فرستاده شد؛ در انتظار تأیید واریز";
     if (order.status === "pending") return "در انتظار واریز و رسید";
@@ -559,10 +558,8 @@
       } else if (order.status === "pending") {
         item.appendChild(el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>"));
       }
-      if ((order.status === "processing" || order.status === "review") && !order.receipt) {
-        item.appendChild(el("<p class='live'>واریز دیده شد. تا عکس رسید را نفرستید، سفارش تکمیل نمی‌شود.</p>"));
-      } else if (order.status === "processing" || order.status === "review") {
-        item.appendChild(el("<p class='live'>رسید رسیده است. سفارش در حال تکمیل است.</p>"));
+      if (order.status === "processing" || order.status === "review") {
+        item.appendChild(el("<p class='live'>واریز دیده شد. سفارش در حال تکمیل است.</p>"));
       }
       if (order.status === "done" && (order.username || order.password || order.expire_at_jalali)) {
         var creds = el("<div class='creds'></div>");
@@ -581,10 +578,10 @@
         item.appendChild(note);
       }
       if (order.status === "pending" || order.status === "review" || order.status === "processing") {
-        var shot = el("<div class='receipt'><p class='muted'></p><span class='filelabel'>عکس رسید، الزامی</span><div class='filebox'><span class='filehint'>فایلی انتخاب نشده</span><button type='button' class='pick'>انتخاب فایل</button><input type='file' accept='image/jpeg,image/png,image/webp'></div><button type='button' class='pri'>ارسال رسید</button></div>");
+        var shot = el("<div class='receipt'><p class='muted'></p><span class='filelabel'>عکس رسید، اختیاری</span><div class='filebox'><span class='filehint'>فایلی انتخاب نشده</span><button type='button' class='pick'>انتخاب فایل</button><input type='file' accept='image/jpeg,image/png,image/webp'></div><button type='button' class='pri'>ارسال رسید</button></div>");
         shot.querySelector("p").textContent = order.receipt
           ? "رسید برای مدیر فرستاده شد."
-          : "بعد از واریز، عکس رسید بانکی را همین‌جا بفرستید. بدون این عکس سفارش تمام نمی‌شود.";
+          : "عکس رسید فقط برای اطلاع مدیر است. سفارش با پیامک بانک تمام می‌شود، حتی اگر عکسی نفرستید.";
         var fileInput = shot.querySelector("input");
         var fileHint = shot.querySelector(".filehint");
         function openFile() { fileInput.click(); }

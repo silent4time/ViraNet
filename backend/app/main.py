@@ -663,6 +663,12 @@ def _shop_live_orders(req):
         o = db.q("SELECT * FROM orders WHERE id=?", (item["id"],), one=True)
         if not o or not hmac.compare_digest(str(o.get("token") or ""), item["token"]):
             continue
+        if o.get("status") in ("pending", "review"):
+            try:
+                viracard_routes.settle_saved_payment(o)
+                o = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True) or o
+            except Exception:
+                pass
         try:
             o = orders.refresh(o)
         except Exception:
