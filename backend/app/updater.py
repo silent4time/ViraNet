@@ -693,30 +693,26 @@ def run_update():
     if running():
         return "به‌روزرسانی در حال اجراست"
     request = db.DATA_DIR / "update-request"
-    if os.path.isfile("/etc/systemd/system/viranet-update.path"):
-        try:
-            if request.exists():
-                request.unlink()
-            request.write_text(str(time.time()), encoding="ascii")
-        except OSError as e:
-            raise RuntimeError("شروع به‌روزرسانی ناموفق بود") from e
-        return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
-    script = update_shell(cli, LOG)
-    unit = "viranet-update" if os.path.basename(cli) != "viravpn" else "viravpn-update"
+    unit_path = "/etc/systemd/system/viranet-update.path"
+    if not os.path.isfile(unit_path):
+        raise RuntimeError("دکمهٔ سایت به سرویس ریشه وصل نیست. یک بار روی سرور، با کاربر root، دستور viranet update را بزنید.")
     try:
-        if shutil.which("systemd-run"):
-            proc = subprocess.run(
-                ["systemd-run", "--unit", unit, "--collect", "/bin/bash", "-c", script],
-                check=False, capture_output=True, text=True, timeout=20)
-        else:
-            subprocess.Popen(["/bin/bash", "-c", script], start_new_session=True)
-            return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-            detail = detail[-1] if detail else ("exit %s" % proc.returncode)
-            raise RuntimeError(detail)
-    except Exception as e:
-        raise RuntimeError(updateguard.redact(str(e))[:300] or "شروع به‌روزرسانی ناموفق بود") from None
+        enabled = subprocess.run(
+            ["systemctl", "is-enabled", "viranet-update.path"],
+            capture_output=True, text=True, timeout=5)
+        if enabled.returncode != 0:
+            raise RuntimeError("سرویس به‌روزرسانی خاموش است. روی سرور یک بار viranet update را بزنید.")
+    except RuntimeError:
+        raise
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        if request.exists():
+            request.unlink()
+        request.write_text(str(time.time()), encoding="ascii")
+        LOG.write_text("درخواست به‌روزرسانی ثبت شد\n", encoding="utf-8")
+    except OSError as e:
+        raise RuntimeError("شروع به‌روزرسانی ناموفق بود") from e
     return "به‌روزرسانی شروع شد؛ چند ثانیه دیگر صفحه را تازه کنید"
 
 

@@ -216,6 +216,30 @@ WantedBy=multi-user.target
 S
   systemctl daemon-reload; systemctl enable -q $SVC; systemctl restart $SVC; ok "service $SVC is running (سرویس اجرا شد) on 127.0.0.1:$PORT"; }
 
+install_update_unit(){
+  # The panel cannot change /opt. It only writes $DATA/update-request; this root path unit applies it.
+  cat >/etc/systemd/system/viranet-update.service <<S
+[Unit]
+Description=viranet self update
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c '/usr/local/bin/viranet update > "$DATA/update.log" 2>&1'
+S
+  cat >/etc/systemd/system/viranet-update.path <<S
+[Unit]
+Description=watch viranet update request
+[Path]
+PathModified=$DATA/update-request
+Unit=viranet-update.service
+[Install]
+WantedBy=multi-user.target
+S
+  systemctl daemon-reload
+  systemctl enable --now viranet-update.path >/dev/null
+  ok "site update button is connected (دکمهٔ به‌روزرسانی سایت وصل شد)"
+}
+
 # ------------------------------------------------------------ web server (same detection order as nvpanel-gateway installer)
 detect_web(){
   if systemctl is-active -q nginx 2>/dev/null || [ -d /etc/nginx/sites-available ]; then WEB=nginx
@@ -287,10 +311,10 @@ do_install(){
   if [ -n "$LOCAL_SRC" ]; then fetch; else fetch "$(latest_tag)"; fi; pydeps
   chown -R root:root "$APP"; chmod -R go-w "$APP"
   setkv "backend_public_url=https://$DOMAIN"; chown -R "$RUNUSER:$RUNUSER" "$DATA"
-  service; [ "${VIRANET_SKIP_WEB:-}" = 1 ] || { detect_web; vhost; }; save
+  service; install_update_unit; [ "${VIRANET_SKIP_WEB:-}" = 1 ] || { detect_web; vhost; }; save
   echo; ok "install finished (نصب تمام شد). admin panel: https://$DOMAIN/admin"
   echo "management menu (منوی مدیریت): run viranet"; }
-do_update(){ load; local t; t=$(latest_tag); [ -n "$t" ] || warn "no release found; updating from branch $BRANCH (ریلیز پیدا نشد)"
+do_update(){ load; install_update_unit; local t; t=$(latest_tag); [ -n "$t" ] || warn "no release found; updating from branch $BRANCH (ریلیز پیدا نشد)"
   local cur; cur=$(cat "$SRC/VERSION" 2>/dev/null || echo 0)
   [ -n "$t" ] && [ "${t#v}" = "$cur" ] && [ "${1:-}" != force ] && { ok "server is already up to date (سرور به‌روز است)، version $cur"; return 0; }
   if [ -n "$LOCAL_SRC" ]; then fetch; else fetch "${t:-$BRANCH}"; fi; pydeps; chown -R root:root "$APP"; systemctl restart $SVC; ok "update done (به‌روزرسانی انجام شد): $cur -> ${t#v}"; }
