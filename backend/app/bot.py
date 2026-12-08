@@ -156,20 +156,33 @@ def check_low_balance():
 
 def _handle(ep, cb):
     data = cb.get("data", "")
-    chat = str(cb.get("message", {}).get("chat", {}).get("id", ""))
+    msg = cb.get("message") or {}
+    chat = str((msg.get("chat") or {}).get("id", ""))
     if chat != ep["chat"]:
         call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text="دسترسی ندارید")
         return
     act, _, oid = data.partition(":")
+    if not oid.isdigit():
+        call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text="سفارش نامعتبر است")
+        return
     if act == "ok":
-        call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text="در حال انجام…")
         res = orders.approve(int(oid))
     else:
         res = orders.reject(int(oid))
-        call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text="رد شد")
-    msg = cb.get("message", {})
-    call_ep(ep, "editMessageText", chat_id=msg.get("chat", {}).get("id"), message_id=msg.get("message_id"),
-            text=(msg.get("text", "") + "\n\nنتیجه: " + res))
+    call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text=str(res)[:180])
+    cid = (msg.get("chat") or {}).get("id")
+    mid = msg.get("message_id")
+    line = "\n\nنتیجه: " + str(res)
+    empty_keys = {"inline_keyboard": []}
+    if msg.get("photo") or msg.get("document"):
+        base = msg.get("caption") or ""
+        call_ep(ep, "editMessageCaption", chat_id=cid, message_id=mid,
+                caption=(base + line)[:1024], reply_markup=empty_keys)
+    else:
+        base = msg.get("text") or msg.get("caption") or ""
+        call_ep(ep, "editMessageText", chat_id=cid, message_id=mid,
+                text=(base + line)[:4000], reply_markup=empty_keys)
+    call_ep(ep, "sendMessage", chat_id=cid, text=f"سفارش {oid}: {res}")
 
 def loop():
     offsets = {"telegram": 0, "bale": 0}
@@ -185,8 +198,7 @@ def loop():
             last_balance_check = time.time()
         progressed = False
         for ep in eps:
-            r = call_ep(ep, "getUpdates", offset=offsets[ep["platform"]], timeout=15,
-                        allowed_updates=["callback_query"])
+            r = call_ep(ep, "getUpdates", offset=offsets[ep["platform"]], timeout=15)
             if not r or not r.get("ok"):
                 continue
             progressed = True
