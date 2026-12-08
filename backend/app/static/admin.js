@@ -145,6 +145,16 @@
     var wait = Math.max(2, parseInt(node.getAttribute("data-poll"), 10) || 4) * 1000;
     pollT = setTimeout(function () { softLoad(location.pathname + location.search, false); }, wait);
   }
+  var statusT = 0;
+  function armStatusRefresh() {
+    clearInterval(statusT);
+    statusT = setInterval(function () {
+      if (document.hidden || document.querySelector("[data-update-wait]")) return;
+      var active = document.activeElement;
+      if (active && active.closest && active.closest("main input, main textarea, main select, form[data-busy='1']")) return;
+      softLoad(location.pathname + location.search, false);
+    }, 5000);
+  }
   function swap(html, url, keep) {
     var doc = new DOMParser().parseFromString(html, "text/html");
     var path = new URL(url, location.href).pathname;
@@ -669,5 +679,6 @@
     softLoad(location.pathname + location.search, false);
   });
   armPoll();
+  armStatusRefresh();
   armUpdateWait();
 })();

@@ -11,7 +11,7 @@
 {% if st.running %}
 <div class="upd" data-update-wait="90">
 <p class="hint" id="upd-words">به‌روزرسانی در حال انجام است. این صفحه را نبندید.</p>
-<p class="updcount" id="upd-count">۹۰</p>
+<p class="updcount"><span id="upd-count">۹۰</span> ثانیه</p>
 <div class="updbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width:0%"></span></div>
 </div>
 {% elif st.available %}<div class="msg">نسخه {{st.latest}} آماده است.</div>

@@ -527,6 +527,10 @@
     box.appendChild(back);
     box.appendChild(el("<div class='card'><h2>صورتحساب</h2></div>"));
     var orders = data.orders || [];
+    var activeOrders = orders.filter(function (order) {
+      return order.status !== "done" && order.status !== "rejected" && order.status !== "expired" && order.status !== "cancelled";
+    });
+    if (activeOrders.length) orders = activeOrders;
     if (!orders.length) box.appendChild(el("<p class='empty'>فاکتوری در این مرورگر نیست.</p>"));
     orders.forEach(function (order) {
       var item = el("<article class='card bill'></article>");
@@ -878,5 +882,5 @@
       }
       draw();
     }).catch(function () {});
-  }, 4000);
+  }, 5000);
 })();

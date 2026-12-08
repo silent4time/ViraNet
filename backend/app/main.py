@@ -679,6 +679,9 @@ def _shop_live_orders(req):
         views.append(_shop_public_order(o))
     if keep != _shop_order_keys(req):
         req.session["shop_orders"] = keep
+    active_statuses = {"pending", "processing", "review", "paid", "failed"}
+    if any(v.get("status") in active_statuses for v in views):
+        views = [v for v in views if v.get("status") in active_statuses]
     return views
 
 @app.get("/favicon.ico", include_in_schema=False)
