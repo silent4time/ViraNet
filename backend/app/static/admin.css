@@ -163,7 +163,7 @@ html.dark .card.err{background:#3a1820;color:#ffd5da}
 @media(min-width:1100px){
   .app{display:grid;grid-template-columns:372px minmax(0,1fr)}
   .bar{display:none}
-  .side{display:flex;flex-direction:column;gap:4px;background:var(--side);color:var(--sideink);min-height:100vh;padding:18px 12px;position:sticky;top:0}
+  .side{display:flex;flex-direction:column;gap:4px;background:var(--side);color:var(--sideink);min-height:100vh;padding:18px 12px;position:sticky;top:0;width:372px;min-width:372px;max-width:372px;box-sizing:border-box}
   .side .word{margin:4px 10px 16px}
   .side nav{display:flex;flex-direction:column;gap:4px}
   .side nav a{border-radius:12px;padding:11px 12px;width:100%;white-space:normal;line-height:1.45;justify-content:flex-start}
@@ -290,7 +290,7 @@ table{min-width:760px}
   main{width:100%}
 }
 @media(min-width:1100px){
-  .side{padding:0 0 12px;align-self:start;height:100vh;overflow-x:hidden;overflow-y:auto}
+  .side{width:372px;min-width:372px;max-width:372px;box-sizing:border-box;padding:0 0 12px;align-self:start;height:100vh;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable}
   .side .word{margin:0}
   .plans{grid-template-columns:1fr}
   main{width:100%;max-width:none;margin:0}
