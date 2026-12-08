@@ -6,7 +6,7 @@ To enable, add to main.py after other imports:
 
 The webhook is public (signature-verified). Admin routes require existing session.
 """
-import json, time
+import json, threading, time
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -90,11 +90,60 @@ def _finish_order(oid):
     return fresh.get("status") == "done"
 
 
+def _remember_sms(sms_id, oid):
+    """First delivery of this bank SMS owns the order. A retry sees the same id."""
+    sms_id = str(sms_id or "").strip()[:80]
+    if not sms_id:
+        return int(oid)
+    viracard.ensure_tables()
+    key = "smsid-" + sms_id
+    db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
+         (key, "deposit", json.dumps({"order_id": int(oid)}), time.time()))
+    row = db.q("SELECT payload FROM viracard_events WHERE event_id=?", (key,), one=True)
+    try:
+        saved = int(json.loads((row or {}).get("payload") or "{}").get("order_id") or 0)
+    except Exception:
+        saved = 0
+    return saved or int(oid)
+
+
+def _order_for_sms(sms_id):
+    sms_id = str(sms_id or "").strip()[:80]
+    if not sms_id:
+        return None
+    viracard.ensure_tables()
+    row = db.q("SELECT payload FROM viracard_events WHERE event_id=?", ("smsid-" + sms_id,), one=True)
+    if not row:
+        return None
+    try:
+        oid = int(json.loads(row.get("payload") or "{}").get("order_id") or 0)
+    except Exception:
+        return None
+    return oid or None
+
+
+def _accept_order(order, sms_id):
+    """Claim the invoice and answer ViraPay at once. Building the account must not block the phone."""
+    if not order:
+        return None
+    oid = int(order["id"])
+    owner = _remember_sms(sms_id, oid)
+    if owner != oid:
+        return owner
+    fresh = db.q("SELECT status FROM orders WHERE id=?", (oid,), one=True) or {}
+    status = fresh.get("status")
+    if status in ("pending", "review"):
+        db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')",
+             (time.time(), oid))
+        threading.Thread(target=_finish_order, args=(oid,), daemon=True).start()
+    return oid
+
+
 def register(app):
-    def _settle_matched(order):
+    def _settle_matched(order, sms_id=""):
         if not order:
-            return False
-        return _finish_order(order["id"])
+            return None
+        return _accept_order(order, sms_id)
 
     @app.get("/api/viracard/orders")
     @app.get("/api/viracard/hook")
@@ -156,12 +205,16 @@ def register(app):
             db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
                  (event_id, "payment", raw[:2000], time.time()))
 
-        # A matched bank deposit finishes the order. The receipt photo is not required.
-        paid = False
+        # Answer before the account is built. ViraPay stops waiting after 15 seconds.
+        sms_id = str(data.get("sms_id") or "")
+        order_id = None
         if result["status"] == "matched" and result.get("order"):
-            paid = _settle_matched(result["order"])
-        word = "matched" if paid else ("review" if result["status"] == "matched" else result["status"])
-        return JSONResponse(viracard.webhook_result(word, result.get("order", {}).get("id") if result.get("order") else None))
+            order_id = _settle_matched(result["order"], sms_id)
+            word = "matched"
+        else:
+            order_id = _order_for_sms(sms_id)
+            word = "matched" if order_id else result["status"]
+        return JSONResponse(viracard.webhook_result(word, order_id))
 
     @app.api_route("/api/viracard/sms-in/{key}", methods=["GET", "POST"])
     async def viracard_sms_in(key: str, request: Request):
