@@ -139,6 +139,7 @@
   }
   function armPoll() {
     clearTimeout(pollT);
+    if (document.querySelector("[data-update-wait]")) return;
     var node = document.querySelector("[data-poll]");
     if (!node) return;
     var wait = Math.max(2, parseInt(node.getAttribute("data-poll"), 10) || 4) * 1000;
@@ -184,16 +185,7 @@
         if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
         return r.text().then(function (html) {
           if (seq !== navGen) return;
-          if (document.querySelector("[data-update-wait]")) {
-            if (html.indexOf("data-update-wait") === -1) {
-              if (window.__updTimer) { clearInterval(window.__updTimer); window.__updTimer = null; }
-              window.__updLeft = null;
-              if (swap(html, r.url, true)) history.replaceState({}, "", r.url);
-              return;
-            }
-            patchUpdate(html);
-            return;
-          }
+          if (document.querySelector("[data-update-wait]")) return;
           if (swap(html, r.url, !push) && push) history.pushState({}, "", r.url);
         });
       })
@@ -636,13 +628,45 @@
   window.addEventListener("resize", function () {
     if (window.matchMedia("(min-width:1100px)").matches) setNav(false);
   });
+  function paintUpdate() {
+    var total = window.__updTotal || 90;
+    var left = window.__updLeft == null ? total : window.__updLeft;
+    var count = document.getElementById("upd-count");
+    if (count) count.textContent = left.toLocaleString("fa-IR");
+    var pct = Math.max(0, Math.min(100, Math.round((total - left) / total * 100)));
+    var lbar = document.querySelector(".updbar > span");
+    if (lbar) lbar.style.width = pct + "%";
+    var bar = document.querySelector(".updbar");
+    if (bar) bar.setAttribute("aria-valuenow", String(pct));
+  }
+  function confirmUpdated() {
+    var step = document.getElementById("upd-step");
+    if (step) step.textContent = "شمارش تمام شد. منتظر بالا آمدن سرور.";
+    fetch("/admin/about", { credentials: "same-origin", cache: "no-store", headers: { "Accept": "text/html" } })
+      .then(function (r) {
+        if (!r.ok) throw new Error("down");
+        return r.text();
+      })
+      .then(function (html) {
+        if (!document.querySelector("[data-update-wait]")) return;
+        if (html.indexOf("data-update-wait") !== -1 || html.indexOf("id=\"content\"") === -1) {
+          setTimeout(confirmUpdated, 3000);
+          return;
+        }
+        location.reload();
+      })
+      .catch(function () {
+        if (document.querySelector("[data-update-wait]")) setTimeout(confirmUpdated, 3000);
+      });
+  }
   function armUpdateWait() {
     var box = document.querySelector("[data-update-wait]");
     if (!box) return;
-    if (window.__updLeft == null) window.__updLeft = parseInt(box.getAttribute("data-update-wait"), 10) || 90;
-    var count = document.getElementById("upd-count");
-    if (count) count.textContent = window.__updLeft.toLocaleString("fa-IR");
-    if (window.__updTimer) return;
+    clearTimeout(pollT);
+    if (window.__updTimer || window.__updDone) return;
+    window.__updTotal = parseInt(box.getAttribute("data-update-wait"), 10) || 90;
+    if (window.__updLeft == null) window.__updLeft = window.__updTotal;
+    paintUpdate();
     window.__updTimer = setInterval(function () {
       if (!document.querySelector("[data-update-wait]")) {
         clearInterval(window.__updTimer);
@@ -651,11 +675,12 @@
         return;
       }
       if (window.__updLeft > 0) window.__updLeft -= 1;
-      var live = document.getElementById("upd-count");
-      if (live) live.textContent = window.__updLeft.toLocaleString("fa-IR");
+      paintUpdate();
       if (window.__updLeft === 0) {
-        var step = document.getElementById("upd-step");
-        if (step) step.textContent = "منتظر بالا آمدن سایت";
+        clearInterval(window.__updTimer);
+        window.__updTimer = null;
+        window.__updDone = true;
+        confirmUpdated();
       }
     }, 1000);
   }

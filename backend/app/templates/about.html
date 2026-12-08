@@ -2,17 +2,16 @@
 <header class="mast"><div class="hd"><div><p class="eyebrow">نسخه</p><h1>درباره</h1></div>
 {{ h("نسخهٔ نصب‌شده روی این سرور با آخرین نسخهٔ گیت‌هاب مقایسه می‌شود. توکن گیت‌هاب فقط روی سرور می‌ماند و داخل برنامه نیست. به‌روزرسانی چند دقیقه طول می‌کشد و در پایان سرویس چند ثانیه قطع می‌شود.") }}
 </div></header>
-<section class="card" {% if st.running %}data-poll="2"{% endif %}>
+<section class="card">
 <p class="status">نسخه نصب‌شده <b dir="ltr">{{st.current}}</b></p>
 <p class="status">آخرین نسخه در GitHub <b dir="ltr">{{st.latest or '—'}}</b></p>
 <div class="actions"><a class="btn ghost" href="/admin/about?check=1">بررسی دوباره</a></div>
 {% if st.error %}<p class="warn">بررسی نسخه ناموفق بود: {{st.error}}</p>{% endif %}
 {% if st.running %}
 <div class="upd" data-update-wait="90">
-<p class="hint" id="upd-step">{{ st.step or "به‌روزرسانی در حال اجراست" }}</p>
-<div class="updbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ st.pct or 12 }}"><span style="width:{{ st.pct or 12 }}%"></span></div>
-<p class="hint">تا بالا آمدن دوبارهٔ سایت <b id="upd-count">۹۰</b> ثانیه. بعد از آن این صفحه خودش تازه می‌شود.</p>
-{% if st.line %}<p class="status" dir="ltr">{{ st.line }}</p>{% endif %}
+<p class="hint" id="upd-step">به‌روزرسانی در حال انجام است. این صفحه را نبندید.</p>
+<div class="updbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width:0%"></span></div>
+<p class="hint">صفحه ثابت می‌ماند و فقط شماره می‌شمارد: <b id="upd-count">۹۰</b> ثانیه. بعد از آن، اگر سرور بالا آمده و به‌روز شده باشد، یک بار تازه می‌شود.</p>
 </div>
 {% elif st.available %}<div class="msg">نسخه {{st.latest}} آماده است.</div>
 <form method="post" action="/admin/update" data-confirm="به‌روزرسانی انجام شود؟ سرویس چند ثانیه ری‌استارت می‌شود." class="actions"><button>به‌روزرسانی</button></form>
