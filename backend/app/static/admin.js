@@ -639,26 +639,6 @@
     var bar = document.querySelector(".updbar");
     if (bar) bar.setAttribute("aria-valuenow", String(pct));
   }
-  function confirmUpdated() {
-    var step = document.getElementById("upd-step");
-    if (step) step.textContent = "شمارش تمام شد. منتظر بالا آمدن سرور.";
-    fetch("/admin/about", { credentials: "same-origin", cache: "no-store", headers: { "Accept": "text/html" } })
-      .then(function (r) {
-        if (!r.ok) throw new Error("down");
-        return r.text();
-      })
-      .then(function (html) {
-        if (!document.querySelector("[data-update-wait]")) return;
-        if (html.indexOf("data-update-wait") !== -1 || html.indexOf("id=\"content\"") === -1) {
-          setTimeout(confirmUpdated, 3000);
-          return;
-        }
-        location.replace("/admin/about?done=1");
-      })
-      .catch(function () {
-        if (document.querySelector("[data-update-wait]")) setTimeout(confirmUpdated, 3000);
-      });
-  }
   function armUpdateWait() {
     var box = document.querySelector("[data-update-wait]");
     if (!box) return;
@@ -680,7 +660,7 @@
         clearInterval(window.__updTimer);
         window.__updTimer = null;
         window.__updDone = true;
-        confirmUpdated();
+        location.replace("/admin/about?done=1");
       }
     }, 1000);
   }

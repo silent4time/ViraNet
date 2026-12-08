@@ -10,7 +10,8 @@
 {% if st.error %}<p class="warn">بررسی نسخه ناموفق بود: {{st.error}}</p>{% endif %}
 {% if st.running %}
 <div class="upd" data-update-wait="90">
-<p class="hint updline" id="upd-step"><span id="upd-words">به‌روزرسانی در حال انجام است. این صفحه را نبندید.</span><b id="upd-count">۹۰</b></p>
+<p class="hint" id="upd-words">به‌روزرسانی در حال انجام است. این صفحه را نبندید.</p>
+<p class="updcount" id="upd-count">۹۰</p>
 <div class="updbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width:0%"></span></div>
 </div>
 {% elif st.available %}<div class="msg">نسخه {{st.latest}} آماده است.</div>

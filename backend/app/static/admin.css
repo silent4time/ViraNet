@@ -300,6 +300,7 @@ table{min-width:760px}
 .acts button{width:120px;min-width:120px;height:44px}
 .upd{margin:14px 0}
 .updbar{height:12px;border-radius:999px;background:var(--off);overflow:hidden}
+.updcount{margin:16px 0 14px;font-size:1.7rem;font-weight:800;letter-spacing:.04em}
 .updbar>span{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,var(--on),var(--gold-2));transition:width .9s linear;position:relative;overflow:hidden}
 .updbar>span:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:updslide 1.3s linear infinite}
 @keyframes updslide{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
