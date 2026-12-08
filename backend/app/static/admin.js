@@ -116,6 +116,24 @@
       else scrim.setAttribute("hidden", "");
     }
   }
+  function patchUpdate(html) {
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    if (!doc.querySelector("[data-update-wait]")) return false;
+    var fs = doc.getElementById("upd-step");
+    var ls = document.getElementById("upd-step");
+    if (fs && ls && !(window.__updLeft === 0)) ls.textContent = fs.textContent;
+    var fbar = doc.querySelector(".updbar > span");
+    var lbar = document.querySelector(".updbar > span");
+    if (fbar && lbar) {
+      var server = parseFloat(fbar.style.width) || 12;
+      var grown = Math.min(90, server + Math.max(0, 90 - (window.__updLeft == null ? 90 : window.__updLeft)) * 0.4);
+      lbar.style.width = Math.max(server, grown) + "%";
+    }
+    var fline = doc.querySelector(".upd .status");
+    var lline = document.querySelector(".upd .status");
+    if (fline && lline) lline.textContent = fline.textContent;
+    return true;
+  }
   function armPoll() {
     clearTimeout(pollT);
     var node = document.querySelector("[data-poll]");
@@ -162,11 +180,19 @@
         if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
         return r.text().then(function (html) {
           if (seq !== navGen) return;
+          if (document.querySelector("[data-update-wait]")) {
+            if (html.indexOf("data-update-wait") === -1) { location.reload(); return; }
+            patchUpdate(html);
+            return;
+          }
           if (swap(html, r.url, !push) && push) history.pushState({}, "", r.url);
         });
       })
       .catch(function () {
-        if (!document.querySelector("[data-update-wait]")) viraToast("صفحه باز نشد");
+        if (document.querySelector("[data-update-wait]")) {
+          var step = document.getElementById("upd-step");
+          if (step) step.textContent = "سرویس در حال بالا آمدن است";
+        } else viraToast("صفحه باز نشد");
       })
       .then(function () {
         if (seq === navGen) document.documentElement.classList.remove("busy");
@@ -603,36 +629,26 @@
   });
   function armUpdateWait() {
     var box = document.querySelector("[data-update-wait]");
-    if (!box || box.getAttribute("data-armed") === "1") return;
-    box.setAttribute("data-armed", "1");
-    var left = parseInt(box.getAttribute("data-update-wait"), 10) || 90;
+    if (!box) return;
+    if (window.__updLeft == null) window.__updLeft = parseInt(box.getAttribute("data-update-wait"), 10) || 90;
     var count = document.getElementById("upd-count");
-    var step = document.getElementById("upd-step");
-    var ticking = setInterval(function () {
-      if (left > 0) left -= 1;
-      if (count) count.textContent = left.toLocaleString("fa-IR");
-      if (left === 0 && step) step.textContent = "منتظر بالا آمدن سایت";
+    if (count) count.textContent = window.__updLeft.toLocaleString("fa-IR");
+    if (window.__updTimer) return;
+    window.__updTimer = setInterval(function () {
+      if (!document.querySelector("[data-update-wait]")) {
+        clearInterval(window.__updTimer);
+        window.__updTimer = null;
+        window.__updLeft = null;
+        return;
+      }
+      if (window.__updLeft > 0) window.__updLeft -= 1;
+      var live = document.getElementById("upd-count");
+      if (live) live.textContent = window.__updLeft.toLocaleString("fa-IR");
+      if (window.__updLeft === 0) {
+        var step = document.getElementById("upd-step");
+        if (step) step.textContent = "منتظر بالا آمدن سایت";
+      }
     }, 1000);
-    function ping() {
-      fetch("/admin/about", { credentials: "same-origin", cache: "no-store", headers: { "Accept": "text/html" } })
-        .then(function (r) {
-          if (!r.ok) throw new Error("down");
-          return r.text();
-        })
-        .then(function (html) {
-          if (html.indexOf("data-update-wait") === -1) {
-            clearInterval(ticking);
-            location.reload();
-            return;
-          }
-          setTimeout(ping, 3000);
-        })
-        .catch(function () {
-          if (step) step.textContent = "سرویس در حال بالا آمدن است";
-          setTimeout(ping, 3000);
-        });
-    }
-    setTimeout(ping, 3000);
   }
   window.addEventListener("popstate", function () {
     if (!document.querySelector(".app")) return;

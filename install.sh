@@ -183,7 +183,7 @@ fetch(){
   ln -sfn /usr/local/bin/viranet /usr/local/bin/viravpn
   ok "source downloaded (سورس دریافت شد): $ref, version $(cat "$SRC/VERSION" 2>/dev/null || echo '?')"
 }
-pydeps(){ [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"; "$VENV/bin/pip" -q install --upgrade pip; "$VENV/bin/pip" -q install -r "$SRC/backend/requirements.txt"; ok "python packages installed (پکیج‌های پایتون نصب شد)"; }
+pydeps(){ ok "installing python packages (در حال نصب وابستگی‌ها)"; [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"; "$VENV/bin/pip" -q install --upgrade pip; "$VENV/bin/pip" -q install -r "$SRC/backend/requirements.txt"; ok "python packages installed (پکیج‌های پایتون نصب شد)"; }
 setkv(){ VIRANET_DATA_DIR=$DATA VIRA_DATA_DIR=$DATA "$VENV/bin/python" - "$@" <<P
 import sys; sys.path.insert(0, "$SRC/backend")
 from app import db; db.init()

@@ -554,27 +554,34 @@ def status(force=False):
             "pct": prog["pct"], "step": prog["step"], "line": prog["line"]}
 
 
+def _plain(text):
+    import re
+    return re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+
+
 def progress():
     """Coarse stages. The shell script does not report a real percentage."""
     try:
         text = LOG.read_text(encoding="utf-8", errors="replace")[-4000:]
     except OSError:
         text = ""
-    text = updateguard.redact(text)
+    text = _plain(updateguard.redact(text))
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     last = lines[-1][:180] if lines else ""
     if not running():
         return {"pct": 0, "step": "", "line": last}
-    if "به‌روزرسانی انجام شد" in text or "آخرین نسخه است" in text:
-        pct, step = 96, "نسخه جایگزین شد؛ سرویس در حال بالا آمدن است"
-    elif "پکیج" in text:
-        pct, step = 74, "وابستگی‌ها نصب شد"
-    elif "سورس دریافت شد" in text or "سورس محلی" in text:
-        pct, step = 52, "سورس دریافت شد؛ در حال نصب وابستگی‌ها"
-    elif text.strip():
-        pct, step = 30, "در حال دریافت نسخه از گیت‌هاب"
-    else:
-        pct, step = 12, "به‌روزرسانی شروع شد"
+    pct, step = 12, "به‌روزرسانی شروع شد"
+    for ln in lines:
+        if "به‌روزرسانی انجام شد" in ln or "آخرین نسخه است" in ln:
+            pct, step = 96, "نسخه جایگزین شد؛ سرویس در حال بالا آمدن است"
+        elif "پکیج" in ln:
+            pct, step = 78, "وابستگی‌ها نصب شد"
+        elif "در حال نصب وابستگی" in ln:
+            pct, step = 64, "در حال نصب وابستگی‌ها"
+        elif "سورس دریافت شد" in ln or "سورس محلی" in ln:
+            pct, step = 52, "سورس دریافت شد؛ در حال نصب وابستگی‌ها"
+        elif ln:
+            pct, step = 30, "در حال دریافت نسخه از گیت‌هاب"
     return {"pct": pct, "step": step, "line": last}
 
 
@@ -721,4 +728,4 @@ def log():
         text = LOG.read_text(encoding="utf-8", errors="replace")[-4000:]
     except OSError:
         return ""
-    return updateguard.redact(text)
+    return _plain(updateguard.redact(text))
