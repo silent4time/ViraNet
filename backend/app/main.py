@@ -2713,7 +2713,7 @@ def about(req: Request):
     except OSError:
         fresh = False
     just_done = (req.query_params.get("done") == "1" or fresh) and not st.get("running")
-    return render(req, "about.html", st=st, log="" if just_done else updater.log(), notes="" if just_done else notes, just_done=just_done)
+    return render(req, "about.html", st=st, log=updater.log(), notes=notes, just_done=just_done)
 
 @app.post("/admin/update")
 def do_update(req: Request):
