@@ -47,7 +47,7 @@ def _orders_auth_ok(request: Request) -> bool:
 
 
 def settle_saved_payment(order):
-    """Finish an invoice when a matching bank deposit was already stored. The photo is not required."""
+    """A stored bank deposit only holds the invoice. The account is built after the receipt arrives."""
     if not order or order.get("status") not in ("pending", "review"):
         return False
     viracard.ensure_tables()
@@ -68,8 +68,14 @@ def settle_saved_payment(order):
             "sms_account_last4": str(data.get("sms_account_last4") or ""),
         }
         result = viracard.match_deposit(deposit, [order])
-        if result["status"] == "matched":
-            return _finish_order(order["id"])
+        if result["status"] != "matched":
+            continue
+        if not order.get("receipt"):
+            if order.get("status") == "pending":
+                db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'",
+                     (time.time(), order["id"]))
+            return False
+        return _finish_order(order["id"])
     return False
 
 
@@ -123,26 +129,39 @@ def _order_for_sms(sms_id):
 
 
 def _accept_order(order, sms_id):
-    """Claim the invoice and answer ViraPay at once. Building the account must not block the phone."""
+    """Accept the bank SMS at once. The account stays held until the receipt reaches Telegram or Bale."""
     if not order:
-        return None
+        return "none", None
     oid = int(order["id"])
     owner = _remember_sms(sms_id, oid)
     if owner != oid:
-        return owner
-    fresh = db.q("SELECT status FROM orders WHERE id=?", (oid,), one=True) or {}
+        return _held_word(owner)
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) or {}
     status = fresh.get("status")
-    if status in ("pending", "review"):
+    if status in ("done", "processing"):
+        return "matched", oid
+    if fresh.get("receipt") and status in ("pending", "review"):
         db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')",
              (time.time(), oid))
         threading.Thread(target=_finish_order, args=(oid,), daemon=True).start()
-    return oid
+        return "matched", oid
+    if status == "pending":
+        db.q("UPDATE orders SET status='review', updated=? WHERE id=? AND status='pending'",
+             (time.time(), oid))
+    return "review", oid
+
+
+def _held_word(oid):
+    fresh = db.q("SELECT status, receipt FROM orders WHERE id=?", (oid,), one=True) or {}
+    if fresh.get("status") in ("done", "processing"):
+        return "matched", oid
+    return "review", oid
 
 
 def register(app):
     def _settle_matched(order, sms_id=""):
         if not order:
-            return None
+            return "none", None
         return _accept_order(order, sms_id)
 
     @app.get("/api/viracard/orders")
@@ -205,15 +224,13 @@ def register(app):
             db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
                  (event_id, "payment", raw[:2000], time.time()))
 
-        # Answer before the account is built. ViraPay stops waiting after 15 seconds.
+        # The phone is answered at once. The account is built only after the receipt arrives.
         sms_id = str(data.get("sms_id") or "")
-        order_id = None
         if result["status"] == "matched" and result.get("order"):
-            order_id = _settle_matched(result["order"], sms_id)
-            word = "matched"
+            word, order_id = _settle_matched(result["order"], sms_id)
         else:
             order_id = _order_for_sms(sms_id)
-            word = "matched" if order_id else result["status"]
+            word, order_id = _held_word(order_id) if order_id else (result["status"], None)
         return JSONResponse(viracard.webhook_result(word, order_id))
 
     @app.api_route("/api/viracard/sms-in/{key}", methods=["GET", "POST"])

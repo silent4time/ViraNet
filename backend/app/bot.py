@@ -61,7 +61,7 @@ def notify_receipt(o, photo: bytes, mime: str):
     caption = (f"رسید ارسال شد\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
                f"مبلغ: {fmt(o['amount'])} تومان\nشماره سفارش: {o['id']}\n"
                f"ایمیل: {o.get('customer_email') or '-'}\n\n"
-               f"اگر پیامک واریز با این فاکتور جور شود، خودکار تأیید می‌شود. وگرنه از دکمه‌ها استفاده کنید.")
+               f"اگر پیامک واریز قبلاً با این فاکتور جور شده باشد، با رسیدن این عکس سفارش تکمیل می‌شود. وگرنه از دکمه‌ها استفاده کنید.")
     kb = {"inline_keyboard": [[{"text": "✅ تایید پرداخت", "callback_data": f"ok:{o['id']}"},
                                {"text": "❌ رد", "callback_data": f"no:{o['id']}"}]]}
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(mime, "jpg")
