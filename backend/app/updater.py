@@ -559,28 +559,39 @@ def _plain(text):
     return re.sub(r"\x1b\[[0-9;]*m", "", text or "")
 
 
-def progress():
-    """Coarse stages. The shell script does not report a real percentage."""
+_DONE_MARKS = ("به‌روزرسانی انجام شد", "سرور به‌روز است", "آخرین نسخه است", "update done")
+
+
+def _log_text():
     try:
         text = LOG.read_text(encoding="utf-8", errors="replace")[-4000:]
     except OSError:
         text = ""
-    text = _plain(updateguard.redact(text))
+    return _plain(updateguard.redact(text))
+
+
+def _finished(text=None):
+    return any(mark in (text if text is not None else _log_text()) for mark in _DONE_MARKS)
+
+
+def progress():
+    """Coarse stages. A finished line stays finished even if the log continues."""
+    text = _log_text()
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     last = lines[-1][:180] if lines else ""
-    if not running():
+    if _finished(text):
+        return {"pct": 100, "step": "به‌روزرسانی انجام شد", "line": last}
+    if not _running_raw():
         return {"pct": 0, "step": "", "line": last}
     pct, step = 12, "به‌روزرسانی شروع شد"
     for ln in lines:
-        if "به‌روزرسانی انجام شد" in ln or "آخرین نسخه است" in ln:
-            pct, step = 96, "نسخه جایگزین شد؛ سرویس در حال بالا آمدن است"
-        elif "پکیج" in ln:
+        if "وابستگی‌ها نصب شد" in ln or ("پکیج" in ln and "نصب" in ln):
             pct, step = 78, "وابستگی‌ها نصب شد"
         elif "در حال نصب وابستگی" in ln:
             pct, step = 64, "در حال نصب وابستگی‌ها"
         elif "سورس دریافت شد" in ln or "سورس محلی" in ln:
             pct, step = 52, "سورس دریافت شد؛ در حال نصب وابستگی‌ها"
-        elif ln:
+        elif "درخواست به‌روزرسانی ثبت شد" not in ln and pct < 30:
             pct, step = 30, "در حال دریافت نسخه از گیت‌هاب"
     return {"pct": pct, "step": step, "line": last}
 
@@ -649,10 +660,10 @@ def pull_template():
         _pull_lock.release()
 
 
-def running():
+def _running_raw():
     request = db.DATA_DIR / "update-request"
     try:
-        if request.is_file() and time.time() - request.stat().st_mtime < 120:
+        if request.is_file() and time.time() - request.stat().st_mtime < 180:
             return True
     except OSError:
         pass
@@ -667,6 +678,13 @@ def running():
         return False
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def running():
+    # A finished log must leave the waiting screen, even while the request file is still young.
+    if _finished():
+        return False
+    return _running_raw()
 
 
 def update_shell(cli, log_path):

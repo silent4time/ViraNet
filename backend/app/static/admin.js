@@ -126,8 +126,11 @@
     var lbar = document.querySelector(".updbar > span");
     if (fbar && lbar) {
       var server = parseFloat(fbar.style.width) || 12;
-      var grown = Math.min(90, server + Math.max(0, 90 - (window.__updLeft == null ? 90 : window.__updLeft)) * 0.4);
-      lbar.style.width = Math.max(server, grown) + "%";
+      var elapsed = 90 - (window.__updLeft == null ? 90 : window.__updLeft);
+      var grown = Math.min(95, Math.max(server, 12 + elapsed));
+      lbar.style.width = (server >= 100 ? 100 : grown) + "%";
+      var bar = lbar.parentNode;
+      if (bar) bar.setAttribute("aria-valuenow", String(Math.round(server >= 100 ? 100 : grown)));
     }
     var fline = doc.querySelector(".upd .status");
     var lline = document.querySelector(".upd .status");
@@ -173,15 +176,21 @@
   }
   function softLoad(url, push) {
     var seq = ++navGen;
-    document.documentElement.classList.add("busy");
-    return fetch(url, { credentials: "same-origin", headers: { "Accept": "text/html" } })
+    var silent = !push && !!document.querySelector("[data-update-wait]");
+    if (!silent) document.documentElement.classList.add("busy");
+    return fetch(url, { credentials: "same-origin", cache: "no-store", headers: { "Accept": "text/html" } })
       .then(function (r) {
         if (seq !== navGen) return;
         if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
         return r.text().then(function (html) {
           if (seq !== navGen) return;
           if (document.querySelector("[data-update-wait]")) {
-            if (html.indexOf("data-update-wait") === -1) { location.reload(); return; }
+            if (html.indexOf("data-update-wait") === -1) {
+              if (window.__updTimer) { clearInterval(window.__updTimer); window.__updTimer = null; }
+              window.__updLeft = null;
+              if (swap(html, r.url, true)) history.replaceState({}, "", r.url);
+              return;
+            }
             patchUpdate(html);
             return;
           }
