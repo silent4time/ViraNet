@@ -169,7 +169,7 @@ fetch(){
   if [ -d "$SRC/.git" ]; then
     git -C "$SRC" remote set-url origin "$url"
     git_with_token git -c advice.detachedHead=false -c credential.helper= -C "$SRC" fetch -q --depth 1 origin "$ref" || die "download failed (دریافت ناموفق بود): $ref"
-    git -C "$SRC" reset -q --hard FETCH_HEAD
+    git_with_token git -c credential.helper= -C "$SRC" reset -q --hard FETCH_HEAD || die "download failed (دریافت ناموفق بود): $ref"
   else
     local stage
     stage=$(mktemp -d)
