@@ -653,7 +653,7 @@
           setTimeout(confirmUpdated, 3000);
           return;
         }
-        location.reload();
+        location.replace("/admin/about?done=1");
       })
       .catch(function () {
         if (document.querySelector("[data-update-wait]")) setTimeout(confirmUpdated, 3000);

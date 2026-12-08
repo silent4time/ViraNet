@@ -1,8 +1,12 @@
 {% extends "base.html" %}{% from "_help.html" import h %}{% block c %}
 <header class="mast"><div class="hd"><div><p class="eyebrow">نسخه</p><h1>درباره</h1></div>
-{{ h("نسخهٔ نصب‌شده روی این سرور با آخرین نسخهٔ گیت‌هاب مقایسه می‌شود. توکن گیت‌هاب فقط روی سرور می‌ماند و داخل برنامه نیست. به‌روزرسانی چند دقیقه طول می‌کشد و در پایان سرویس چند ثانیه قطع می‌شود.") }}
+{% if not just_done %}{{ h("نسخهٔ نصب‌شده روی این سرور با آخرین نسخهٔ گیت‌هاب مقایسه می‌شود. توکن گیت‌هاب فقط روی سرور می‌ماند و داخل برنامه نیست. به‌روزرسانی چند دقیقه طول می‌کشد و در پایان سرویس چند ثانیه قطع می‌شود.") }}{% endif %}
 </div></header>
 <section class="card">
+{% if just_done %}
+<p class="status">آپدیت تکمیل شد.</p>
+<p class="status">نسخهٔ به‌روز <b dir="ltr">{{ st.current }}</b></p>
+{% else %}
 <p class="status">نسخه نصب‌شده <b dir="ltr">{{st.current}}</b></p>
 <p class="status">آخرین نسخه در GitHub <b dir="ltr">{{st.latest or '—'}}</b></p>
 <div class="actions"><a class="btn ghost" href="/admin/about?check=1">بررسی دوباره</a></div>
@@ -19,6 +23,7 @@
 {% elif not st.error %}<p class="hint">آخرین نسخه نصب است.</p>{% endif %}
 <p><a href="{{st.url or 'https://github.com/silent4time/ViraNet/releases'}}" target="_blank" rel="noopener">صفحه ریلیزها</a></p>
 {% if notes %}<h2>یادداشت نسخه‌ها</h2><pre class="pre-fa">{{ notes }}</pre>{% endif %}
+{% endif %}
 </section>
 {% if log %}<section class="card"><div class="hd"><h2>گزارش آخرین به‌روزرسانی</h2></div><pre>{{log}}</pre></section>{% endif %}
 {% endblock %}
