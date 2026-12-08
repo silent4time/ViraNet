@@ -161,7 +161,7 @@ html.dark .card.err{background:#3a1820;color:#ffd5da}
   h1{font-size:36px}
 }
 @media(min-width:1100px){
-  .app{display:grid;grid-template-columns:300px minmax(0,1fr)}
+  .app{display:grid;grid-template-columns:372px minmax(0,1fr)}
   .bar{display:none}
   .side{display:flex;flex-direction:column;gap:4px;background:var(--side);color:var(--sideink);min-height:100vh;padding:18px 12px;position:sticky;top:0}
   .side .word{margin:4px 10px 16px}
@@ -267,9 +267,9 @@ button.hlp{width:32px;min-width:32px}
 .card>.status{margin:0 0 12px}
 .card>h2{margin-top:16px}
 .side{padding:0 0 12px;gap:0}
-.sidehead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px;border-bottom:1px solid #ffffff1f;position:sticky;top:0;background:var(--side);z-index:2}
-.sidehead .word{margin:0;font-size:22px}
-.side nav{padding:10px 12px 0}
+.sidehead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px;border-bottom:1px solid #ffffff1f;position:sticky;top:0;background:var(--side);z-index:2;flex-wrap:nowrap;min-width:0}
+.sidehead .word{margin:0;font-size:18px;flex:1;min-width:0}
+.side nav{padding:10px 12px 0;max-width:100%;min-width:0}
 .sideacts{display:flex;align-items:center;gap:6px;flex:none}
 .iconbtn{width:44px;height:44px;min-width:44px;min-height:44px;padding:0;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--gold-2);border:1px solid #ffffff2e;flex:none}
 .bar .iconbtn{color:var(--sideink)}
@@ -290,7 +290,7 @@ table{min-width:760px}
   main{width:100%}
 }
 @media(min-width:1100px){
-  .side{padding:0 0 12px;align-self:start;height:100vh;overflow:auto}
+  .side{padding:0 0 12px;align-self:start;height:100vh;overflow-x:hidden;overflow-y:auto}
   .side .word{margin:0}
   .plans{grid-template-columns:1fr}
   main{width:100%;max-width:none;margin:0}
@@ -319,7 +319,7 @@ body.gate .card.login-card{
   flex:0 0 auto;
 }
 
-.sidehead .word{max-width:none;overflow:visible;text-overflow:clip;display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:18px}
+.sidehead .word{max-width:none;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:8px;white-space:nowrap;font-size:18px}
 .markv{width:32px;height:32px;flex:none;background:url(/static/admin-logo.webp?v=1) center/contain no-repeat;border-radius:8px}
 main:has(#users){width:auto;max-width:none;margin-inline:0}
 #users{width:100%;min-width:1180px}

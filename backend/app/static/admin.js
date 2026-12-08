@@ -150,6 +150,7 @@
     initUsers();
     initStore();
     initManual();
+    armUpdateWait();
     return true;
   }
   function softLoad(url, push) {
@@ -164,8 +165,13 @@
           if (swap(html, r.url, !push) && push) history.pushState({}, "", r.url);
         });
       })
-      .catch(function () { viraToast("صفحه باز نشد"); })
-      .then(function () { if (seq === navGen) document.documentElement.classList.remove("busy"); });
+      .catch(function () {
+        if (!document.querySelector("[data-update-wait]")) viraToast("صفحه باز نشد");
+      })
+      .then(function () {
+        if (seq === navGen) document.documentElement.classList.remove("busy");
+        if (document.querySelector("[data-update-wait]")) armPoll();
+      });
   }
   function hardPath(path) {
     return path === "/admin/login" || path === "/admin/logout";
@@ -595,9 +601,43 @@
   window.addEventListener("resize", function () {
     if (window.matchMedia("(min-width:1100px)").matches) setNav(false);
   });
+  function armUpdateWait() {
+    var box = document.querySelector("[data-update-wait]");
+    if (!box || box.getAttribute("data-armed") === "1") return;
+    box.setAttribute("data-armed", "1");
+    var left = parseInt(box.getAttribute("data-update-wait"), 10) || 90;
+    var count = document.getElementById("upd-count");
+    var step = document.getElementById("upd-step");
+    var ticking = setInterval(function () {
+      if (left > 0) left -= 1;
+      if (count) count.textContent = left.toLocaleString("fa-IR");
+      if (left === 0 && step) step.textContent = "منتظر بالا آمدن سایت";
+    }, 1000);
+    function ping() {
+      fetch("/admin/about", { credentials: "same-origin", cache: "no-store", headers: { "Accept": "text/html" } })
+        .then(function (r) {
+          if (!r.ok) throw new Error("down");
+          return r.text();
+        })
+        .then(function (html) {
+          if (html.indexOf("data-update-wait") === -1) {
+            clearInterval(ticking);
+            location.reload();
+            return;
+          }
+          setTimeout(ping, 3000);
+        })
+        .catch(function () {
+          if (step) step.textContent = "سرویس در حال بالا آمدن است";
+          setTimeout(ping, 3000);
+        });
+    }
+    setTimeout(ping, 3000);
+  }
   window.addEventListener("popstate", function () {
     if (!document.querySelector(".app")) return;
     softLoad(location.pathname + location.search, false);
   });
   armPoll();
+  armUpdateWait();
 })();

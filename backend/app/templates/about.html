@@ -8,10 +8,10 @@
 <div class="actions"><a class="btn ghost" href="/admin/about?check=1">بررسی دوباره</a></div>
 {% if st.error %}<p class="warn">بررسی نسخه ناموفق بود: {{st.error}}</p>{% endif %}
 {% if st.running %}
-<div class="upd">
-<p class="hint">{{ st.step or "به‌روزرسانی در حال اجراست" }}</p>
+<div class="upd" data-update-wait="90">
+<p class="hint" id="upd-step">{{ st.step or "به‌روزرسانی در حال اجراست" }}</p>
 <div class="updbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ st.pct or 12 }}"><span style="width:{{ st.pct or 12 }}%"></span></div>
-<p class="hint">معمولاً یک تا سه دقیقه طول می‌کشد. این صفحه هر دو ثانیه خودش تازه می‌شود و در پایان چند ثانیه قطع می‌شود.</p>
+<p class="hint">تا بالا آمدن دوبارهٔ سایت <b id="upd-count">۹۰</b> ثانیه. بعد از آن این صفحه خودش تازه می‌شود.</p>
 {% if st.line %}<p class="status" dir="ltr">{{ st.line }}</p>{% endif %}
 </div>
 {% elif st.available %}<div class="msg">نسخه {{st.latest}} آماده است.</div>
