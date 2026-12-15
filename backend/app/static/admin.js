@@ -3,6 +3,9 @@
   var csrf = meta ? meta.content : "";
   var pageGen = 0;
   var navGen = 0;
+  var autoGen = 0;
+  var autoCtl = null;
+  var refreshHold = 0;
   var pollT = 0;
   var holdT = 0;
   var hoverT = 0;
@@ -69,7 +72,18 @@
   window.addEventListener("resize", moveTip);
   window.addEventListener("scroll", moveTip, true);
 
+  function releaseHold() {
+    refreshHold = Math.max(0, refreshHold - 1);
+  }
+  function stopAuto() {
+    autoGen += 1;
+    var ctl = autoCtl;
+    autoCtl = null;
+    if (ctl) ctl.abort();
+  }
   function post(url, body) {
+    refreshHold += 1;
+    stopAuto();
     return fetch(url, {
       method: "POST",
       credentials: "same-origin",
@@ -80,6 +94,12 @@
         if (!r.ok || d.ok === false) throw new Error((d && d.error) || "ذخیره نشد");
         return d;
       });
+    }).then(function (d) {
+      releaseHold();
+      return d;
+    }, function (err) {
+      releaseHold();
+      throw err;
     });
   }
   function flip(btn, on) {
@@ -137,78 +157,160 @@
     if (fline && lline) lline.textContent = fline.textContent;
     return true;
   }
+  function selectDirty(el) {
+    var sawDefault = false;
+    var i;
+    for (i = 0; i < el.options.length; i++) {
+      if (!el.options[i].defaultSelected) continue;
+      sawDefault = true;
+      if (el.options[i].selected) return false;
+    }
+    if (!sawDefault) return el.selectedIndex > 0;
+    return true;
+  }
+  function fieldDirty(el) {
+    var type;
+    if (!el || el.disabled || el.readOnly || el.id === "user-size") return false;
+    type = (el.type || "").toLowerCase();
+    if (el.tagName === "INPUT") {
+      if (type === "hidden" || type === "button" || type === "submit" || type === "reset" || type === "file" || type === "image") return false;
+      if (type === "checkbox" || type === "radio") return el.checked !== el.defaultChecked;
+      return el.value !== el.defaultValue;
+    }
+    if (el.tagName === "TEXTAREA") return el.value !== el.defaultValue;
+    if (el.tagName === "SELECT") return selectDirty(el);
+    return false;
+  }
+  function adminBusy() {
+    var active, nodes, i, pageEl, m;
+    if (openAsk || refreshHold > 0 || document.querySelector("form[data-busy='1']")) return true;
+    if (document.querySelector(".cardbox .save-row:not([hidden])")) return true;
+    active = document.activeElement;
+    if (active && active.closest && active.closest("#content input, #content textarea, #content select")) return true;
+    nodes = document.querySelectorAll("#content input, #content textarea, #content select");
+    for (i = 0; i < nodes.length; i++) if (fieldDirty(nodes[i])) return true;
+    if (document.querySelector("#users th[data-dir]")) return true;
+    pageEl = document.getElementById("user-page");
+    if (pageEl) {
+      m = /^\s*(\d+)/.exec(pageEl.textContent || "");
+      if (m && parseInt(m[1], 10) > 1) return true;
+    }
+    return false;
+  }
+  function backgroundBlocked() {
+    return !!document.querySelector("[data-update-wait]") || adminBusy();
+  }
+  function keepPolling() {
+    if (refreshHold > 0 || !document.querySelector("[data-poll]")) return;
+    armPoll();
+  }
   function armPoll() {
     clearTimeout(pollT);
     if (document.querySelector("[data-update-wait]")) return;
     var node = document.querySelector("[data-poll]");
     if (!node) return;
     var wait = Math.max(2, parseInt(node.getAttribute("data-poll"), 10) || 4) * 1000;
-    pollT = setTimeout(function () { softLoad(location.pathname + location.search, false); }, wait);
+    pollT = setTimeout(function () {
+      if (backgroundBlocked()) { keepPolling(); return; }
+      softLoad(location.pathname + location.search, false, true);
+    }, wait);
   }
   var statusT = 0;
   function armStatusRefresh() {
     clearInterval(statusT);
     statusT = setInterval(function () {
-      if (document.hidden || document.querySelector("[data-update-wait]")) return;
-      var active = document.activeElement;
-      if (active && active.closest && active.closest("main input, main textarea, main select, form[data-busy='1']")) return;
-      softLoad(location.pathname + location.search, false);
+      if (document.hidden || backgroundBlocked()) return;
+      softLoad(location.pathname + location.search, false, true);
     }, 5000);
   }
   function swap(html, url, keep) {
     var doc = new DOMParser().parseFromString(html, "text/html");
     var path = new URL(url, location.href).pathname;
+    var wasWaiting, next, cur, freshPills, livePills, i, here;
     if (path === "/admin/login") {
       location.href = url;
       return false;
     }
-    var next = doc.querySelector("#content");
-    var cur = document.getElementById("content");
+    next = doc.querySelector("#content");
+    cur = document.getElementById("content");
     if (!doc.querySelector(".app") || !next || !cur) return false;
+    wasWaiting = !!document.querySelector("[data-poll]");
     pageGen += 1;
     closeTip();
     cur.innerHTML = next.innerHTML;
-    var freshPills = doc.querySelectorAll(".pill.sess");
-    var livePills = document.querySelectorAll(".pill.sess");
-    for (var i = 0; i < livePills.length && i < freshPills.length; i++) {
+    freshPills = doc.querySelectorAll(".pill.sess");
+    livePills = document.querySelectorAll(".pill.sess");
+    for (i = 0; i < livePills.length && i < freshPills.length; i++) {
       livePills[i].className = freshPills[i].className;
       livePills[i].textContent = freshPills[i].textContent;
     }
     if (doc.title) document.title = doc.title;
     markNav(url);
-    setNav(false);
     armPoll();
     if (!keep) window.scrollTo(0, 0);
+    else if (wasWaiting && !document.querySelector("[data-poll]")) {
+      here = document.getElementById("manual-sale");
+      if (here && here.scrollIntoView) here.scrollIntoView();
+    }
     initUsers();
     initStore();
     initManual();
     armUpdateWait();
     return true;
   }
-  function softLoad(url, push) {
-    var seq = ++navGen;
-    var silent = !push && !!document.querySelector("[data-update-wait]");
+  function softLoad(url, push, auto) {
+    var ctl = null;
+    var seq;
+    var myAuto = 0;
+    var applied = false;
+    var silent;
+    if (auto && (autoCtl || backgroundBlocked())) {
+      if (backgroundBlocked()) keepPolling();
+      return Promise.resolve();
+    }
+    if (auto) {
+      myAuto = autoGen += 1;
+      seq = navGen;
+      ctl = new AbortController();
+      autoCtl = ctl;
+    } else {
+      stopAuto();
+      seq = navGen += 1;
+    }
+    silent = !!auto || (!push && !!document.querySelector("[data-update-wait]"));
     if (!silent) document.documentElement.classList.add("busy");
-    return fetch(url, { credentials: "same-origin", cache: "no-store", headers: { "Accept": "text/html" } })
-      .then(function (r) {
-        if (seq !== navGen) return;
-        if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
-        return r.text().then(function (html) {
-          if (seq !== navGen) return;
-          if (document.querySelector("[data-update-wait]")) return;
-          if (swap(html, r.url, !push) && push) history.pushState({}, "", r.url);
-        });
-      })
-      .catch(function () {
-        if (document.querySelector("[data-update-wait]")) {
-          var step = document.getElementById("upd-step");
-          if (step) step.textContent = "سرویس در حال بالا آمدن است";
-        } else viraToast("صفحه باز نشد");
-      })
-      .then(function () {
-        if (seq === navGen) document.documentElement.classList.remove("busy");
-        if (document.querySelector("[data-update-wait]")) armPoll();
+    return fetch(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Accept": "text/html" },
+      signal: ctl ? ctl.signal : undefined
+    }).then(function (r) {
+      if (auto) {
+        if (myAuto !== autoGen || seq !== navGen || backgroundBlocked()) return;
+      } else if (seq !== navGen) return;
+      if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
+      return r.text().then(function (html) {
+        if (auto) {
+          if (myAuto !== autoGen || seq !== navGen || backgroundBlocked()) return;
+        } else if (seq !== navGen) return;
+        if (document.querySelector("[data-update-wait]")) return;
+        if (!auto) navGen += 1;
+        applied = !!swap(html, r.url, !push);
+        if (applied && push) history.pushState({}, "", r.url);
       });
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      if (seq !== navGen && !(auto && myAuto === autoGen)) return;
+      if (document.querySelector("[data-update-wait]")) {
+        var step = document.getElementById("upd-step");
+        if (step) step.textContent = "سرویس در حال بالا آمدن است";
+      } else if (!auto) viraToast("صفحه باز نشد");
+    }).then(function () {
+      if (ctl && autoCtl === ctl) autoCtl = null;
+      if (!silent && refreshHold === 0 && (applied || seq === navGen)) document.documentElement.classList.remove("busy");
+      if (!applied && auto) keepPolling();
+      if (document.querySelector("[data-update-wait]")) armPoll();
+    });
   }
   function hardPath(path) {
     return path === "/admin/login" || path === "/admin/logout";
@@ -588,6 +690,9 @@
     if (ask && !window.confirm(ask)) { ev.preventDefault(); return; }
     if (form.dataset.busy === "1") { ev.preventDefault(); return; }
     ev.preventDefault();
+    refreshHold += 1;
+    stopAuto();
+    navGen += 1;
     var actionUrl = form.getAttribute("action") || location.pathname;
     var action = new URL(actionUrl, location.href);
     var manualSale = action.pathname === "/admin/manual";
@@ -618,11 +723,13 @@
         return;
       }
       return r.text().then(function (html) {
+        navGen += 1;
         if (swap(html, r.url)) history.pushState({}, "", r.url);
         else viraToast("انجام نشد");
       });
     }).catch(function () { viraToast("ارسال نشد"); })
       .then(function () {
+        releaseHold();
         document.documentElement.classList.remove("busy");
         if (!form.isConnected || form.querySelector("[data-poll]")) return;
         form.dataset.busy = "";
