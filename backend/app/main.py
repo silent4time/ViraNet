@@ -1,4 +1,4 @@
-import hashlib, hmac, json, logging, os, secrets, time, re, pathlib, threading
+import contextvars, hashlib, hmac, json, logging, os, secrets, time, re, pathlib, threading
 from urllib.parse import quote, urlparse, urlunparse
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, JSONResponse, PlainTextResponse, Response
@@ -30,8 +30,23 @@ def _same(a, b):
     b = b or ""
     return len(a) == len(b) and hmac.compare_digest(a, b)
 
+# Sale revision captured before a page loads its rows. render() uses this so a
+# sale that lands while the page is being built is not stamped as already shown.
+_page_sale_rev = contextvars.ContextVar("page_sale_rev", default=None)
+
 class Guard(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
+        snap = None
+        if (request.method == "GET" and request.url.path.startswith("/admin")
+                and request.session.get("admin") is True):
+            snap = _page_sale_rev.set(_sale_rev())
+        try:
+            return await self._dispatch(request, call_next)
+        finally:
+            if snap is not None:
+                _page_sale_rev.reset(snap)
+
+    async def _dispatch(self, request, call_next):
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/admin"):
             expect = request.session.get("csrf") or ""
             got = request.headers.get("x-csrf-token") or ""
@@ -1175,10 +1190,13 @@ def render(req, name, **kw):
     # value was not shown on these pages. /admin/about checks on purpose.
     # The session pill is only on signed pages. Login must not wait on the gateway.
     panel = _panel_view() if admin_ok(req) else {"session": "", "fa": "", "cls": ""}
+    shown = _page_sale_rev.get()
+    if shown is None:
+        shown = _sale_rev() if admin_ok(req) else ""
     return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"),
                                           "csrf": ensure_csrf(req), "banks": IRAN_BANKS,
                                           "panel_fa": panel["fa"], "panel_cls": panel["cls"],
-                                          "sale_rev": _sale_rev() if admin_ok(req) else "", **kw})
+                                          "sale_rev": shown, **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -1584,10 +1602,26 @@ def _note_manual_finished(op_id, result):
         key = str(int(op_id))
     except (TypeError, ValueError):
         return
-    if str(db.get("manual_sale_done") or "") == key:
+    seen = db.get("manual_sale_done") or []
+    if isinstance(seen, str):
+        seen = [seen] if seen else []
+    if not isinstance(seen, list):
+        seen = []
+    seen = [str(item) for item in seen]
+    if key in seen:
         return
-    db.put("manual_sale_done", key)
+    seen.append(key)
+    db.put("manual_sale_done", seen[-200:])
     db.put("manual_sale_n", int(db.get("manual_sale_n") or 0) + 1)
+    # This page shows the finished operation, so its marker may include this one
+    # step. Leave the order part as it was when the page started loading.
+    current = _page_sale_rev.get()
+    if isinstance(current, str) and current.count(":") == 2:
+        head, _, tail = current.rpartition(":")
+        try:
+            _page_sale_rev.set(head + ":" + str(int(tail) + 1))
+        except ValueError:
+            pass
 
 def _sale_rev():
     """Local marker for the newest shop order or manual sale. No gateway call."""

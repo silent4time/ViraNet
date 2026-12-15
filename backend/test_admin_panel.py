@@ -124,6 +124,18 @@ class AdminPanelTests(unittest.TestCase):
             self.assertNotEqual(after_manual, after_order)
             main._note_manual_finished(7, {"ok": True, "status": "success", "op_id": 7})
             self.assertEqual(self.c.get("/admin/api/sale-rev").json()["rev"], after_manual)
+            main._note_manual_finished(8, {"ok": True, "status": "success", "op_id": 8})
+            after_later = self.c.get("/admin/api/sale-rev").json()["rev"]
+            self.assertNotEqual(after_later, after_manual)
+            main._note_manual_finished(7, {"ok": True, "status": "success", "op_id": 7})
+            self.assertEqual(self.c.get("/admin/api/sale-rev").json()["rev"], after_later)
+            token = main._page_sale_rev.set(after_later)
+            try:
+                orders.create("renew", plan["id"], "buyer", "654321", "4321")
+                self.assertEqual(main._page_sale_rev.get(), after_later)
+                self.assertNotEqual(main._sale_rev(), after_later)
+            finally:
+                main._page_sale_rev.reset(token)
 
     def test_pending_manual_sale_waits_to_move_the_marker(self):
         login(self.c, "panel", "secret12345")
