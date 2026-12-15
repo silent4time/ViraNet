@@ -221,7 +221,36 @@
     statusT = setInterval(function () {
       if (document.hidden || backgroundBlocked()) return;
       softLoad(location.pathname + location.search, false, true);
-    }, 5000);
+    }, 60000);
+  }
+  var saleRev = "";
+  var saleWatchT = 0;
+  function checkSale() {
+    if (document.hidden || !document.querySelector(".app")) return;
+    fetch("/admin/api/sale-rev", {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Accept": "application/json" }
+    }).then(function (r) {
+      if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
+      var ct = r.headers.get("content-type") || "";
+      if (ct.indexOf("json") < 0) return;
+      return r.json();
+    }).then(function (d) {
+      if (!d || typeof d.rev !== "string") return;
+      if (!saleRev) { saleRev = d.rev; return; }
+      if (d.rev === saleRev) return;
+      if (document.hidden || backgroundBlocked() || autoCtl) return;
+      saleRev = d.rev;
+      softLoad(location.pathname + location.search, false, true);
+    }).catch(function () {});
+  }
+  function armSaleWatch() {
+    clearInterval(saleWatchT);
+    saleWatchT = setInterval(checkSale, 3000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) checkSale();
+    });
   }
   function swap(html, url, keep) {
     var doc = new DOMParser().parseFromString(html, "text/html");
@@ -787,5 +816,6 @@
   });
   armPoll();
   armStatusRefresh();
+  armSaleWatch();
   armUpdateWait();
 })();
