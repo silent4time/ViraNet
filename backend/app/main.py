@@ -1177,7 +1177,8 @@ def render(req, name, **kw):
     panel = _panel_view() if admin_ok(req) else {"session": "", "fa": "", "cls": ""}
     return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"),
                                           "csrf": ensure_csrf(req), "banks": IRAN_BANKS,
-                                          "panel_fa": panel["fa"], "panel_cls": panel["cls"], **kw})
+                                          "panel_fa": panel["fa"], "panel_cls": panel["cls"],
+                                          "sale_rev": _sale_rev() if admin_ok(req) else "", **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -1568,8 +1569,24 @@ def _commit_shop(shop):
 def _api_fail(msg, code=400):
     return JSONResponse({"ok": False, "error": msg}, status_code=code)
 
-def _note_manual_sale():
-    """Manual create/renew does not write an orders row. Remember it locally."""
+def _note_manual_finished(op_id, result):
+    """Remember a manual create/renew once, when it is no longer pending.
+
+    Accepting the operation is not enough: other admin pages must not reload
+    until the result exists. A later read of the same finished op does not bump again.
+    """
+    if not isinstance(result, dict):
+        return
+    status = str(result.get("status") or "")
+    if not status or status == "pending":
+        return
+    try:
+        key = str(int(op_id))
+    except (TypeError, ValueError):
+        return
+    if str(db.get("manual_sale_done") or "") == key:
+        return
+    db.put("manual_sale_done", key)
     db.put("manual_sale_n", int(db.get("manual_sale_n") or 0) + 1)
 
 def _sale_rev():
@@ -2007,6 +2024,7 @@ def manual_page(req: Request):
             result = {"ok": False, "code": "panel_unreachable", "error": "درگاه پاسخ نداد."}
         if not isinstance(result, dict):
             result = {"ok": False, "code": "panel_unreachable"}
+        _note_manual_finished(op, result)
     sale = str(req.query_params.get("sale") or "")
     if sale not in ("create", "renew"):
         sale = ""
@@ -2045,7 +2063,6 @@ async def manual_post(req: Request):
     except Exception:
         return redir("/admin/manual", "درگاه پاسخ نداد.")
     if isinstance(body, dict) and str(body.get("op_id") or "").isdigit():
-        _note_manual_sale()
         return RedirectResponse("/admin/manual?op=" + str(int(body["op_id"])) + "&sale=" + quote(action), 303)
     return redir("/admin/manual", _manual_text(body) or "انجام نشد.")
 

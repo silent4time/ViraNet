@@ -225,23 +225,26 @@
   }
   var saleRev = "";
   var saleWatchT = 0;
+  function shownSaleRev() {
+    var el = document.getElementById("sale-rev");
+    return el ? (el.getAttribute("data-rev") || "") : "";
+  }
   function checkSale() {
-    if (document.hidden || !document.querySelector(".app")) return;
+    if (document.hidden || !document.querySelector(".app") || backgroundBlocked()) return;
     fetch("/admin/api/sale-rev", {
       credentials: "same-origin",
       cache: "no-store",
       headers: { "Accept": "application/json" }
     }).then(function (r) {
+      if (document.hidden || backgroundBlocked()) return;
       if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
       var ct = r.headers.get("content-type") || "";
       if (ct.indexOf("json") < 0) return;
       return r.json();
     }).then(function (d) {
       if (!d || typeof d.rev !== "string") return;
-      if (!saleRev) { saleRev = d.rev; return; }
       if (d.rev === saleRev) return;
       if (document.hidden || backgroundBlocked() || autoCtl) return;
-      saleRev = d.rev;
       softLoad(location.pathname + location.search, false, true);
     }).catch(function () {});
   }
@@ -285,6 +288,7 @@
     initStore();
     initManual();
     armUpdateWait();
+    saleRev = shownSaleRev();
     return true;
   }
   function softLoad(url, push, auto) {
@@ -317,7 +321,10 @@
       if (auto) {
         if (myAuto !== autoGen || seq !== navGen || backgroundBlocked()) return;
       } else if (seq !== navGen) return;
-      if (new URL(r.url, location.href).pathname === "/admin/login") { location.href = r.url; return; }
+      if (new URL(r.url, location.href).pathname === "/admin/login") {
+        if (!(auto && backgroundBlocked())) location.href = r.url;
+        return;
+      }
       return r.text().then(function (html) {
         if (auto) {
           if (myAuto !== autoGen || seq !== navGen || backgroundBlocked()) return;
@@ -814,6 +821,7 @@
     if (!document.querySelector(".app")) return;
     softLoad(location.pathname + location.search, false);
   });
+  saleRev = shownSaleRev();
   armPoll();
   armStatusRefresh();
   armSaleWatch();

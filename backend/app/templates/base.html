@@ -70,9 +70,9 @@
 <div class="sideacts">{{ theme_btn() }}{{ out_btn() }}</div>
 </header>
 {% endif %}
-<main id="content" tabindex="-1">{% if msg %}<div class="msg {{ 'err' if ('نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg or 'نداد' in msg or 'بنویسید' in msg or 'نادرست' in msg or 'نپذیرفت' in msg) else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}
+<main id="content" tabindex="-1"><span id="sale-rev" hidden data-rev="{{ sale_rev }}"></span>{% if msg %}<div class="msg {{ 'err' if ('نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg or 'نداد' in msg or 'بنویسید' in msg or 'نادرست' in msg or 'نپذیرفت' in msg) else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}
 <footer class="copy"><p><span dir="ltr">© 2026 Viranet</span> — تمامی حقوق محفوظ است</p></footer></main>
 {% if signed %}</div>{% endif %}
 <div class="toast" id="toast" role="status"></div>
-<script src="/static/admin.js?v=24" defer></script>
+<script src="/static/admin.js?v=25" defer></script>
 </body></html>

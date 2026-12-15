@@ -112,9 +112,43 @@ class AdminPanelTests(unittest.TestCase):
             orders.create("new", plan["id"], "", "123456", "1234")
             after_order = self.c.get("/admin/api/sale-rev").json()["rev"]
             self.assertNotEqual(after_order, before)
-            main._note_manual_sale()
+            desk = self.c.get("/admin")
+            self.assertIn('id="sale-rev"', desk.text)
+            self.assertIn('data-rev="%s"' % after_order, desk.text)
+            main._note_manual_finished(7, {"ok": False, "status": "pending", "op_id": 7})
+            self.assertEqual(self.c.get("/admin/api/sale-rev").json()["rev"], after_order)
+            main._note_manual_finished(9, {"ok": False, "code": "panel_unreachable"})
+            self.assertEqual(self.c.get("/admin/api/sale-rev").json()["rev"], after_order)
+            main._note_manual_finished(7, {"ok": True, "status": "success", "op_id": 7})
             after_manual = self.c.get("/admin/api/sale-rev").json()["rev"]
             self.assertNotEqual(after_manual, after_order)
+            main._note_manual_finished(7, {"ok": True, "status": "success", "op_id": 7})
+            self.assertEqual(self.c.get("/admin/api/sale-rev").json()["rev"], after_manual)
+
+    def test_pending_manual_sale_waits_to_move_the_marker(self):
+        login(self.c, "panel", "secret12345")
+        page = self.c.get("/admin/manual")
+        marker = 'name="idem" value="'
+        idem = page.text.split(marker, 1)[1].split('"', 1)[0]
+        before = self.c.get("/admin/api/sale-rev").json()["rev"]
+        pending = {"ok": False, "status": "pending", "op_id": 11}
+        with mock.patch.object(gateway, "create", return_value=dict(pending)), \
+             mock.patch.object(gateway, "op", return_value=dict(pending)):
+            posted = self.c.post("/admin/manual", data={
+                "sale": "create", "product_id": "19", "confirm": "yes", "idem": idem,
+            }, headers=headers(self.c), follow_redirects=True)
+        self.assertEqual(posted.status_code, 200)
+        self.assertIn("در حال انجام", posted.text)
+        self.assertEqual(self.c.get("/admin/api/sale-rev").json()["rev"], before)
+        done = {"ok": True, "status": "success", "op_id": 11, "username": "alice"}
+        with mock.patch.object(gateway, "op", return_value=dict(done)):
+            finished = self.c.get("/admin/manual?op=11&sale=create")
+        after = self.c.get("/admin/api/sale-rev").json()["rev"]
+        self.assertNotEqual(after, before)
+        self.assertIn('data-rev="%s"' % after, finished.text)
+        with mock.patch.object(gateway, "op", return_value=dict(done)):
+            self.c.get("/admin/manual?op=11&sale=create")
+        self.assertEqual(self.c.get("/admin/api/sale-rev").json()["rev"], after)
 
 
 if __name__ == "__main__":
