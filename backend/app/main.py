@@ -1602,17 +1602,20 @@ def _note_manual_finished(op_id, result):
         key = str(int(op_id))
     except (TypeError, ValueError):
         return
-    seen = db.get("manual_sale_done") or []
-    if isinstance(seen, str):
-        seen = [seen] if seen else []
-    if not isinstance(seen, list):
-        seen = []
-    seen = [str(item) for item in seen]
-    if key in seen:
-        return
-    seen.append(key)
-    db.put("manual_sale_done", seen[-200:])
-    db.put("manual_sale_n", int(db.get("manual_sale_n") or 0) + 1)
+    # One lock covers the read and both writes. Sync admin routes run on
+    # different threads, and two finished ops must not drop each other's id.
+    with db._lock:
+        seen = db.get("manual_sale_done") or []
+        if isinstance(seen, str):
+            seen = [seen] if seen else []
+        if not isinstance(seen, list):
+            seen = []
+        seen = [str(item) for item in seen]
+        if key in seen:
+            return
+        seen.append(key)
+        db.put("manual_sale_done", seen[-200:])
+        db.put("manual_sale_n", int(db.get("manual_sale_n") or 0) + 1)
     # This page shows the finished operation, so its marker may include this one
     # step. Leave the order part as it was when the page started loading.
     current = _page_sale_rev.get()
