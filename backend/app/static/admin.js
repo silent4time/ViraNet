@@ -221,7 +221,7 @@
     statusT = setInterval(function () {
       if (document.hidden || backgroundBlocked()) return;
       softLoad(location.pathname + location.search, false, true);
-    }, 5000);
+    }, 60000);
   }
   function swap(html, url, keep) {
     var doc = new DOMParser().parseFromString(html, "text/html");
