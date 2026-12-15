@@ -9,7 +9,7 @@ os.environ.setdefault("VIRANET_DATA_DIR", tempfile.mkdtemp(prefix="viranet-admin
 os.environ.setdefault("VIRANET_COOKIE_INSECURE", "1")
 
 from admintest import headers, login, token
-from app import db, main, updater
+from app import db, gateway, main, orders, updater
 
 
 def png(w, h, color=b"\x11\x22\x33"):
@@ -87,6 +87,34 @@ class AdminPanelTests(unittest.TestCase):
         icon = db.DATA_DIR / "app_icon.png"
         self.assertTrue(icon.is_file() and not icon.is_symlink())
         self.assertTrue(icon.read_bytes().startswith(b"\x89PNG"))
+
+    def test_sale_rev_is_local_and_moves_for_an_order_or_manual_sale(self):
+        login(self.c, "panel", "secret12345")
+        quiet = mock.patch.multiple(
+            gateway,
+            health=mock.Mock(side_effect=AssertionError("health")),
+            ops=mock.Mock(side_effect=AssertionError("ops")),
+            create=mock.Mock(side_effect=AssertionError("create")),
+            renew=mock.Mock(side_effect=AssertionError("renew")),
+            place_order=mock.Mock(side_effect=AssertionError("place")),
+            services=mock.Mock(side_effect=AssertionError("services")),
+            balance=mock.Mock(side_effect=AssertionError("balance")),
+        )
+        with quiet:
+            anon = TestClient(main.app).get("/admin/api/sale-rev", follow_redirects=False)
+            self.assertEqual(anon.status_code, 303)
+            self.assertIn("/admin/login", anon.headers.get("location", ""))
+            first = self.c.get("/admin/api/sale-rev")
+            self.assertEqual(first.status_code, 200)
+            before = first.json()["rev"]
+            self.assertIsInstance(before, str)
+            plan = db.q("SELECT id FROM plans WHERE enabled=1", one=True)
+            orders.create("new", plan["id"], "", "123456", "1234")
+            after_order = self.c.get("/admin/api/sale-rev").json()["rev"]
+            self.assertNotEqual(after_order, before)
+            main._note_manual_sale()
+            after_manual = self.c.get("/admin/api/sale-rev").json()["rev"]
+            self.assertNotEqual(after_manual, after_order)
 
 
 if __name__ == "__main__":

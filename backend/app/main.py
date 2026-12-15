@@ -1568,6 +1568,32 @@ def _commit_shop(shop):
 def _api_fail(msg, code=400):
     return JSONResponse({"ok": False, "error": msg}, status_code=code)
 
+def _note_manual_sale():
+    """Manual create/renew does not write an orders row. Remember it locally."""
+    db.put("manual_sale_n", int(db.get("manual_sale_n") or 0) + 1)
+
+def _sale_rev():
+    """Local marker for the newest shop order or manual sale. No gateway call."""
+    row = db.q("SELECT MAX(id) AS id, MAX(updated) AS updated FROM orders", one=True) or {}
+    try:
+        oid = int(row.get("id") or 0)
+    except (TypeError, ValueError):
+        oid = 0
+    try:
+        updated = float(row.get("updated") or 0)
+    except (TypeError, ValueError):
+        updated = 0.0
+    try:
+        manual = int(db.get("manual_sale_n") or 0)
+    except (TypeError, ValueError):
+        manual = 0
+    return "%d:%.6f:%d" % (oid, updated, manual)
+
+@app.get("/admin/api/sale-rev")
+def api_sale_rev(req: Request):
+    need(req)
+    return {"rev": _sale_rev()}
+
 @app.post("/admin/api/sales")
 async def api_sales(req: Request):
     need(req)
@@ -2019,6 +2045,7 @@ async def manual_post(req: Request):
     except Exception:
         return redir("/admin/manual", "درگاه پاسخ نداد.")
     if isinstance(body, dict) and str(body.get("op_id") or "").isdigit():
+        _note_manual_sale()
         return RedirectResponse("/admin/manual?op=" + str(int(body["op_id"])) + "&sale=" + quote(action), 303)
     return redir("/admin/manual", _manual_text(body) or "انجام نشد.")
 
