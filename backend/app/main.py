@@ -340,7 +340,7 @@ class OrderIn(BaseModel):
     client: str = ""     # viranet-android | viranet-windows | viranet-web | viranet-api
 
 # Fixed origin ids. The Android and Windows apps send these constants.
-# A third-party site (Karyounit, …) sends header X-ViraNet-Partner: <token>.
+# A third-party site (carunit, …) sends header X-ViraNet-Partner: <token>.
 # Tokens live in VIRANET_PARTNER_TOKENS or setting partner_tokens as name:token,name2:token2.
 _APP_CLIENTS = {"viranet-android", "viranet-windows", "viranet-web", "viranet-api"}
 
