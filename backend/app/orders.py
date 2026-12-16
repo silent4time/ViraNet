@@ -14,20 +14,21 @@ STATUS_FA = {"pending": "در انتظار تایید پرداخت", "processing
              "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر",
              "expired": "مهلت پرداخت تمام شد"}
 
-def create(kind, plan_id, username, tracking, card_last4, method="card", amount=None):
+def create(kind, plan_id, username, tracking, card_last4, method="card", amount=None, client=""):
     if gateway.orders_ready():
-        return _create_remote(kind, plan_id, username, tracking, card_last4, method or "card", amount)
+        return _create_remote(kind, plan_id, username, tracking, card_last4, method or "card", amount, client)
     p = db.q("SELECT * FROM plans WHERE id=? AND enabled=1", (plan_id,), one=True)
     if not p:
         raise ValueError("پلن نامعتبر است")
     now = time.time()
     oid = db.q("INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
-               "status,created,updated,method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               "status,created,updated,method,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (secrets.token_urlsafe(16), kind, p["id"], p["title"], p["price_toman"], p["product"],
-                username or "", tracking, card_last4 or "", "pending", now, now, method or "card"))
+                username or "", tracking, card_last4 or "", "pending", now, now, method or "card",
+                (client or "")[:40]))
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
 
-def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount):
+def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount, client=""):
     payload = {
         "kind": kind,
         "product_id": str(plan_id),
@@ -35,6 +36,7 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
         "username": username or "",
         "tracking": tracking or "",
         "card_last4": card_last4 or "",
+        "client": (client or "")[:40],
     }
     asked = int(amount) if amount not in (None, "", 0, "0") else 0
     if asked:
@@ -48,11 +50,12 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
         return existing
     now = time.time()
     oid = db.q("INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
-               "status,created,updated,remote_id,method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               "status,created,updated,remote_id,method,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (secrets.token_urlsafe(16), kind, 0, body.get("title") or "",
                 asked or int(body.get("amount_toman") or 0),
                 str(body.get("product_id") or plan_id), username or "", tracking, card_last4 or "",
-                body.get("status") or "pending", now, now, remote_id, method or "card"))
+                body.get("status") or "pending", now, now, remote_id, method or "card",
+                (client or "")[:40]))
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
 
 def refresh(o):
@@ -245,7 +248,8 @@ def public(o):
             "kind": o["kind"], "plan": o["plan_title"], "amount": o["amount"],
             "username": r.get("username") or o["username"], "password": r.get("password"),
             "expire_at_jalali": r.get("expire_at_jalali"),
-            "receipt": bool(o.get("receipt"))}
+            "receipt": bool(o.get("receipt")),
+            "client": o.get("client") or ""}
     if o.get("status") == "pending" and (o.get("method") or "card") == "card" and o.get("amount"):
         out["status_fa"] = "در انتظار واریز"
     if o.get("remote_id"):

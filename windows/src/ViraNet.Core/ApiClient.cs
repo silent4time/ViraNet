@@ -5,6 +5,9 @@ namespace ViraNet;
 
 public sealed class ApiClient : IDisposable
 {
+    /// <summary>Fixed origin sent with every purchase from this Windows build.</summary>
+    public const string PayClient = "viranet-windows";
+
     readonly HttpClient _http;
     readonly Uri _base;
     readonly bool _owns;

@@ -35,6 +35,7 @@ def open_orders_for_virapay():
             "card_last4": str(order.get("card_last4") or ""),
             "kind": str(order.get("kind") or ""),
             "plan": str(order.get("plan_title") or ""),
+            "client": str(order.get("client") or ""),
         })
     return items
 
@@ -231,7 +232,11 @@ def register(app):
         else:
             order_id = _order_for_sms(sms_id)
             word, order_id = _held_word(order_id) if order_id else (result["status"], None)
-        return JSONResponse(viracard.webhook_result(word, order_id))
+        client = ""
+        if order_id:
+            row = db.q("SELECT client FROM orders WHERE id=?", (int(order_id),), one=True) or {}
+            client = str(row.get("client") or "")
+        return JSONResponse(viracard.webhook_result(word, order_id, client))
 
     @app.api_route("/api/viracard/sms-in/{key}", methods=["GET", "POST"])
     async def viracard_sms_in(key: str, request: Request):

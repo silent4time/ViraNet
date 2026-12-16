@@ -337,9 +337,33 @@ class OrderIn(BaseModel):
     password: str = ""   # required for renew (proves ownership)
     method: str = "card"
     amount: int = 0
+    client: str = ""     # viranet-android | viranet-windows | viranet-web | viranet-api
+
+# Fixed origin ids. The Android and Windows apps send these constants.
+# A third-party site (Karyounit, …) sends header X-ViraNet-Partner: <token>.
+# Tokens live in VIRANET_PARTNER_TOKENS or setting partner_tokens as name:token,name2:token2.
+_APP_CLIENTS = {"viranet-android", "viranet-windows", "viranet-web", "viranet-api"}
+
+def resolve_client(raw: str, partner_header: str) -> str:
+    partner = (partner_header or "").strip()
+    configured = os.environ.get("VIRANET_PARTNER_TOKENS") or str(db.get("partner_tokens") or "")
+    if partner:
+        for part in str(configured).split(","):
+            if ":" not in part:
+                continue
+            name, token = part.split(":", 1)
+            name = re.sub(r"[^a-z0-9_-]", "", name.strip().lower())[:24]
+            token = token.strip()
+            if name and token and hmac.compare_digest(token, partner):
+                return "partner-" + name
+        raise HTTPException(401, "توکن سایت شریک نامعتبر است")
+    raw = re.sub(r"[^a-z0-9_-]", "", (raw or "").strip().lower())[:40]
+    if raw in _APP_CLIENTS:
+        return raw
+    return "viranet-api"
 
 @app.post("/api/orders")
-def api_order(b: OrderIn):
+def api_order(b: OrderIn, req: Request):
     # Off unless VIRANET_ORDERS_ENABLED=1. Even then, ViraNet does not call /create or /renew.
     # nvpanel buys only after payment is confirmed.
     if not orders.enabled():
@@ -361,8 +385,9 @@ def api_order(b: OrderIn):
         if not customer_cards():
             raise HTTPException(503, "کارتی برای واریز تنظیم نشده است")
         last4 = pay_last4(amount, b.card_last4)
+        client = resolve_client(b.client, req.headers.get("x-viranet-partner", ""))
         o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), last4,
-                          method, amount or None)
+                          method, amount or None, client)
     except ValueError as e:
         raise HTTPException(400, str(e))
     bot.notify_order(o)
@@ -1030,7 +1055,7 @@ async def shop_checkout(req: Request):
             # Amount is chosen on the server. The browser cannot name a price or touch the wallet.
             plan = by_id[pid]
             amount = int(plan.get("renew_toman") or 0) if kind == "renew" else int(plan.get("price_toman") or 0)
-            row = orders.create(kind, pid, username, "", pay_last4(amount), "card", amount)
+            row = orders.create(kind, pid, username, "", pay_last4(amount), "card", amount, "viranet-web")
             orders.remember_email(row["id"], email)
             row = db.q("SELECT * FROM orders WHERE id=?", (row["id"],), one=True)
             made.append({"id": row["id"], "token": row["token"]})

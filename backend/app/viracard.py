@@ -106,20 +106,25 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
         if when > expires:
             continue
         o_track = str(o.get("tracking") or "").strip()
-        if track and o_track and track != o_track:
-            continue
-        found.append(o)
+        # A typed tracking code often is not the bank reference. It must not
+        # hide the only invoice with this amount (that was the Android mismatch).
+        # It only picks one invoice when several share the amount.
+        found.append((o, bool(track and o_track and track == o_track)))
 
     if dest:
-        exact = [o for o in found if _last4(o.get("card_last4")) == dest]
+        exact = [pair for pair in found if _last4(pair[0].get("card_last4")) == dest]
         # A sender-card last4 must not hide the only invoice with this amount.
         if exact:
             found = exact
 
+    orders_only = [o for o, _hit in found]
     if len(found) == 1:
-        return {"status": "matched", "order": found[0], "orders": found, "reason": ""}
+        return {"status": "matched", "order": orders_only[0], "orders": orders_only, "reason": ""}
     if len(found) > 1:
-        return {"status": "ambiguous", "order": None, "orders": found,
+        hits = [o for o, hit in found if hit]
+        if len(hits) == 1:
+            return {"status": "matched", "order": hits[0], "orders": hits, "reason": ""}
+        return {"status": "ambiguous", "order": None, "orders": orders_only,
                 "reason": "چند سفارش با همین مبلغ باز است."}
     return {"status": "none", "order": None, "orders": [], "reason": ""}
 
@@ -240,8 +245,12 @@ def delete_card(cid: int):
 # Webhook response helpers (aligned with test7)
 # ---------------------------------------------------------------------------
 
-def webhook_result(status: str, order_id: int | None = None) -> dict:
-    """Map internal status to ViraPay-compatible response."""
+def webhook_result(status: str, order_id: int | None = None, client: str = "") -> dict:
+    """Map internal status to ViraPay-compatible response.
+
+    `client` is the origin that opened the invoice (viranet-android, viranet-windows,
+    viranet-web, or partner-<name>) so the confirmation can be sent back there.
+    """
     mapping = {
         "matched": "paid",
         "review": "review",
@@ -249,9 +258,12 @@ def webhook_result(status: str, order_id: int | None = None) -> dict:
         "none": "waiting",
         "busy": "busy",
     }
-    return {
+    out = {
         "ok": True,
         "event": "payment",
         "result": mapping.get(status, "waiting"),
         "order_id": order_id,
     }
+    if client:
+        out["client"] = client
+    return out

@@ -125,6 +125,8 @@ def migrate():
         q("ALTER TABLE orders ADD COLUMN completed_at REAL")
     if "receipt" not in ocols:
         q("ALTER TABLE orders ADD COLUMN receipt INTEGER DEFAULT 0")
+    if "client" not in ocols:
+        q("ALTER TABLE orders ADD COLUMN client TEXT")
 
 def init():
     with _lock:
