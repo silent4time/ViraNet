@@ -43,7 +43,13 @@ jobs:
         working-directory: android
         env:
           BACKEND: ${{ vars.VIRANET_BACKEND_URL || 'https://example.invalid' }}
-        run: ./gradlew :main:assembleSkeletonOvpn23Release -PviranetUnsigned "-PviranetBackendUrl=$BACKEND" --no-daemon
+        run: |
+          set -o pipefail
+          if ! ./gradlew :main:assembleSkeletonOvpn23Release -PviranetUnsigned "-PviranetBackendUrl=$BACKEND" --no-daemon 2>&1 | tee build.log; then
+            msg=$( (grep -E '^e: |error:|CMake Error' build.log | head -15; grep -A15 'What went wrong' build.log | head -30) | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Gradle::$msg"
+            exit 1
+          fi
       - run: cp "$(find android/main/build/outputs/apk -name '*.apk' | grep -E 'universal|release' | head -1)" viranet-test-unsigned.apk
       - uses: actions/upload-artifact@v4
         with:
