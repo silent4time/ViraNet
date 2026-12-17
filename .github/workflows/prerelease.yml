@@ -1,0 +1,69 @@
+name: Pre-release
+
+on:
+  push:
+    tags: ["v*-rc*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet test windows/ViraNet.sln -c Release --nologo
+      - run: dotnet publish windows/src/ViraNet.App/ViraNet.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o windows/artifacts/publish
+      - shell: pwsh
+        run: |
+          ./windows/scripts/fetch-vpn-bins.ps1 -Dest windows/artifacts/publish/vpn
+          ./windows/scripts/stage-config.ps1 -Dest windows/artifacts/publish
+          Compress-Archive -Path windows/artifacts/publish/* -DestinationPath viranet-windows-test.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: viranet-windows-test.zip
+          retention-days: 3
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: sudo apt-get update && sudo apt-get install -y swig
+      - name: Build unsigned template APK
+        working-directory: android
+        env:
+          BACKEND: ${{ vars.VIRANET_BACKEND_URL || 'https://example.invalid' }}
+        run: ./gradlew :main:assembleSkeletonOvpn23Release -PviranetUnsigned "-PviranetBackendUrl=$BACKEND" --no-daemon
+      - run: cp "$(find android/main/build/outputs/apk -name '*.apk' | grep -E 'universal|release' | head -1)" viranet-test-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: viranet-test-unsigned.apk
+          retention-days: 3
+
+  release:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha256sum viranet-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" viranet-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "$GITHUB_REF_NAME (test)" \
+            --notes "Test build. The APK is unsigned: fill and sign it with tools/apk-builder.html and your viranet-key.json. The Windows zip has a template config."

@@ -40,7 +40,7 @@ jobs:
         run: |
           set -e
           # Each module sets its own data directory at import, so they must not share a process.
-          for f in test_admin_panel.py test_login.py test_orders_remote.py test_shop.py test_update_security.py; do
+          for f in test_admin_panel.py test_login.py test_orders_remote.py test_panel_mirror.py test_shop.py test_update_security.py; do
             python -m unittest "$f"
           done
 
