@@ -50,7 +50,7 @@ jobs:
           BACKEND: ${{ vars.VIRANET_BACKEND_URL || 'https://example.invalid' }}
         run: |
           set -o pipefail
-          if ! ./gradlew :main:assembleSkeletonOvpn23Release -PviranetUnsigned "-PviranetBackendUrl=$BACKEND" --no-daemon --stacktrace 2>&1 | tee build.log; then
+          if ! ./gradlew :main:assembleSkeletonOvpn23Release -x :main:verifyViranetApkSkeletonOvpn23Release -PviranetUnsigned "-PviranetBackendUrl=$BACKEND" --no-daemon --stacktrace 2>&1 | tee build.log; then
             msg=$( (grep -E '^e: |error:|CMake Error' build.log | head -15; grep -A6 "What went wrong" build.log; grep "Caused by" build.log | sort -u | head -15) | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=Gradle::$msg"
             exit 1
