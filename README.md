@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.8.14-2563EB">
+  <img alt="version" src="https://img.shields.io/badge/version-0.8.17-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-0.7.0-3DDC84">
 </p>
 

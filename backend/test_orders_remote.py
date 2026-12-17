@@ -15,7 +15,7 @@ os.environ["NV_GATEWAY_TOKEN"] = "login-readonly-token"
 os.environ["NV_GATEWAY_ORDERS_TOKEN"] = "orders-token-value"
 
 from fastapi.testclient import TestClient
-from app import bot, db, gateway, main, orders
+from app import bot, db, gateway, main, orders, viracard
 
 bot.start = lambda: None
 LOGIN = os.environ["NV_GATEWAY_TOKEN"]
@@ -25,6 +25,9 @@ ORDERS = os.environ["NV_GATEWAY_ORDERS_TOKEN"]
 class RemoteOrderTests(unittest.TestCase):
     def setUp(self):
         self.c = TestClient(main.app)
+        # Buyers pay only ViraCard cards; the gateway card list is not shown.
+        if not viracard.list_cards():
+            viracard.save_card("6037990011112222", "نمونه", "ملی")
         self.create = mock.patch.object(gateway, "create", side_effect=AssertionError("create")).start()
         self.renew = mock.patch.object(gateway, "renew", side_effect=AssertionError("renew")).start()
         self.addCleanup(mock.patch.stopall)
@@ -55,7 +58,10 @@ class RemoteOrderTests(unittest.TestCase):
             "ok": True, "id": "ord-1", "created": True, "status": "pending",
             "title": "یک ماهه", "amount_toman": 200000, "product_id": "19",
         }
-        with mock.patch.object(gateway, "place_order", return_value=placed) as place:
+        catalog = {"ok": True, "offers": [{"product_id": "19", "sell_toman": 200000, "renew_toman": 180000}]}
+        # The server takes the price from the catalog, not from the request.
+        with mock.patch.object(gateway, "catalog", return_value=catalog), \
+                mock.patch.object(gateway, "place_order", return_value=placed) as place:
             made = self.c.post("/api/orders", json={
                 "kind": "new", "plan_id": 19, "tracking": "AB۱۲", "card_last4": "2222",
                 "method": "card", "amount": 200000,
