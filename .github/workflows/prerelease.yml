@@ -39,6 +39,11 @@ jobs:
           distribution: temurin
           java-version: "21"
       - run: sudo apt-get update && sudo apt-get install -y swig
+      - name: Accept SDK licences and install the NDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;30.0.14904198"
       - name: Build unsigned template APK
         working-directory: android
         env:
