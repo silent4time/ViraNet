@@ -659,7 +659,7 @@
         item.appendChild(note);
       }
       if (order.status === "pending" || order.status === "review" || order.status === "processing") {
-        var shot = el("<div class='receipt'><p class='muted'></p><span class='filelabel'>ارسال عکس رسید (اختیاری)</span><div class='filebox'><span class='filehint'>فایلی انتخاب نشده</span><button type='button' class='pick'>انتخاب فایل</button><input type='file' accept='image/jpeg,image/png,image/webp'></div><button type='button' class='ghost'>ارسال رسید</button></div>");
+        var shot = el("<div class='receipt'><p class='muted'></p><span class='filelabel'>ارسال عکس رسید (اختیاری)</span><div class='filebox'><span class='filehint'>فایلی انتخاب نشده</span><button type='button' class='pick'>انتخاب فایل</button><input type='file' accept='image/jpeg,image/png,image/webp'></div><button type='button' class='pri'>ارسال رسید</button></div>");
         shot.querySelector("p").textContent = order.receipt
           ? "رسید ارسال شد."
           : "تأیید واریز خودکار انجام می‌شود.";
