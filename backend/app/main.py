@@ -9,7 +9,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login, ovpnutil, profiles, viracard_routes
+from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login, ovpnutil, profiles, viracard_routes, coupons
 
 HERE = pathlib.Path(__file__).resolve().parent
 log = logging.getLogger("viranet")
@@ -338,6 +338,7 @@ class OrderIn(BaseModel):
     method: str = "card"
     amount: int = 0
     client: str = ""     # viranet-android | viranet-windows | viranet-web | viranet-api
+    coupon_code: str = ""
 
 # Fixed origin ids. The Android and Windows apps send these constants.
 # A third-party site (carunit, …) sends header X-ViraNet-Partner: <token>.
@@ -362,6 +363,22 @@ def resolve_client(raw: str, partner_header: str) -> str:
         return raw
     return "viranet-api"
 
+class CouponPreviewIn(BaseModel):
+    code: str
+    plan_id: int = 0
+    kind: str = "new"
+    amount: int = 0
+
+@app.post("/api/coupon/preview")
+def api_coupon_preview(b: CouponPreviewIn):
+    base = int(b.amount or 0)
+    if base <= 0 and b.plan_id:
+        cat = public_catalog()
+        plan = next((p for p in cat["plans"] if int(p.get("id") or 0) == int(b.plan_id)), None)
+        if plan:
+            base = int(plan.get("renew_toman") or 0) if b.kind == "renew" else int(plan.get("price_toman") or 0)
+    return coupons.evaluate(b.code, base, plan_id=b.plan_id, order_kind=b.kind)
+
 @app.post("/api/orders")
 def api_order(b: OrderIn, req: Request):
     # Off unless VIRANET_ORDERS_ENABLED=1. Even then, ViraNet does not call /create or /renew.
@@ -382,12 +399,14 @@ def api_order(b: OrderIn, req: Request):
         amount = 0
         if plan:
             amount = int(plan.get("renew_toman") or 0) if b.kind == "renew" else int(plan.get("price_toman") or 0)
+        elif b.amount:
+            amount = int(b.amount)
         if not customer_cards():
             raise HTTPException(503, "کارتی برای واریز تنظیم نشده است")
         last4 = pay_last4(amount, b.card_last4)
         client = resolve_client(b.client, req.headers.get("x-viranet-partner", ""))
         o = orders.create(b.kind, b.plan_id, b.username.strip(), b.tracking.strip(), last4,
-                          method, amount or None, client)
+                          method, amount or None, client, coupon_code=b.coupon_code.strip())
     except ValueError as e:
         raise HTTPException(400, str(e))
     bot.notify_order(o)
@@ -1049,13 +1068,14 @@ async def shop_checkout(req: Request):
     email = str((body or {}).get("email") or "").strip().lower()
     if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}", email) or len(email) > 254:
         return JSONResponse({"ok": False, "error": "ایمیل معتبر وارد کنید."}, status_code=400)
+    coupon_code = str((body or {}).get("coupon_code") or "").strip()
     made = []
     try:
         for kind, pid, username in units:
             # Amount is chosen on the server. The browser cannot name a price or touch the wallet.
             plan = by_id[pid]
             amount = int(plan.get("renew_toman") or 0) if kind == "renew" else int(plan.get("price_toman") or 0)
-            row = orders.create(kind, pid, username, "", pay_last4(amount), "card", amount, "viranet-web")
+            row = orders.create(kind, pid, username, "", pay_last4(amount), "card", amount, "viranet-web", coupon_code=coupon_code)
             orders.remember_email(row["id"], email)
             row = db.q("SELECT * FROM orders WHERE id=?", (row["id"],), one=True)
             made.append({"id": row["id"], "token": row["token"]})
@@ -1215,13 +1235,14 @@ def render(req, name, **kw):
     # value was not shown on these pages. /admin/about checks on purpose.
     # The session pill is only on signed pages. Login must not wait on the gateway.
     panel = _panel_view() if admin_ok(req) else {"session": "", "fa": "", "cls": ""}
+    wallet = _balance_snapshot() if admin_ok(req) else None
     shown = _page_sale_rev.get()
     if shown is None:
         shown = _sale_rev() if admin_ok(req) else ""
     return T.TemplateResponse(req, name, {"s": view_settings(), "msg": req.query_params.get("msg"),
                                           "csrf": ensure_csrf(req), "banks": IRAN_BANKS,
                                           "panel_fa": panel["fa"], "panel_cls": panel["cls"],
-                                          "sale_rev": shown, **kw})
+                                          "wallet": wallet, "sale_rev": shown, **kw})
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_page(req: Request):
@@ -1294,6 +1315,10 @@ def dash(req: Request):
 
 _shop_cache = {"t": 0.0, "shop": None, "err": None}
 _panel_cache = {"t": 0.0, "view": None}
+_balance_cache = {"t": 0.0, "ok": False, "balance_toman": None, "updated_at": None,
+                  "low": False, "error": "", "stale": False}
+_BALANCE_TTL = 30
+_FA_NUM = str.maketrans("0123456789,", "۰۱۲۳۴۵۶۷۸۹٬")
 _SESSION_FA = {
     "ok": "نشست فعال",
     "logged_out": "نشست خارج‌شده",
@@ -1326,10 +1351,139 @@ def _panel_view():
                 else:
                     cls = "mid"
                 view = {"session": sess, "fa": _SESSION_FA.get(sess, "نشست نامعلوم"), "cls": cls}
+                if not _balance_cache["t"] and body.get("balance_toman") is not None:
+                    try:
+                        _balance_cache.update(t=now, ok=True, balance_toman=int(body["balance_toman"]),
+                                              updated_at=None, low=False, error="", stale=False)
+                    except (TypeError, ValueError):
+                        pass
     except Exception:
         pass
     _panel_cache.update(t=now, view=view)
     return view
+
+def _toman_fa(n):
+    if n is None:
+        return "—"
+    try:
+        return f"{int(n):,}".translate(_FA_NUM)
+    except (TypeError, ValueError):
+        return "—"
+
+def _clock_fa(ts):
+    if not ts:
+        return ""
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        wall = datetime.fromtimestamp(float(ts), ZoneInfo("Asia/Tehran"))
+        return wall.strftime("%H:%M").translate(_FA_NUM)
+    except (TypeError, ValueError, OSError):
+        return ""
+
+def _balance_payload():
+    return {
+        "ok": _balance_cache["balance_toman"] is not None or not _balance_cache["error"],
+        "balance_toman": _balance_cache["balance_toman"],
+        "balance_fa": _toman_fa(_balance_cache["balance_toman"]),
+        "unit": "تومان",
+        "updated_at": _balance_cache["updated_at"],
+        "updated_fa": _clock_fa(_balance_cache["updated_at"]),
+        "low": bool(_balance_cache["low"]),
+        "stale": bool(_balance_cache["stale"]),
+        "error": _balance_cache["error"],
+    }
+
+def _invalidate_balance():
+    _balance_cache["t"] = 0.0
+
+def _balance_snapshot(force=False):
+    now = time.monotonic()
+    if not force and _balance_cache["t"] and now - _balance_cache["t"] < _BALANCE_TTL:
+        return _balance_payload()
+    if not gateway.url() or not gateway.token():
+        _balance_cache.update(t=now, ok=False, error="اتصال درگاه تنظیم نشده",
+                              stale=_balance_cache["balance_toman"] is not None)
+        return _balance_payload()
+    try:
+        body = gateway.balance()
+        if isinstance(body, dict) and body.get("ok") and body.get("balance_toman") is not None:
+            amt = int(body["balance_toman"])
+            _balance_cache.update(
+                t=now, ok=True, balance_toman=amt,
+                updated_at=float(body.get("updated_at") or time.time()),
+                low=amt < 200000, error="", stale=False,
+            )
+            return _balance_payload()
+        err = (body.get("error_fa") or body.get("error") or "درگاه پاسخ نداد") if isinstance(body, dict) else "درگاه پاسخ نداد"
+    except Exception:
+        err = "درگاه پاسخ نداد"
+    _balance_cache.update(t=now, ok=False, error=str(err), stale=_balance_cache["balance_toman"] is not None)
+    return _balance_payload()
+
+@app.get("/admin/api/balance")
+def admin_api_balance(req: Request, refresh: int = 0):
+    need(req)
+    return _balance_snapshot(force=bool(refresh))
+
+@app.get("/admin/coupons", response_class=HTMLResponse)
+def admin_coupons_page(req: Request, edit: int = 0):
+    need(req)
+    from . import jalali
+    rows = coupons.list_coupons()
+    for r in rows:
+        exp = float(r.get("expires_at") or 0)
+        r["expires_fa"] = jalali.to_shamsi(exp) if exp > 0 else ""
+    editing = coupons.get_coupon(edit) if edit else None
+    plans = db.q("SELECT id, title FROM plans ORDER BY sort, id")
+    return render(req, "coupons.html", coupons=rows, edit=editing, plans=plans)
+
+@app.post("/admin/coupons/save")
+def admin_coupons_save(
+    req: Request,
+    csrf: str = Form(""),
+    cid: str = Form(""),
+    code: str = Form(...),
+    kind: str = Form("percent"),
+    value: int = Form(...),
+    max_uses: int = Form(0),
+    expire_days: int = Form(0),
+    order_kind: str = Form(""),
+    plan_id: int = Form(0),
+    note: str = Form(""),
+    enabled: str = Form(""),
+):
+    need_csrf(req, csrf)
+    edit_id = int(cid) if str(cid).strip().isdigit() else None
+    exp_at = 0.0
+    if int(expire_days or 0) > 0:
+        exp_at = time.time() + int(expire_days) * 86400
+    elif edit_id:
+        old = coupons.get_coupon(edit_id)
+        if old:
+            exp_at = float(old.get("expires_at") or 0)
+    try:
+        coupons.save_coupon(
+            code=code, kind=kind, value=value, max_uses=max_uses,
+            expires_at=exp_at, plan_id=plan_id, order_kind=order_kind,
+            enabled=1 if enabled else 0, note=note, cid=edit_id,
+        )
+        return redir("/admin/coupons", "کد تخفیف ذخیره شد")
+    except ValueError as e:
+        return redir("/admin/coupons", str(e))
+
+@app.post("/admin/coupons/{cid}/toggle")
+def admin_coupons_toggle(req: Request, cid: int, csrf: str = Form("")):
+    need_csrf(req, csrf)
+    coupons.toggle_coupon(cid)
+    return redir("/admin/coupons", "وضعیت کد تخفیف تغییر کرد")
+
+@app.post("/admin/coupons/{cid}/delete")
+def admin_coupons_delete(req: Request, cid: int, csrf: str = Form("")):
+    need_csrf(req, csrf)
+    coupons.delete_coupon(cid)
+    return redir("/admin/coupons", "کد تخفیف حذف شد")
+
 
 _OP_PARAM_KEYS = ("username", "product_id", "product")
 _OP_RESULT_KEYS = ("username", "order_id", "service_id", "expire_at", "expire_at_jalali", "order_status")

@@ -299,3 +299,14 @@ body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:100%;max-wi
   .sumbox b{font-size:1.15rem}
   .steps span{font-size:.68rem}
 }
+
+.coupon-box{margin:10px 0}
+.coupon-row{display:flex;gap:8px;margin-top:4px}
+.coupon-row input{flex:1}
+.coupon-msg{font-size:13px;margin:6px 0 0}
+.coupon-msg.ok{color:#0f766e}
+.coupon-msg.err{color:#dc2626}
+.total.disc{color:#0f766e}
+.total.final{font-weight:700}
+.disc-summary{font-size:13px;color:#0f766e;margin-bottom:8px}
+.exact-pay-note{background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:10px;padding:8px 12px;font-size:13.5px;font-weight:700;margin:8px 0}

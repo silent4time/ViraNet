@@ -1,5 +1,5 @@
 import json, os, time, secrets
-from . import db, gateway, mailer, mail_template, profiles
+from . import db, gateway, mailer, mail_template, profiles, coupons, viracard
 
 MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
 
@@ -14,21 +14,69 @@ STATUS_FA = {"pending": "در انتظار تایید پرداخت", "processing
              "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر",
              "expired": "مهلت پرداخت تمام شد"}
 
-def create(kind, plan_id, username, tracking, card_last4, method="card", amount=None, client=""):
+def _unique_settings(unique_amount=None, unique_direction=None):
+    if unique_amount is None:
+        raw = db.get("viracard_unique_amount")
+        use_unique = str(raw).strip().lower() in ("1", "true", "yes", "on")
+    else:
+        use_unique = bool(unique_amount)
+    if unique_direction is None:
+        raw_dir = str(db.get("viracard_unique_direction") or "subtract").strip().lower()
+    else:
+        raw_dir = str(unique_direction).strip().lower()
+    direction = "add" if raw_dir == "add" else "subtract"
+    return use_unique, direction
+
+def _open_rials():
+    rows = db.q("SELECT amount, expected_rial FROM orders WHERE status IN ('pending','review')")
+    return [viracard.order_expected_rial(r) for r in rows if viracard.order_expected_rial(r) > 0]
+
+def _apply_coupon(coupon_code, base_toman, plan_id, kind):
+    code = str(coupon_code or "").strip()
+    if not code:
+        return int(base_toman), 0, ""
+    res = coupons.evaluate(code, int(base_toman), plan_id=int(plan_id or 0), order_kind=str(kind or ""))
+    if not res.get("ok"):
+        raise ValueError(res.get("error") or "کد تخفیف معتبر نیست.")
+    return int(res["final_toman"]), int(res["discount_toman"]), str(res["code"])
+
+def create(kind, plan_id, username, tracking, card_last4, method="card", amount=None, client="",
+           coupon_code="", unique_amount=None, unique_direction=None):
     if gateway.orders_ready():
-        return _create_remote(kind, plan_id, username, tracking, card_last4, method or "card", amount, client)
+        return _create_remote(kind, plan_id, username, tracking, card_last4, method or "card",
+                              amount, client, coupon_code, unique_amount, unique_direction)
     p = db.q("SELECT * FROM plans WHERE id=? AND enabled=1", (plan_id,), one=True)
     if not p:
         raise ValueError("پلن نامعتبر است")
+    base_toman = int(amount) if amount not in (None, "", 0, "0") else int(p["price_toman"] or 0)
+    final_toman, disc_toman, norm_code = _apply_coupon(coupon_code, base_toman, p["id"], kind)
+    use_unique, direction = _unique_settings(unique_amount, unique_direction)
+    alloc = viracard.allocate_amount(final_toman * 10, _open_rials(), unique=use_unique, direction=direction)
+    expected_rial = int(alloc["expected"]) if alloc.get("ok") else final_toman * 10
     now = time.time()
-    oid = db.q("INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
-               "status,created,updated,method,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (secrets.token_urlsafe(16), kind, p["id"], p["title"], p["price_toman"], p["product"],
-                username or "", tracking, card_last4 or "", "pending", now, now, method or "card",
-                (client or "")[:40]))
+    expires = now + 1800
+    oid = db.q(
+        "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
+        "status,created,updated,method,client,expires,expected_rial,unique_amount,unique_direction,"
+        "base_amount,discount_toman,coupon_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (secrets.token_urlsafe(16), kind, p["id"], p["title"], final_toman, p["product"],
+         username or "", tracking or "", card_last4 or "", "pending", now, now, method or "card",
+         (client or "")[:40], expires, expected_rial, 1 if alloc.get("unique_amount") else 0,
+         alloc.get("unique_direction") or direction, base_toman, disc_toman, norm_code),
+    )
+    if norm_code:
+        coupons.consume(norm_code)
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
 
-def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount, client=""):
+def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount, client="",
+                   coupon_code="", unique_amount=None, unique_direction=None):
+    asked = int(amount) if amount not in (None, "", 0, "0") else 0
+    base_toman = asked
+    final_toman = asked
+    disc_toman = 0
+    norm_code = ""
+    if coupon_code and asked > 0:
+        final_toman, disc_toman, norm_code = _apply_coupon(coupon_code, asked, plan_id, kind)
     payload = {
         "kind": kind,
         "product_id": str(plan_id),
@@ -38,9 +86,8 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
         "card_last4": card_last4 or "",
         "client": (client or "")[:40],
     }
-    asked = int(amount) if amount not in (None, "", 0, "0") else 0
-    if asked:
-        payload["amount_toman"] = asked
+    if final_toman:
+        payload["amount_toman"] = final_toman
     body = gateway.place_order(payload)
     if not body.get("ok"):
         raise ValueError(body.get("error_fa") or body.get("error") or "سفارش در nvpanel ثبت نشد")
@@ -48,14 +95,30 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
     existing = db.q("SELECT * FROM orders WHERE remote_id=?", (remote_id,), one=True) if remote_id else None
     if existing:
         return existing
+    resolved_toman = final_toman or int(body.get("amount_toman") or 0)
+    if coupon_code and not norm_code and resolved_toman > 0:
+        base_toman = resolved_toman
+        resolved_toman, disc_toman, norm_code = _apply_coupon(coupon_code, resolved_toman, plan_id, kind)
+    if not base_toman:
+        base_toman = resolved_toman
+    use_unique, direction = _unique_settings(unique_amount, unique_direction)
+    alloc = viracard.allocate_amount(resolved_toman * 10, _open_rials(), unique=use_unique, direction=direction)
+    expected_rial = int(alloc["expected"]) if alloc.get("ok") else resolved_toman * 10
     now = time.time()
-    oid = db.q("INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
-               "status,created,updated,remote_id,method,client) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (secrets.token_urlsafe(16), kind, 0, body.get("title") or "",
-                asked or int(body.get("amount_toman") or 0),
-                str(body.get("product_id") or plan_id), username or "", tracking, card_last4 or "",
-                body.get("status") or "pending", now, now, remote_id, method or "card",
-                (client or "")[:40]))
+    expires = now + 1800
+    oid = db.q(
+        "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
+        "status,created,updated,remote_id,method,client,expires,expected_rial,unique_amount,unique_direction,"
+        "base_amount,discount_toman,coupon_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (secrets.token_urlsafe(16), kind, 0, body.get("title") or "",
+         resolved_toman,
+         str(body.get("product_id") or plan_id), username or "", tracking or "", card_last4 or "",
+         body.get("status") or "pending", now, now, remote_id, method or "card",
+         (client or "")[:40], expires, expected_rial, 1 if alloc.get("unique_amount") else 0,
+         alloc.get("unique_direction") or direction, base_toman, disc_toman, norm_code),
+    )
+    if norm_code:
+        coupons.consume(norm_code)
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
 
 def refresh(o):
@@ -113,6 +176,21 @@ def approve(oid):
     _set(oid, status=st, error=code, result=json.dumps(r, ensure_ascii=False))
     return f"⚠️ {code} (با دکمه تایید دوباره، همان کلید تکرار می‌شود و خرید دوباره انجام نمی‌شود)"
 
+def claim_saved_deposit(deposit_id, order_id):
+    """Bind one saved card deposit to this invoice so one SMS never settles two orders."""
+    viracard.ensure_tables()
+    deposit_id = int(deposit_id)
+    order_id = int(order_id)
+    db.q(
+        "UPDATE viracard_deposits SET consumed=1, order_id=?, result='matched' "
+        "WHERE id=? AND (COALESCE(consumed,0)=0 OR order_id=?)",
+        (order_id, deposit_id, order_id),
+    )
+    row = db.q("SELECT consumed, order_id FROM viracard_deposits WHERE id=?", (deposit_id,), one=True)
+    if not row:
+        return False
+    return int(row.get("consumed") or 0) == 1 and int(row.get("order_id") or 0) == order_id
+
 def remember_email(oid, email):
     _set(oid, customer_email=email)
     row = db.q("SELECT username FROM orders WHERE id=?", (oid,), one=True)
@@ -122,7 +200,6 @@ def remember_email(oid, email):
             gateway.set_user_email(user, email)
         except Exception:
             pass
-
 
 def maybe_mail(o):
     if not o or o.get("status") != "done" or int(o.get("mailed") or 0):
@@ -144,9 +221,6 @@ def maybe_mail(o):
         lines.append("رمز: " + str(view["password"]))
     if not (view.get("username") or view.get("password")):
         return
-    # No calendar expiry: nvpanel starts the period on first connection for both
-    # new accounts and paid renewals. Plan/offer rows have no duration field, so
-    # the note uses the 30-day default.
     lines.append(mail_template.validity_note())
     title = "تمدید اکانت ویرانت" if o.get("kind") == "renew" else "اکانت جدید ویرانت"
     extras = _mail_extras(o)
@@ -173,7 +247,6 @@ def maybe_mail(o):
         return
     _set(o["id"], mailed=1)
 
-
 def _mail_extras(o=None):
     """Read shop settings at send time so this module does not import main at load."""
     from . import main
@@ -190,7 +263,6 @@ def _mail_extras(o=None):
         "app_name": str(db.get("app_name") or "").strip() or "ویرانت",
         "client_links": profiles.client_app_urls(),
     }
-
 
 def send_account_info(username, password, product_id, product_title, email):
     """Same letter as a finished purchase: plan, username, password and .ovpn files."""
@@ -238,18 +310,45 @@ def send_account_info(username, password, product_id, product_title, email):
                     "content_type": f["content_type"]} for f in files]
     return mailer.send(to, "اطلاعات اکانت ویرانت", "\n".join(lines), html=html, attachments=attachments)
 
-
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
 
 def public(o):
     r = json.loads(o["result"] or "{}") if o["status"] == "done" else {}
-    out = {"id": o["id"], "status": o["status"], "status_fa": STATUS_FA.get(o["status"], o["status"]),
-            "kind": o["kind"], "plan": o["plan_title"], "amount": o["amount"],
-            "username": r.get("username") or o["username"], "password": r.get("password"),
-            "expire_at_jalali": r.get("expire_at_jalali"),
-            "receipt": bool(o.get("receipt")),
-            "client": o.get("client") or ""}
+    rial = viracard.order_expected_rial(o)
+    card_info = viracard.card_by_last4(o.get("card_last4") or "") or {}
+    created = float(o.get("created") or 0)
+    expires = int(o.get("expires") or (created + 1800)) if created else 0
+    token = str(o.get("token") or "")
+    oid = int(o.get("id") or 0)
+    amount = int(o.get("amount") or 0)
+    base_amount = int(o.get("base_amount") or amount)
+    unique_flag = bool(o.get("unique_amount")) or (rial > 0 and amount > 0 and rial != amount * 10)
+    direction = str(o.get("unique_direction") or "subtract")
+    out = {
+        "id": oid,
+        "status": o["status"],
+        "status_fa": STATUS_FA.get(o["status"], o["status"]),
+        "kind": o["kind"],
+        "plan": o["plan_title"],
+        "amount": amount,
+        "base_amount": base_amount,
+        "discount_toman": int(o.get("discount_toman") or 0),
+        "coupon_code": str(o.get("coupon_code") or ""),
+        "rial": rial,
+        "card": str(card_info.get("number") or ""),
+        "holder": str(card_info.get("holder") or ""),
+        "bank": str(card_info.get("bank") or ""),
+        "expires": expires,
+        "status_url": f"/api/orders/{oid}?token={token}" if oid and token else "",
+        "unique_amount": unique_flag,
+        "unique_direction": direction,
+        "username": r.get("username") or o["username"],
+        "password": r.get("password"),
+        "expire_at_jalali": r.get("expire_at_jalali"),
+        "receipt": bool(o.get("receipt")),
+        "client": o.get("client") or "",
+    }
     if o.get("status") == "pending" and (o.get("method") or "card") == "card" and o.get("amount"):
         out["status_fa"] = "در انتظار واریز"
     if o.get("remote_id"):

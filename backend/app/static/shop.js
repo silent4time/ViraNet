@@ -5,6 +5,8 @@
   var booted = false;
   var busy = false;
   var emailDraft = "";
+  var couponDraft = "";
+  var couponApplied = null;
   var receiptFiles = {};
 
   function fa(n) {
@@ -13,6 +15,10 @@
   function money(n) {
     var s = String(Math.round(Number(n) || 0));
     return fa(s.replace(/\B(?=(\d{3})+(?!\d))/g, "٬")) + " تومان";
+  }
+  function moneyRial(n) {
+    var s = String(Math.round(Number(n) || 0));
+    return fa(s.replace(/\B(?=(\d{3})+(?!\d))/g, "٬")) + " ریال";
   }
   function el(html) {
     var t = document.createElement("template");
@@ -442,16 +448,63 @@
       box.appendChild(line);
       sum += row.price * row.qty;
     });
-    var total = el("<div class='total'><span>جمع قیمت پلن‌ها</span><span></span></div>");
-    total.lastChild.textContent = money(sum);
-    box.appendChild(total);
+    var baseLine = el("<div class='total'><span>مبلغ پایه</span><span></span></div>");
+    baseLine.lastChild.textContent = money(sum);
+    box.appendChild(baseLine);
+    var cwrap = el("<div class='coupon-box'><label>کد تخفیف<div class='coupon-row'><input name='coupon_code' type='text' dir='ltr' placeholder='مثلاً VIRANET20'><button type='button' class='tiny'>اعمال</button></div></label><p class='coupon-msg' hidden></p></div>");
+    var cInput = cwrap.querySelector("input");
+    var cBtn = cwrap.querySelector("button");
+    var cMsg = cwrap.querySelector(".coupon-msg");
+    cInput.value = couponDraft;
+    cInput.addEventListener("input", function (e) {
+      couponDraft = e.target.value;
+      if (couponApplied && couponApplied.code !== couponDraft.trim().toUpperCase()) {
+        couponApplied = null;
+      }
+    });
+    if (couponApplied && couponApplied.ok) {
+      cMsg.hidden = false;
+      cMsg.className = "coupon-msg ok";
+      cMsg.textContent = "کد " + couponApplied.code + " اعمال شد (" + money(couponApplied.discount_toman) + " تخفیف)";
+    }
+    cBtn.addEventListener("click", function () {
+      var code = cInput.value.trim();
+      if (!code) { couponApplied = null; drawCart(); return; }
+      var first = cart[0] || {};
+      cBtn.disabled = true;
+      api("/api/coupon/preview", { code: code, plan_id: first.plan_id || 0, kind: first.kind || "new", amount: sum }).then(function (j) {
+        cBtn.disabled = false;
+        if (j && j.ok) {
+          couponApplied = j;
+          couponDraft = j.code;
+          drawCart();
+        } else {
+          couponApplied = null;
+          cMsg.hidden = false;
+          cMsg.className = "coupon-msg err";
+          cMsg.textContent = (j && j.error) ? j.error : "کد تخفیف معتبر نیست.";
+        }
+      }).catch(function () {
+        cBtn.disabled = false;
+        cMsg.hidden = false;
+        cMsg.className = "coupon-msg err";
+        cMsg.textContent = "بررسی کد تخفیف ناموفق بود.";
+      });
+    });
+    box.appendChild(cwrap);
+    if (couponApplied && couponApplied.ok && couponApplied.discount_toman > 0) {
+      var discLine = el("<div class='total disc'><span>تخفیف</span><span></span></div>");
+      discLine.lastChild.textContent = "− " + money(couponApplied.discount_toman);
+      box.appendChild(discLine);
+      var finalLine = el("<div class='total final'><span>مبلغ نهایی قابل پرداخت</span><span></span></div>");
+      finalLine.lastChild.textContent = money(couponApplied.final_toman);
+      box.appendChild(finalLine);
+    }
     var mail = el("<label>ایمیل<input name='shop_email' type='email' dir='ltr' autocomplete='email' placeholder='name@example.com'></label>");
     mail.querySelector("input").value = emailDraft;
     mail.querySelector("input").addEventListener("input", function (e) { emailDraft = e.target.value; });
     box.appendChild(mail);
-    box.appendChild(el("<p class='muted'>بعد از تأیید پرداخت، مشخصات اکانت به همین ایمیل هم فرستاده می‌شود. رمز ورود به این صفحه ایمیل نمی‌شود.</p>"));
-    box.appendChild(el("<p class='muted'>با تأیید، فاکتور صادر می‌شود و همان‌جا کارت ویراکارت برای واریز این مبلغ نشان داده می‌شود.</p>"));
-    var goBtn = el("<button type='button' class='pri'>صدور فاکتور و نمایش کارت</button>");
+    var goBtn = el("<button type='button' class='pri'>ادامه و پرداخت</button>");
     goBtn.disabled = busy || !data.orders_open;
     goBtn.addEventListener("click", checkout);
     box.appendChild(goBtn);
@@ -498,7 +551,7 @@
   function statusText(order) {
     if (order.status === "done") return "تکمیل شد";
     if ((order.status === "review" || order.status === "processing") && order.receipt) return "در حال تکمیل";
-    if (order.status === "review" || order.status === "processing" || order.status === "paid") return "در انتظار رسید";
+    if (order.status === "review" || order.status === "processing" || order.status === "paid") return "در حال تأیید";
     if (order.status === "pending") return "در انتظار واریز";
     return order.status_fa || order.status || "";
   }
@@ -506,9 +559,9 @@
   function billLead(order) {
     if (order.status === "done") return "سفارش شما کامل شد.";
     if ((order.status === "review" || order.status === "processing") && order.receipt) return "رسید ارسال شد. سفارش در حال تکمیل است.";
-    if (order.status === "review" || order.status === "processing" || order.status === "paid") return "در انتظار ارسال عکس رسید.";
+    if (order.status === "review" || order.status === "processing" || order.status === "paid") return "واریز ثبت شد. سفارش در حال تکمیل است.";
     if (order.status === "pending" && order.receipt) return "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند.";
-    if (order.status === "pending") return "سفارش شما ثبت شد و در انتظار واریز است. مبلغ را به شماره کارت زیر واریز کنید.";
+    if (order.status === "pending") return "مبلغ زیر را به شماره کارت واریز کنید.";
     return "";
   }
 
@@ -556,10 +609,21 @@
       if (order.status === "done") pill.classList.add("ok");
       else if (order.status === "processing" || order.status === "review") pill.classList.add("warn");
       item.appendChild(head);
+      var rialAmt = Number(order.rial || (Number(order.amount || 0) * 10));
+      var baseRial = Number(order.amount || 0) * 10;
+      var isUnique = Boolean(order.unique_amount) || (rialAmt > 0 && baseRial > 0 && rialAmt !== baseRial);
+      if (order.discount_toman && Number(order.discount_toman) > 0) {
+        var dinfo = el("<div class='disc-summary'></div>");
+        dinfo.textContent = "مبلغ پایه: " + money(order.base_amount || (Number(order.amount || 0) + Number(order.discount_toman))) + " · تخفیف: " + money(order.discount_toman) + (order.coupon_code ? (" (" + order.coupon_code + ")") : "");
+        item.appendChild(dinfo);
+      }
       var sum = el("<div class='sumbox'><span>مبلغ قابل واریز</span><b></b><button type='button' class='tiny'>کپی مبلغ</button></div>");
-      sum.querySelector("b").textContent = money(order.amount);
-      sum.querySelector("button").addEventListener("click", function () { copy(String(order.amount || ""), sum.querySelector("button")); });
+      sum.querySelector("b").textContent = moneyRial(rialAmt);
+      sum.querySelector("button").addEventListener("click", function () { copy(String(rialAmt || ""), sum.querySelector("button")); });
       item.appendChild(sum);
+      if (isUnique && order.status === "pending") {
+        item.appendChild(el("<p class='exact-pay-note'>لطفاً مبلغ را دقیق واریز نمایید</p>"));
+      }
       var payNumber = order.pay_number || "";
       if ((order.status === "pending" || order.status === "processing" || order.status === "review") && payNumber) {
         var pay = el("<div class='bankcard'><span>کارت ویراکارت</span><code></code><button type='button' class='tiny'>کپی شماره کارت</button></div>");
@@ -595,12 +659,10 @@
         item.appendChild(note);
       }
       if (order.status === "pending" || order.status === "review" || order.status === "processing") {
-        var shot = el("<div class='receipt'><p class='muted'></p><span class='filelabel'>عکس رسید، الزامی</span><div class='filebox'><span class='filehint'>فایلی انتخاب نشده</span><button type='button' class='pick'>انتخاب فایل</button><input type='file' accept='image/jpeg,image/png,image/webp'></div><button type='button' class='pri'>ارسال رسید</button></div>");
+        var shot = el("<div class='receipt'><p class='muted'></p><span class='filelabel'>ارسال عکس رسید (اختیاری)</span><div class='filebox'><span class='filehint'>فایلی انتخاب نشده</span><button type='button' class='pick'>انتخاب فایل</button><input type='file' accept='image/jpeg,image/png,image/webp'></div><button type='button' class='ghost'>ارسال رسید</button></div>");
         shot.querySelector("p").textContent = order.receipt
-          ? "رسید برای مدیر فرستاده شد."
-          : (order.status === "pending"
-            ? "بعد از واریز، عکس رسید را همین‌جا بفرستید."
-            : "عکس رسید را بفرستید. وقتی به تلگرام یا بله برسد، سفارش تکمیل می‌شود.");
+          ? "رسید ارسال شد."
+          : "تأیید واریز خودکار انجام می‌شود.";
         var fileInput = shot.querySelector("input");
         var fileHint = shot.querySelector(".filehint");
         function openFile() { fileInput.click(); }
@@ -761,7 +823,7 @@
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { say("ایمیل معتبر وارد کنید.", true); return; }
     busy = true;
     draw();
-    api("/shop/checkout", { email: email, lines: cart.map(function (row) {
+    api("/shop/checkout", { email: email, coupon_code: (couponApplied && couponApplied.code) ? couponApplied.code : couponDraft.trim(), lines: cart.map(function (row) {
       return { kind: row.kind, plan_id: row.plan_id, username: row.username, qty: row.qty };
     }) }).then(function (j) {
       busy = false;
@@ -772,6 +834,8 @@
         return;
       }
       cart = [];
+      couponDraft = "";
+      couponApplied = null;
       data.orders = j.orders || [];
       screen = "bill";
       draw();

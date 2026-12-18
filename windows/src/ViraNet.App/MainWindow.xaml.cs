@@ -318,7 +318,7 @@ public partial class MainWindow : Window
         return col;
     }
 
-    string VersionLabel() => "نسخهٔ " + Fmt.Fa(AppVersion.Name);
+    string VersionLabel() => "نسخه " + Fmt.Fa(AppVersion.Name);
 
     // ---------------------------------------------------------------- Purchase and renewal (same flow as Android)
 
@@ -507,11 +507,61 @@ public partial class MainWindow : Window
             plansCol.Children.Add(none);
         }
         var plan = Choices<int>(plansCol, items, items.Count == 1 ? items[0].Item1 : null);
-        if (cardOn && items.Count > 0)
+        string appliedCoupon = "";
+        long couponFinal = 0;
+        if (items.Count > 0)
         {
-            var note = UiKit.Text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5, false, UiKit.Muted);
-            note.Margin = new Thickness(0, 10, 0, 0);
-            plansCol.Children.Add(note);
+            var (cBox, cInput) = SimpleField("کد تخفیف (اختیاری)");
+            var cMsg = UiKit.Text("", 13.5, false, UiKit.Muted);
+            cMsg.Visibility = Visibility.Collapsed;
+            Button cBtn = null!;
+            cBtn = UiKit.Secondary("اعمال کد تخفیف", async () =>
+            {
+                var code = cInput.Text.Trim();
+                if (code.Length == 0 || plan() is not int pid) { appliedCoupon = ""; couponFinal = 0; cMsg.Visibility = Visibility.Collapsed; return; }
+                var basePrice = prices.TryGetValue(pid, out var bp) ? bp : 0L;
+                cBtn.IsEnabled = false;
+                try
+                {
+                    var reply = await Task.Run(async () =>
+                    {
+                        using var api = new ApiClient(_config.BackendUrl);
+                        return await api.PreviewCouponAsync(code, pid, kind, basePrice);
+                    });
+                    using var doc = JsonDocument.Parse(reply);
+                    var r = doc.RootElement;
+                    if (r.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True)
+                    {
+                        appliedCoupon = JsonOpt.Str(r, "code");
+                        var disc = JsonOpt.Long(r, "discount_toman");
+                        couponFinal = JsonOpt.Long(r, "final_toman");
+                        cMsg.Text = "مبلغ پایه: " + Fmt.Money(basePrice) + " تومان · تخفیف: " + Fmt.Money(disc) + " تومان · مبلغ نهایی: " + Fmt.Money(couponFinal) + " تومان";
+                        cMsg.Foreground = UiKit.Teal;
+                        cMsg.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        appliedCoupon = ""; couponFinal = 0;
+                        cMsg.Text = JsonOpt.Str(r, "error");
+                        if (cMsg.Text.Length == 0) cMsg.Text = "کد تخفیف معتبر نیست.";
+                        cMsg.Foreground = UiKit.Danger;
+                        cMsg.Visibility = Visibility.Visible;
+                    }
+                }
+                catch
+                {
+                    appliedCoupon = ""; couponFinal = 0;
+                    cMsg.Text = "بررسی کد تخفیف ناموفق بود.";
+                    cMsg.Foreground = UiKit.Danger;
+                    cMsg.Visibility = Visibility.Visible;
+                }
+                finally { cBtn.IsEnabled = true; }
+            });
+            plansCol.Children.Add(UiKit.Gap(10));
+            plansCol.Children.Add(cBox);
+            plansCol.Children.Add(UiKit.Gap(8));
+            plansCol.Children.Add(cBtn);
+            plansCol.Children.Add(cMsg);
         }
         c.Children.Add(UiKit.CardBox(plansCol, 20, 16));
         c.Children.Add(UiKit.Gap(12));
@@ -587,7 +637,7 @@ public partial class MainWindow : Window
                 reply = await Task.Run(async () =>
                 {
                     using var api = new ApiClient(_config.BackendUrl);
-                    return await api.OrderAsync(kind, planId, tr, l4, u, pw, how, amount);
+                    return await api.OrderAsync(kind, planId, tr, l4, u, pw, how, couponFinal > 0 ? couponFinal : amount, appliedCoupon);
                 });
             }
             catch (ApiException ex) { problem = ex.Message; }
@@ -715,15 +765,26 @@ public partial class MainWindow : Window
                     break;
                 default:
                     var payable = JsonOpt.Long(o, "amount");
+                    var rial = JsonOpt.Long(o, "rial");
+                    if (rial <= 0 && payable > 0) rial = payable * 10;
+                    var isUnique = (o.TryGetProperty("unique_amount", out var ua) && ua.ValueKind == JsonValueKind.True)
+                        || (rial > 0 && payable > 0 && rial != payable * 10);
                     var how = JsonOpt.Str(o, "method");
-                    info.Text = payable > 0 && (how.Length == 0 || how == "card")
-                        ? "دقیقاً " + Fmt.Money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
-                        : "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود.";
-                    if (payable > 0 && copyAmount == null)
+                    if (rial > 0 && (how.Length == 0 || how == "card"))
+                    {
+                        info.Text = "مبلغ قابل واریز: " + Fmt.Money(rial) + " ریال";
+                        if (isUnique) info.Text += "\nلطفاً مبلغ را دقیق واریز نمایید";
+                    }
+                    else
+                    {
+                        info.Text = "در انتظار تأیید پرداخت.";
+                    }
+                    var copyVal = rial > 0 ? rial : payable;
+                    if (copyVal > 0 && copyAmount == null)
                     {
                         actions.Children.Add(UiKit.Gap(10));
                         Button b = null!;
-                        b = UiKit.Secondary("کپی مبلغ", () => CopyWithFeedback(b, payable.ToString(System.Globalization.CultureInfo.InvariantCulture), "مبلغ کپی شد"));
+                        b = UiKit.Secondary("کپی مبلغ", () => CopyWithFeedback(b, copyVal.ToString(System.Globalization.CultureInfo.InvariantCulture), "مبلغ کپی شد"));
                         copyAmount = b;
                         actions.Children.Add(b);
                     }
@@ -1772,9 +1833,22 @@ public partial class MainWindow : Window
         _settings.Save();
     }
 
+    void OpenExternalUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { }
+    }
+
+    string UserPanelUrl()
+    {
+        if (_config.HasBackend) return _config.BackendUrl.TrimEnd('/') + "/shop";
+        return "";
+    }
+
     void ShowAbout()
     {
-        var col = SubPage("درباره و به‌روزرسانی", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
+        var col = SubPage("درباره", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
         var head = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
         var mark = UiKit.Mark(64);
         mark.HorizontalAlignment = HorizontalAlignment.Center;
@@ -1783,36 +1857,62 @@ public partial class MainWindow : Window
         var brand = UiKit.Text("viranet", 22, true, UiKit.Navy);
         brand.TextAlignment = TextAlignment.Center;
         head.Children.Add(brand);
-        var ver = UiKit.Text(VersionLabel() + " · کد " + Fmt.Fa(AppVersion.Code) + " · ویندوز", 14, false, UiKit.Muted);
+        var ver = UiKit.Text(VersionLabel(), 14, false, UiKit.Muted);
         ver.TextAlignment = TextAlignment.Center;
         head.Children.Add(ver);
         _aboutButton = null;
-        if (_config.HasBackend)
-        {
-            head.Children.Add(UiKit.Gap(12));
-            _aboutButton = UiKit.Primary(_installReady ? "نصب" : "بررسی به‌روزرسانی", () =>
-            {
-                if (_installReady) InstallUpdate();
-                else _ = CheckUpdateAsync(true);
-            });
-            head.Children.Add(_aboutButton);
-        }
+        _aboutStatus = UiKit.Text("", 13.5, false, UiKit.Muted);
+        _aboutStatus.TextAlignment = TextAlignment.Center;
+        _aboutStatus.Visibility = Visibility.Collapsed;
+        _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
+        head.Children.Add(_aboutStatus);
+        head.Children.Add(_aboutBar);
         col.Children.Add(UiKit.CardBox(head, 20, 20));
         col.Children.Add(UiKit.Gap(12));
-        _aboutStatus = UiKit.Text(_config.HasBackend ? "برای دیدن نسخهٔ جدید، بررسی را بزنید." :
-            "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5);
-        _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
-        var box = new StackPanel();
-        box.Children.Add(_aboutStatus);
-        box.Children.Add(_aboutBar);
-        col.Children.Add(UiKit.CardBox(box, 20, 18));
-        col.Children.Add(UiKit.Gap(12));
-        col.Children.Add(UiKit.CardBox(UiKit.Text(
-            "موتور تونل OpenVPN ۲.۶ است، از همان خانوادهٔ ics-openvpn که برنامهٔ اندروید روی آن ساخته شده (پروانهٔ GPLv2).\n" +
-            "تقسیم برنامه‌ها با WinDivert ۲.۲ (LGPL-3.0) و اجازهٔ مدیر انجام می‌شود.\n" +
-            "فونت وزیرمتن (OFL). ناشر: ViraNet.",
-            13, false, UiKit.Muted), 20, 18));
+
+        var actions = new StackPanel();
+        actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl("mailto:vira.apps.official@gmail.com")));
+        actions.Children.Add(UiKit.Gap(10));
+        var panelBtn = UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy);
+        if (string.IsNullOrWhiteSpace(UserPanelUrl())) panelBtn.IsEnabled = false;
+        actions.Children.Add(panelBtn);
+        col.Children.Add(UiKit.CardBox(actions, 20, 18));
+        col.Children.Add(UiKit.Gap(16));
+
+        var credit = UiKit.Text("طراحی و توسعه توسط ویرانت", 13.5, false, UiKit.Muted);
+        credit.TextAlignment = TextAlignment.Center;
+        col.Children.Add(credit);
         SetScreen(UiKit.Scroller(col));
+    }
+
+    void ShowUpdateDialog()
+    {
+        if (_update == null) return;
+        var overlay = new Grid { Background = UiKit.Alpha(110, UiKit.NavyDeep.Color) };
+        var box = new StackPanel();
+        var title = UiKit.Text("نسخه جدید ویرانت آماده است!", 17, true, UiKit.Ink);
+        title.TextAlignment = TextAlignment.Center;
+        box.Children.Add(title);
+        box.Children.Add(UiKit.Gap(16));
+        var updateBtn = UiKit.Primary("به‌روزرسانی", () =>
+        {
+            Root.Children.Remove(overlay);
+            ShowAbout();
+            if (_aboutStatus != null) { _aboutStatus.Visibility = Visibility.Visible; _aboutStatus.Text = "در حال دریافت نسخه جدید…"; }
+            _ = DownloadUpdateAsync();
+        });
+        box.Children.Add(updateBtn);
+        box.Children.Add(UiKit.Gap(8));
+        var laterBtn = UiKit.Secondary("بعداً", () => Root.Children.Remove(overlay), UiKit.Navy);
+        laterBtn.IsCancel = true;
+        box.Children.Add(laterBtn);
+        var card = UiKit.CardBox(box, 22, 20);
+        card.Margin = new Thickness(26);
+        card.VerticalAlignment = VerticalAlignment.Center;
+        overlay.Children.Add(card);
+        overlay.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource == overlay) Root.Children.Remove(overlay); };
+        Root.Children.Add(overlay);
+        updateBtn.Focus();
     }
 
     void ConfirmLogout()
@@ -1910,9 +2010,13 @@ public partial class MainWindow : Window
             _settings.UpdateSnoozeCode = _update.Code;
             _settings.UpdateSnoozeUntil = now + UpdateLogic.SnoozeMs;
             _settings.Save();
-            _tray.Balloon("نسخه جدید " + _update.Name, "برای به‌روزرسانی برنامه را باز کنید.");
-            if (_aboutStatus != null && !string.IsNullOrWhiteSpace(_update.Notes))
-                _aboutStatus.Text = _update.Notes;
+            _tray.Balloon("نسخه جدید ویرانت آماده است!", "نسخه " + Fmt.Fa(_update.Name));
+            if (!force)
+            {
+                Dispatcher.Invoke(ShowUpdateDialog);
+                return;
+            }
+            if (_aboutStatus != null) { _aboutStatus.Visibility = Visibility.Visible; _aboutStatus.Text = "در حال دریافت نسخه جدید…"; }
             await DownloadUpdateAsync();
         }
         catch (Exception ex)

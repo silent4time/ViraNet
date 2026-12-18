@@ -54,10 +54,16 @@ object Api {
     /** Fixed origin. ViraPay confirmations for this build are labeled viranet-android. */
     const val CLIENT = "viranet-android"
 
+    fun previewCoupon(code: String, planId: Int, kind: String, amount: Long = 0) =
+        req("POST", "/api/coupon/preview", JSONObject().put("code", code).put("plan_id", planId)
+            .put("kind", kind).put("amount", amount))
+
     fun order(kind: String, planId: Int, tracking: String, last4: String, u: String, p: String,
-              method: String = "card", amount: Long = 0) =
+              method: String = "card", amount: Long = 0, couponCode: String = "") =
         req("POST", "/api/orders", JSONObject().put("kind", kind).put("plan_id", planId).put("tracking", tracking)
             .put("card_last4", last4).put("username", u).put("password", p)
-            .put("method", method).put("amount", amount).put("client", CLIENT))
+            .put("method", method).put("amount", amount).put("client", CLIENT).apply {
+                if (couponCode.isNotBlank()) put("coupon_code", couponCode.trim())
+            })
     fun orderStatus(id: Int, token: String) = req("GET", "/api/orders/$id?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
 }

@@ -395,3 +395,15 @@ body.gate .copy{margin:0;padding:0 16px 18px}
   body.nav-open .scrim{display:block}
   .scrim[hidden]{display:none}
 }
+
+/* Sidebar wallet balance card (PR #23) */
+.sidetop{display:flex;flex-direction:column;gap:10px}
+.sidebal{background:var(--card,rgba(255,255,255,.06));border:1px solid var(--line,rgba(148,163,184,.22));border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}
+.sidebal-label{font-size:11.5px;color:var(--muted,#64748b)}
+.sidebal-row{display:flex;align-items:baseline;gap:6px;justify-content:space-between}
+.sidebal-amt{font-size:18px;font-weight:700;letter-spacing:.2px}
+.sidebal-unit{font-size:12px;color:var(--muted,#64748b)}
+.sidebal-sync{font-size:11px;color:var(--muted,#64748b)}
+.sidebal-warn{font-size:11.5px;color:var(--bad,#dc2626)}
+.sidebal.low{border-color:rgba(245,158,11,.55)}
+.sidebal.stale{border-color:rgba(220,38,38,.45)}

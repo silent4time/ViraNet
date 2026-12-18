@@ -1,10 +1,10 @@
 """Local ViraCard-style card-to-card matching for ViraNet.
 
-Port of the core logic from ViraCard-plugin-wp (amount allocation + deposit matching).
-Cards are stored locally. Webhook from ViraPay is verified with HMAC-SHA256.
-
-Matching is primarily by original invoice amount + time window.
-Unique amount is optional. Receipt presence forces review status.
+Supports:
+- Amount allocation with unique_direction ("subtract" default, never raises price; or "add")
+- Deposit storage (viracard_deposits) so one transfer never settles two invoices
+- Strict 10x rial matching (expected_rial or toman * 10)
+- ViraPay 2.5.3+ HMAC-SHA256 webhook & read-only inquiry verification
 """
 import hashlib, hmac, json, re, secrets, time
 from typing import Any
@@ -13,46 +13,72 @@ from . import db
 
 # ---------------------------------------------------------------------------
 # Amount allocation (unique toman/rial offset so two open orders never share amount)
-# Optional — can be disabled
+# Default direction is "subtract" so customer never pays more than base price.
 # ---------------------------------------------------------------------------
 
-def allocate_amount(base_rial: int, used_rials: list[int], unique: bool,
-                    min_offset: int = 1, max_offset: int = 99, unit: str = "toman") -> dict:
+def allocate_amount(
+    base_rial: int,
+    used_rials: list[int],
+    unique: bool,
+    min_offset: int = 1,
+    max_offset: int = 99,
+    unit: str = "toman",
+    direction: str = "subtract",
+) -> dict:
+    norm_dir = "add" if str(direction or "").strip().lower() == "add" else "subtract"
     if base_rial <= 0:
-        return {"ok": False, "expected": 0, "offset": 0}
+        return {"ok": False, "expected": 0, "offset": 0, "unique_amount": False, "unique_direction": norm_dir}
     if not unique:
-        return {"ok": True, "expected": base_rial, "offset": 0}
+        return {"ok": True, "expected": int(base_rial), "offset": 0, "unique_amount": False, "unique_direction": norm_dir}
 
     scale = 1 if unit == "rial" else 10
-    lo = max(1, min_offset) * scale
-    hi = max(lo, max_offset) * scale
+    lo = max(1, int(min_offset)) * scale
+    hi = max(lo, int(max_offset)) * scale
     used = {int(r) for r in used_rials}
 
-    for _ in range(40):
-        offset = secrets.randbelow(hi - lo + 1) + lo
-        expected = base_rial + offset
-        if expected not in used:
-            return {"ok": True, "expected": expected, "offset": offset}
+    def _candidate(off: int) -> int:
+        return (int(base_rial) - off) if norm_dir == "subtract" else (int(base_rial) + off)
 
-    for offset in range(lo, hi + 1, scale):
-        expected = base_rial + offset
-        if expected not in used:
-            return {"ok": True, "expected": expected, "offset": offset}
-    return {"ok": False, "expected": 0, "offset": 0}
+    for _ in range(40):
+        step = secrets.randbelow(((hi - lo) // scale) + 1)
+        off = lo + step * scale
+        expected = _candidate(off)
+        if expected > 0 and expected not in used:
+            return {
+                "ok": True,
+                "expected": expected,
+                "offset": -off if norm_dir == "subtract" else off,
+                "unique_amount": True,
+                "unique_direction": norm_dir,
+            }
+
+    for off in range(lo, hi + 1, scale):
+        expected = _candidate(off)
+        if expected > 0 and expected not in used:
+            return {
+                "ok": True,
+                "expected": expected,
+                "offset": -off if norm_dir == "subtract" else off,
+                "unique_amount": True,
+                "unique_direction": norm_dir,
+            }
+    return {"ok": False, "expected": 0, "offset": 0, "unique_amount": True, "unique_direction": norm_dir}
 
 
 # ---------------------------------------------------------------------------
 # Smart card selection: prefer card with fewest open orders of the same amount
 # ---------------------------------------------------------------------------
 
-def select_card(amount_rial: int, cards: list[dict] | None = None) -> dict | None:
+def select_card(amount_toman: int, cards: list[dict] | None = None) -> dict | None:
     """Return the best card for a new order of this amount (least occupied)."""
     if cards is None:
         cards = [c for c in list_cards() if c.get("enabled")]
     if not cards:
         return None
-    # Count open orders per card last4
-    open_orders = db.q("SELECT card_last4, COUNT(*) as cnt FROM orders WHERE status IN ('pending','review') AND amount=? GROUP BY card_last4", (amount_rial,))
+    open_orders = db.q(
+        "SELECT card_last4, COUNT(*) as cnt FROM orders WHERE status IN ('pending','review') AND amount=? GROUP BY card_last4",
+        (int(amount_toman),),
+    )
     counts = {str(o.get("card_last4") or ""): int(o.get("cnt") or 0) for o in open_orders}
     best = None
     best_count = 10**9
@@ -65,9 +91,28 @@ def select_card(amount_rial: int, cards: list[dict] | None = None) -> dict | Non
     return best
 
 
+def card_by_last4(last4: str) -> dict | None:
+    want = _last4(last4)
+    cards = [c for c in list_cards() if c.get("enabled")]
+    if want:
+        for c in cards:
+            if _last4(c.get("number")) == want:
+                return c
+    if cards:
+        return cards[0]
+    num = _digits(db.get("card_number") or "")
+    if num:
+        return {
+            "number": num,
+            "holder": str(db.get("card_holder") or ""),
+            "bank": str(db.get("card_bank") or ""),
+        }
+    return None
+
+
 # ---------------------------------------------------------------------------
-# Deposit matching (ported and extended from viracard_match_deposit)
-# Works with original amount + time window + optional receipt
+# Deposit matching
+# Strict rial matching: expected_rial (if set) or toman * 10. Never toman == rial.
 # ---------------------------------------------------------------------------
 
 def _digits(s: Any) -> str:
@@ -79,43 +124,58 @@ def _last4(s: Any) -> str:
     return d[-4:] if len(d) >= 4 else ""
 
 
-def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, skew: int = 180) -> dict:
-    """Return {status: matched|ambiguous|none|review, order, orders, reason}.
+def _clean_id(s: Any) -> str:
+    return str(s or "").strip()[:80]
 
-    Matching is by the invoice amount and the time window.
-    A card last4 is used only when it matches; a different last4 does not reject the only invoice.
+
+def order_expected_rial(order: dict) -> int:
+    exp = int(order.get("expected_rial") or 0)
+    if exp > 0:
+        return exp
+    toman = int(order.get("amount") or 0)
+    return toman * 10 if toman > 0 else 0
+
+
+def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, skew: int = 180) -> dict:
+    """Return {status: matched|ambiguous|none, order, orders, reason}.
+
+    Strictly matches rial against order expected_rial (or amount * 10).
+    A rial amount equal to the toman price (1/10th) NEVER matches.
     """
     now = now or time.time()
     rial = int(deposit.get("rial") or 0)
+    if rial <= 0:
+        return {"status": "none", "order": None, "orders": [], "reason": ""}
     when = int(deposit.get("occurred_at") or deposit.get("received_at") or now)
     dest = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4") or deposit.get("sms_account_last4"))
+    payer = _last4(deposit.get("payer_last4"))
     track = str(deposit.get("tracking") or "").strip()
 
     found = []
     for o in orders:
         if o.get("status") not in ("pending", "review"):
             continue
-        toman = int(o.get("amount") or 0)
-        if toman <= 0 or rial not in (toman, toman * 10):
+        expected = order_expected_rial(o)
+        if expected <= 0 or rial != expected:
             continue
         created = float(o.get("created") or 0)
         if when < created - skew:
             continue
-        # Expiry window (default 30 min if not set)
         expires = float(o.get("expires") or (created + 1800))
         if when > expires:
             continue
         o_track = str(o.get("tracking") or "").strip()
-        # A typed tracking code often is not the bank reference. It must not
-        # hide the only invoice with this amount (that was the Android mismatch).
-        # It only picks one invoice when several share the amount.
         found.append((o, bool(track and o_track and track == o_track)))
 
     if dest:
-        exact = [pair for pair in found if _last4(pair[0].get("card_last4")) == dest]
-        # A sender-card last4 must not hide the only invoice with this amount.
-        if exact:
-            found = exact
+        exact_dest = [pair for pair in found if _last4(pair[0].get("card_last4")) == dest]
+        if exact_dest:
+            found = exact_dest
+
+    if payer and len(found) > 1:
+        exact_payer = [pair for pair in found if _last4(pair[0].get("card_last4")) == payer]
+        if exact_payer:
+            found = exact_payer
 
     orders_only = [o for o, _hit in found]
     if len(found) == 1:
@@ -124,8 +184,12 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
         hits = [o for o, hit in found if hit]
         if len(hits) == 1:
             return {"status": "matched", "order": hits[0], "orders": hits, "reason": ""}
-        return {"status": "ambiguous", "order": None, "orders": orders_only,
-                "reason": "چند سفارش با همین مبلغ باز است."}
+        return {
+            "status": "ambiguous",
+            "order": None,
+            "orders": orders_only,
+            "reason": "چند سفارش با همین مبلغ باز است.",
+        }
     return {"status": "none", "order": None, "orders": [], "reason": ""}
 
 
@@ -133,9 +197,16 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
 # Webhook signature (HMAC-SHA256 of "timestamp.id.raw_body")
 # ---------------------------------------------------------------------------
 
-def verify_webhook(token: str, auth: str, timestamp: str, event_id: str,
-                   signature: str, raw_body: str, now: float | None = None,
-                   max_skew: int = 300) -> dict:
+def verify_webhook(
+    token: str,
+    auth: str,
+    timestamp: str,
+    event_id: str,
+    signature: str,
+    raw_body: str,
+    now: float | None = None,
+    max_skew: int = 300,
+) -> dict:
     now = now or time.time()
     if not token or len(token) < 16:
         return {"ok": False, "error": "no_token"}
@@ -164,8 +235,8 @@ _VP1 = re.compile(
 
 def parse_vp1(text: str) -> dict | None:
     cleaned = str(text or "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
-    cleaned = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip().upper()
+    cleaned = re.sub(r"[​-‏‪-‮⁦-⁩﻿]", "", cleaned)
+    cleaned = re.sub(r"s+", " ", cleaned).strip().upper()
     found = _VP1.search(cleaned)
     if not found:
         return None
@@ -191,7 +262,7 @@ def vp1_valid(parsed: dict, secret: str, store: str, mac_len: int = 8) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Local cards storage helpers (extended with account number)
+# Local cards & deposits storage helpers
 # ---------------------------------------------------------------------------
 
 def ensure_tables():
@@ -213,6 +284,86 @@ def ensure_tables():
         payload TEXT,
         created REAL
     )""")
+    db.q("""CREATE TABLE IF NOT EXISTS viracard_deposits(
+        id INTEGER PRIMARY KEY,
+        sms_id TEXT,
+        event_id TEXT,
+        rial INTEGER,
+        occurred_at INTEGER,
+        received_at REAL,
+        tracking TEXT,
+        card_last4 TEXT,
+        sms_card_last4 TEXT,
+        sms_account_last4 TEXT,
+        payer_last4 TEXT,
+        consumed INTEGER DEFAULT 0,
+        order_id INTEGER,
+        result TEXT DEFAULT '',
+        created REAL
+    )""")
+
+
+def find_deposit(sms_id: str = "", event_id: str = "", rial: int = 0, occurred_at: int = 0) -> dict | None:
+    ensure_tables()
+    sms = _clean_id(sms_id)
+    eid = _clean_id(event_id)
+    if sms:
+        row = db.q("SELECT * FROM viracard_deposits WHERE sms_id=? ORDER BY id ASC LIMIT 1", (sms,), one=True)
+        if row:
+            return row
+    if eid:
+        row = db.q("SELECT * FROM viracard_deposits WHERE event_id=? ORDER BY id ASC LIMIT 1", (eid,), one=True)
+        if row:
+            return row
+    if rial > 0 and occurred_at > 0:
+        row = db.q(
+            "SELECT * FROM viracard_deposits WHERE rial=? AND occurred_at=? ORDER BY id ASC LIMIT 1",
+            (int(rial), int(occurred_at)),
+            one=True,
+        )
+        if row:
+            return row
+    return None
+
+
+def remember_deposit(deposit: dict, event_id: str = "") -> dict:
+    """Save an incoming deposit once so webhook retries & forwarders share one row."""
+    ensure_tables()
+    sms = _clean_id(deposit.get("sms_id"))
+    eid = _clean_id(event_id)
+    rial = int(deposit.get("rial") or 0)
+    occurred = int(deposit.get("occurred_at") or 0)
+    existing = find_deposit(sms, eid, rial, occurred)
+    if existing:
+        return existing
+    now = float(deposit.get("received_at") or time.time())
+    did = db.q(
+        "INSERT INTO viracard_deposits(sms_id,event_id,rial,occurred_at,received_at,tracking,"
+        "card_last4,sms_card_last4,sms_account_last4,payer_last4,consumed,order_id,result,created) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL,'',?)",
+        (
+            sms,
+            eid,
+            rial,
+            occurred,
+            now,
+            str(deposit.get("tracking") or "")[:64],
+            _last4(deposit.get("card_last4")),
+            _last4(deposit.get("sms_card_last4") or deposit.get("card_last4")),
+            _last4(deposit.get("sms_account_last4")),
+            _last4(deposit.get("payer_last4")),
+            time.time(),
+        ),
+    )
+    return db.q("SELECT * FROM viracard_deposits WHERE id=?", (did,), one=True)
+
+
+def unmatched_deposits(limit: int = 50) -> list[dict]:
+    ensure_tables()
+    return db.q(
+        "SELECT * FROM viracard_deposits WHERE COALESCE(consumed,0)=0 ORDER BY id DESC LIMIT ?",
+        (int(limit),),
+    )
 
 
 def list_cards():
@@ -242,15 +393,11 @@ def delete_card(cid: int):
 
 
 # ---------------------------------------------------------------------------
-# Webhook response helpers (aligned with test7)
+# Webhook response helpers
 # ---------------------------------------------------------------------------
 
 def webhook_result(status: str, order_id: int | None = None, client: str = "") -> dict:
-    """Map internal status to ViraPay-compatible response.
-
-    `client` is the origin that opened the invoice (viranet-android, viranet-windows,
-    viranet-web, or partner-<name>) so the confirmation can be sent back there.
-    """
+    """Map internal status to ViraPay-compatible response."""
     mapping = {
         "matched": "paid",
         "review": "review",
