@@ -742,7 +742,7 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // Windows-only 0.7.6 on top of the Android 0.7.0 feature level.
+        // 0.7.6 (code 706), the same version as the Android build.
         Assert.Equal(706, AppVersion.Code);
         Assert.Equal("0.7.6", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));

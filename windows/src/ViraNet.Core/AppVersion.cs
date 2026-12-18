@@ -1,8 +1,8 @@
 namespace ViraNet;
 
 /// <summary>
-/// Windows client version. 0.7.6 (code 706) is Windows-only on top of the Android 0.7.0 feature level.
-/// The repository VERSION file is the server version and stays 0.7.0.
+/// Windows client version 0.7.6 (code 706), aligned with the Android 0.7.6 build.
+/// The repository VERSION file is the server/panel version and is numbered separately.
 /// </summary>
 public static class AppVersion
 {
