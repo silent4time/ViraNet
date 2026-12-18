@@ -88,7 +88,11 @@ jobs:
           echo "Signed viranet-$ver-signed.apk with the official key (SHA-256 $got)" >> "$GITHUB_STEP_SUMMARY"
           (cd "$out" && sha256sum "viranet-$ver-signed.apk" > SHA256SUMS)
 
+      # Artifact storage is shared by the whole account and is sometimes full; the signing result
+      # above is what matters, so a failed upload is reported but does not fail the run.
       - name: Upload the signed APK
+        id: upload
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: viranet-android-signed
@@ -96,3 +100,12 @@ jobs:
             android/main/build/outputs/apk/skeletonOvpn23/release/*-signed.apk
             android/main/build/outputs/apk/skeletonOvpn23/release/SHA256SUMS
           if-no-files-found: error
+
+      - name: Record artifact result
+        if: always() && steps.upload.outcome != ''
+        run: |
+          if [ "${{ steps.upload.outcome }}" = "success" ]; then
+            echo "Signed APK uploaded as the viranet-android-signed artifact." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The signed APK was built and verified, but the artifact upload failed (often the account Actions storage quota). Re-run later." >> "$GITHUB_STEP_SUMMARY"
+          fi
