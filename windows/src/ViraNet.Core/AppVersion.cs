@@ -1,10 +1,13 @@
 namespace ViraNet;
 
-/// <summary>Windows client version, aligned with the Android 0.7.0 build (versionCode 700).</summary>
+/// <summary>
+/// Windows client version. 0.7.6 (code 706) is Windows-only on top of the Android 0.7.0 feature level.
+/// The repository VERSION file is the server version and stays 0.7.0.
+/// </summary>
 public static class AppVersion
 {
-    public const string Name = "0.7.0";
-    public const long Code = 700;
+    public const string Name = "0.7.6";
+    public const long Code = 706;
 
     /// <summary>Same numbering as the Android app and the backend: 0.7.0 → 700, 0.6.11 → 611.</summary>
     public static long CodeOf(string? version)

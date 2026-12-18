@@ -204,7 +204,15 @@ public static class ProfileBuilder
                 "pull-filter ignore \"redirect-gateway\"",
                 "pull-filter ignore \"ifconfig-ipv6\"",
                 "pull-filter ignore \"route-ipv6\"",
-                "redirect-gateway def1 bypass-dhcp",
+                // MikroTik pushes a route-gateway outside the client's subnet (same quirk Android works around), so
+                // Windows refuses OpenVPN's 0/1 and 128/1 routes and traffic stays off the tunnel. OpenVPN only keeps
+                // the server reachable outside the tunnel; the tunnel service adds on-link default routes on the
+                // ViraNet adapter once CONNECTED (TunnelRoutes).
+                "pull-filter ignore \"route-gateway\"",
+                "route remote_host 255.255.255.255 net_gateway",
+                // The servers now push DNS 8.8.8.8/1.1.1.1 too; on Windows OpenVPN then runs "netsh add dns" for an
+                // address already set, netsh fails and OpenVPN exits fatally. Keep only our own pair.
+                "pull-filter ignore \"dhcp-option DNS\"",
                 "block-outside-dns",
                 "dhcp-option DNS " + TunnelDns[0],
                 "dhcp-option DNS " + TunnelDns[1],

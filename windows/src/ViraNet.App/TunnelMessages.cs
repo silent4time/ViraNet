@@ -3,6 +3,8 @@ namespace ViraNet.Desktop;
 public sealed class TunnelCommand
 {
     public string Cmd { get; set; } = "";
+    /// <summary>Number of the app's connect attempt; events carry it so late events of a replaced tunnel are ignored.</summary>
+    public int Seq { get; set; }
     public string Profile { get; set; } = "";
     public string User { get; set; } = "";
     public string Pass { get; set; } = "";
@@ -17,6 +19,7 @@ public sealed class TunnelCommand
 public sealed class TunnelEvent
 {
     public string Ev { get; set; } = "";
+    public int Seq { get; set; }
     public string State { get; set; } = "";
     public string Detail { get; set; } = "";
     public string Line { get; set; } = "";

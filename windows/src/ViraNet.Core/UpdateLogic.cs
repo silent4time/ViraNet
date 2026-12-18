@@ -14,7 +14,17 @@ public static class UpdateLogic
     public const long SnoozeMs = 24L * 3600 * 1000;
     public const long MaxMetaBytes = 64 * 1024;
     public const long MaxFileBytes = 250L * 1024 * 1024;
+    /// <summary>Shown when /app/version?platform=windows is missing, 404, or still returns the Android APK payload.</summary>
+    public const string MsgNotPublished = "نسخهٔ ویندوز هنوز روی سرور منتشر نشده است. فایل نصب را از پشتیبانی viranet بگیرید.";
     static readonly Regex ShaRe = new("^[0-9a-fA-F]{64}$", RegexOptions.Compiled);
+
+    public static bool IsWindowsOffer(string url, string platform)
+    {
+        if (platform.Equals("windows", StringComparison.OrdinalIgnoreCase)) return true;
+        var u = url.Trim().ToLowerInvariant();
+        if (u.Contains(".apk", StringComparison.Ordinal)) return false;
+        return u.Contains("windows", StringComparison.Ordinal) || u.EndsWith(".exe", StringComparison.Ordinal) || u.EndsWith(".zip", StringComparison.Ordinal);
+    }
 
     public static bool Snoozed(long now, long version, long snoozeCode, long snoozeUntil) =>
         version > 0 && snoozeCode == version && now < snoozeUntil;
@@ -27,6 +37,8 @@ public static class UpdateLogic
         if (o.TryGetProperty("version_code", out var c) && c.TryGetInt64(out var n)) code = n;
         var info = new UpdateInfo(code, JsonOpt.Str(o, "version_name"), JsonOpt.Str(o, "notes"),
             JsonOpt.Str(o, "url"), JsonOpt.Str(o, "sha256"));
+        if (!IsWindowsOffer(info.Url, JsonOpt.Str(o, "platform")))
+            throw new InvalidDataException(MsgNotPublished);
         if (!ShaRe.IsMatch(info.Sha256)) throw new InvalidDataException("اطلاعات به‌روزرسانی ناقص است");
         return info.Code > currentCode ? info : null;
     }

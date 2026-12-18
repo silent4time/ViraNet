@@ -234,7 +234,9 @@ public class OvpnTests
         var built = ProfileBuilder.Build(ovpn, SplitMode.All);
         Assert.Contains("data-ciphers-fallback AES-128-GCM", built.Text);
         Assert.Contains("data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305", built.Text);
-        Assert.Contains("redirect-gateway def1 bypass-dhcp", built.Text);
+        Assert.Contains("route remote_host 255.255.255.255 net_gateway", built.Text);
+        Assert.Contains("pull-filter ignore \"route-gateway\"", built.Text);
+        Assert.DoesNotContain("redirect-gateway def1", built.Text);
         Assert.Contains("block-outside-dns", built.Text);
         Assert.Contains("dhcp-option DNS 1.1.1.1", built.Text);
         Assert.Contains("ENCRYPTED PRIVATE KEY", built.Text);
@@ -455,14 +457,19 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":701,"version_name":"0.7.1","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":707,"version_name":"0.7.7","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(701, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("701", "700"), AppVersion.Code));
+        Assert.Equal(707, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("707", "706"), AppVersion.Code));
+        var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
+        var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
+        Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
+        Assert.False(UpdateLogic.IsWindowsOffer("/download/latest.apk", ""));
+        Assert.True(UpdateLogic.IsWindowsOffer("/download/latest-windows.exe", ""));
         var now = 1_000_000L;
-        Assert.True(UpdateLogic.Snoozed(now, 701, 701, now + 10));
-        Assert.False(UpdateLogic.Snoozed(now, 702, 701, now + 10));
+        Assert.True(UpdateLogic.Snoozed(now, 702, 702, now + 10));
+        Assert.False(UpdateLogic.Snoozed(now, 703, 702, now + 10));
     }
 
     [Fact]
@@ -582,10 +589,163 @@ public class ManagementAndExitTests
     }
 
     [Fact]
+    public void Peer_path_normalizes_and_parses_a_service_binpath()
+    {
+        Assert.Equal(@"C:\Program Files\ViraNet\ViraNet.exe", PeerPath.Normalize(@"\\?\C:\Program Files\ViraNet\ViraNet.exe"));
+        Assert.True(PeerPath.SameFile(@"C:\Program Files\ViraNet\\ViraNet.exe", @"c:/program files/viranet/viranet.exe"));
+        Assert.True(PeerPath.Under(@"C:\Program Files\ViraNet\ViraNet.exe", @"C:\Program Files\ViraNet"));
+        Assert.False(PeerPath.Under(@"C:\Program Files\ViraNetEvil\ViraNet.exe", @"C:\Program Files\ViraNet"));
+        Assert.Equal(@"C:\Program Files\ViraNet\ViraNet.exe", PeerPath.ExeFromBinPath(@"""C:\Program Files\ViraNet\ViraNet.exe"" --service"));
+        Assert.True(PeerPath.ThumbprintEquals("d5f79091772cc74299bf6f2ccfbf9cb07f52aa97", PeerPath.SignedThumbprint));
+        Assert.False(PeerPath.ThumbprintEquals("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", PeerPath.SignedThumbprint));
+    }
+
+    const string NeedAuth = ">PASSWORD:Need 'Auth' username/password";
+    const string NeedKey = ">PASSWORD:Need 'Private Key' password";
+    const string OkAuthUser = "SUCCESS: 'Auth' username entered, but not yet verified";
+    const string OkAuthPass = "SUCCESS: 'Auth' password entered, but not yet verified";
+    const string OkKeyPass = "SUCCESS: 'Private Key' password entered, but not yet verified";
+
+    static List<string> Sent(IEnumerable<PromptDriver.Step> steps) => steps.Where(s => s.Send != null).Select(s => s.Send!).ToList();
+
+    /// <summary>Plays management lines into the driver, like OpenVPN would answer them, and returns every command sent.</summary>
+    static List<string> Play(PromptDriver d, params string[] lines)
+    {
+        var all = new List<string>();
+        foreach (var l in lines) all.AddRange(Sent(d.OnLine(l)));
+        return all;
+    }
+
+    [Fact]
+    public void Prompts_auth_then_key_are_answered_in_order_one_at_a_time()
+    {
+        var d = new PromptDriver("ali", "pw", "kp");
+        Assert.Equal(new[] { "username \"Auth\" \"ali\"" }, Play(d, NeedAuth));
+        // Key prompt arrives while the username is still unconfirmed: queued, not sent.
+        Assert.Empty(Play(d, NeedKey));
+        Assert.Equal(new[] { "password \"Auth\" \"pw\"" }, Play(d, OkAuthUser));
+        Assert.Equal(new[] { "password \"Private Key\" \"kp\"" }, Play(d, OkAuthPass));
+        Assert.Empty(Play(d, OkKeyPass));
+    }
+
+    [Fact]
+    public void Prompts_key_before_auth_and_key_between_auth_steps()
+    {
+        var d = new PromptDriver("ali", "pw", "kp");
+        Assert.Equal(new[] { "password \"Private Key\" \"kp\"" }, Play(d, NeedKey));
+        Assert.Empty(Play(d, NeedAuth));
+        Assert.Equal(new[] { "username \"Auth\" \"ali\"" }, Play(d, OkKeyPass));
+        Assert.Equal(new[] { "password \"Auth\" \"pw\"" }, Play(d, OkAuthUser));
+        Assert.Empty(Play(d, OkAuthPass));
+
+        // Auth username confirmed, then the key prompt shows up before the Auth password goes out.
+        var e = new PromptDriver("ali", "pw", "kp");
+        Play(e, NeedAuth);
+        Assert.Equal(new[] { "password \"Auth\" \"pw\"" }, Play(e, OkAuthUser, NeedKey));
+        Assert.Equal(new[] { "password \"Private Key\" \"kp\"" }, Play(e, OkAuthPass));
+    }
+
+    [Fact]
+    public void Prompts_key_only_auth_only_error_and_timeout_keep_going()
+    {
+        var k = new PromptDriver("ali", "pw", "kp");
+        Assert.Equal(new[] { "password \"Private Key\" \"kp\"" }, Play(k, NeedKey));
+
+        // OpenVPN refuses a step: the next queued answer still goes out.
+        var e = new PromptDriver("ali", "pw", "kp");
+        Play(e, NeedAuth, NeedKey);
+        Assert.Equal(new[] { "password \"Auth\" \"pw\"" }, Play(e, "ERROR: unknown"));
+
+        // No confirmation at all: after the timeout the next answer is sent.
+        var t = new PromptDriver("ali", "pw", "kp");
+        var first = t.OnLine(NeedAuth);
+        var id = first.Single(s => s.Send != null).Id;
+        Play(t, NeedKey);
+        Assert.Empty(t.OnTimeout(id + 99));
+        Assert.Equal(new[] { "password \"Auth\" \"pw\"" }, Sent(t.OnTimeout(id)));
+
+        var missing = new PromptDriver("ali", "pw", "").OnLine(NeedKey);
+        Assert.Contains(missing, s => s.Error == "private key password missing");
+        Assert.DoesNotContain(missing, s => s.Send != null);
+    }
+
+    [Fact]
+    public void Prompt_notes_name_the_prompt_hide_secrets_and_never_classify_as_errors()
+    {
+        var d = new PromptDriver("ali", "S3cretPw", "K3yPass");
+        var notes = new List<string>();
+        foreach (var l in new[] { NeedAuth, NeedKey, OkAuthUser, OkAuthPass, OkKeyPass, "ERROR: x" })
+            notes.AddRange(d.OnLine(l).Where(s => s.Note != null).Select(s => s.Note!));
+        Assert.Contains(notes, n => n.Contains("account login") && n.Contains("username sent"));
+        Assert.Contains(notes, n => n.Contains("key-file") && n.Contains("password sent"));
+        foreach (var n in notes)
+        {
+            Assert.DoesNotContain("S3cretPw", n);
+            Assert.DoesNotContain("K3yPass", n);
+            Assert.DoesNotContain("ali\"", n);
+            // 0.7.4: "OpenVPN asked for the private key password; answered" was taken for a failure and tore the tunnel down.
+            Assert.Null(ConnectText.Classify(n));
+        }
+    }
+
+    [Fact]
+    public void Line_splitter_handles_several_lines_per_read_and_split_lines()
+    {
+        var s = new LineSplitter();
+        var all = new List<string>();
+        // two prompts and a state line in one chunk
+        all.AddRange(s.Feed(">PASSWORD:Need 'Auth' username/password\r\n>PASSWORD:Need 'Private Key' password\n>STATE:1,AUTH,,,,,,\n"));
+        Assert.Equal(3, all.Count);
+        Assert.Equal(NeedKey, all[1]);
+        // one line split across reads, even in the middle of a quoted name and between CR and LF
+        all.Clear();
+        all.AddRange(s.Feed(">PASSWORD:Need 'Pri"));
+        all.AddRange(s.Feed("vate Key' pass"));
+        Assert.Empty(all);
+        all.AddRange(s.Feed("word\r"));
+        Assert.Empty(all);
+        all.AddRange(s.Feed("\nSUCCESS: x\n"));
+        Assert.Equal(new[] { NeedKey, "SUCCESS: x" }, all);
+        // the password prompt has no newline
+        var p = new LineSplitter();
+        Assert.Empty(p.Feed("ENTER PASSWORD:"));
+        Assert.False(p.TakePendingIf("ENTER"));
+        Assert.True(p.TakePendingIf("ENTER PASSWORD:"));
+        Assert.Equal("", p.Pending);
+
+        // The same prompts through chunks of every size give the same answers.
+        const string wire = ">PASSWORD:Need 'Auth' username/password\n>PASSWORD:Need 'Private Key' password\n" +
+            "SUCCESS: 'Auth' username entered, but not yet verified\nSUCCESS: 'Auth' password entered, but not yet verified\n" +
+            "SUCCESS: 'Private Key' password entered, but not yet verified\n";
+        for (var size = 1; size <= wire.Length; size += 7)
+        {
+            var d = new PromptDriver("ali", "pw", "kp");
+            var sp = new LineSplitter();
+            var sent = new List<string>();
+            for (var i = 0; i < wire.Length; i += size)
+                foreach (var line in sp.Feed(wire.AsSpan(i, Math.Min(size, wire.Length - i)))) sent.AddRange(Sent(d.OnLine(line)));
+            Assert.Equal(new[] { "username \"Auth\" \"ali\"", "password \"Auth\" \"pw\"", "password \"Private Key\" \"kp\"" }, sent);
+        }
+    }
+
+    [Fact]
+    public void Bidi_embeds_persian_lines_only()
+    {
+        const string fa = "برنامهٔ دیگری به‌جای سرویس ViraNet پاسخ داد";
+        Assert.True(Bidi.HasRtl(fa));
+        Assert.False(Bidi.HasRtl("TLS Error: TLS key negotiation failed"));
+        Assert.Equal('\u202B' + fa + '\u202C', Bidi.EmbedRtl(fa));
+        Assert.Equal("OpenVPN 2.6.23", Bidi.EmbedRtl("OpenVPN 2.6.23"));
+        Assert.Equal(Bidi.EmbedRtl(fa), Bidi.EmbedRtl(Bidi.EmbedRtl(fa)));
+    }
+
+    [Fact]
     public void Version_code_matches_android()
     {
-        Assert.Equal(700, AppVersion.Code);
-        Assert.Equal("0.7.0", AppVersion.Name);
+        // Windows-only 0.7.6 on top of the Android 0.7.0 feature level.
+        Assert.Equal(706, AppVersion.Code);
+        Assert.Equal("0.7.6", AppVersion.Name);
+        Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
     }
@@ -598,4 +758,124 @@ public class ManagementAndExitTests
         Assert.Equal("کیلوبایت/ثانیه", unit);
         Assert.Equal("۱۴۰۵/۰۸/۱۱", Fmt.JalaliDate("1405/8/11 23:10"));
     }
+}
+
+public class ShopTests
+{
+    static JsonElement J(string s) { using var d = JsonDocument.Parse(s); return d.RootElement.Clone(); }
+
+    const string Plans = """
+        [{"id":1,"title":"a","price_toman":500000,"renew_toman":400000,"kind":"both","product_id":"11"},
+         {"id":2,"title":"b","price_toman":900000,"kind":"new","product_id":"12"},
+         {"id":3,"title":"c","price_toman":300000,"kind":"renew","product_id":"19"},
+         {"id":4,"title":"d","price_toman":100000}]
+        """;
+
+    [Fact]
+    public void Purchase_lists_every_offer_of_its_kind()
+    {
+        var ids = Shop.Visible(J(Plans), Shop.New, null).Select(p => JsonOpt.Long(p, "id")).ToArray();
+        Assert.Equal(new long[] { 1, 2, 4 }, ids);
+    }
+
+    [Fact]
+    public void Renewal_shows_only_the_account_offer()
+    {
+        var exact = Shop.Visible(J(Plans), Shop.Renew, J("""{"account_product_id":"19","account_group":"mr"}"""));
+        Assert.Equal(3, JsonOpt.Long(Assert.Single(exact), "id"));
+        var byGroup = Shop.Visible(J(Plans), Shop.Renew, J("""{"account_group":"s1s7"}""")).Select(p => JsonOpt.Long(p, "id")).ToArray();
+        Assert.Equal(new long[] { 1 }, byGroup);
+        Assert.Empty(Shop.Visible(J(Plans), Shop.Renew, J("""{"product_id":""}""")));
+        Assert.Empty(Shop.Visible(J(Plans), Shop.Renew, null));
+    }
+
+    [Fact]
+    public void Renewal_price_and_money_format()
+    {
+        var p = J(Plans)[0];
+        Assert.Equal(400000, Shop.Price(p, Shop.Renew));
+        Assert.Equal(500000, Shop.Price(p, Shop.New));
+        Assert.Equal(900000, Shop.Price(J(Plans)[1], Shop.Renew));
+        Assert.Equal("۵۰۰٬۰۰۰", Fmt.Money(500000));
+        Assert.Equal(7, JsonOpt.Long(J("""{"n":"7"}"""), "n"));
+    }
+}
+
+public class ProfileGuardTests
+{
+    [Fact]
+    public void Built_seed_profiles_are_accepted()
+    {
+        var seed = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../../backend/seed"));
+        var files = Directory.Exists(seed) ? Directory.GetFiles(seed, "*.ovpn") : Array.Empty<string>();
+        foreach (var f in files)
+            foreach (var mode in new[] { SplitMode.All, SplitMode.Only, SplitMode.Except })
+                Assert.Null(ProfileGuard.Problem(ProfileBuilder.Build(File.ReadAllText(f), mode).Text));
+        var sample = "client\nremote a.example 1194 tcp\ncipher AES-128-CBC\nauth SHA1\nauth-user-pass\n<ca>\nX\n</ca>\n<key>\nY\n</key>\n";
+        Assert.Null(ProfileGuard.Problem(ProfileBuilder.Build(sample, SplitMode.All).Text));
+    }
+
+    [Theory]
+    [InlineData("up C:\\x.bat")]
+    [InlineData("script-security 2")]
+    [InlineData("plugin x.dll")]
+    [InlineData("log C:\\Windows\\x.txt")]
+    [InlineData("auth-user-pass C:\\secret.txt")]
+    [InlineData("ca C:\\ca.crt")]
+    [InlineData("management 0.0.0.0 1")]
+    [InlineData("setenv PATH x")]
+    [InlineData("ignore-unknown-option up")]
+    [InlineData("<connection>")]
+    public void Dangerous_options_are_refused(string line)
+    {
+        Assert.NotNull(ProfileGuard.Problem("client\nremote a 1\n" + line + "\n"));
+    }
+}
+
+public class ExitReplyTests
+{
+    [Theory]
+    [InlineData("""{"ip":"203.0.113.8","country_code":"DE","city":"Frankfurt"}""", "203.0.113.8", "DE", "Frankfurt")]            // ipwho.is, geojs, ip.sb
+    [InlineData("""{"ip":"203.0.113.8","country_code":"NL","city":"Amsterdam","error":false}""", "203.0.113.8", "NL", "Amsterdam")]
+    [InlineData("""{"query":"203.0.113.8","countryCode":"FR","city":"Paris"}""", "203.0.113.8", "FR", "Paris")]                    // ip-api style
+    [InlineData("""{"ip":"203.0.113.8","country":"TR","city":"Istanbul","region":"x"}""", "203.0.113.8", "TR", "Istanbul")]     // ipinfo.io
+    [InlineData("""{"ip":"203.0.113.8","country_iso":"GB","city":"London"}""", "203.0.113.8", "GB", "London")]                    // ifconfig.co
+    [InlineData("""{"ip":"203.0.113.8","country":"FI"}""", "203.0.113.8", "FI", "")]                                               // country.is
+    public void Every_service_reply_shape_gives_ip_country_and_city(string json, string ip, string cc, string city)
+    {
+        var p = ExitPlace.Parse(json);
+        Assert.Equal((ip, cc, city), (p.Ip, p.Country, p.City));
+    }
+
+    [Fact]
+    public void A_full_country_name_is_not_taken_for_a_code() =>
+        Assert.Equal("", ExitPlace.Parse("""{"ip":"203.0.113.8","country":"Germany","city":"Berlin"}""").Country);
+
+    [Theory]
+    [InlineData("""{"error":true,"reason":"RateLimited"}""")]
+    [InlineData("""{"ip":"not-an-ip","country_code":"DE"}""")]
+    [InlineData("[]")]
+    public void Bad_replies_are_rejected(string json) =>
+        Assert.Throws<InvalidDataException>(() => ExitPlace.Parse(json));
+}
+
+public class ReconnectTests
+{
+    static readonly DateTime T = new(2026, 11, 29, 8, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Retries_when_the_old_session_just_ended() =>
+        Assert.True(Reconnect.ShouldRetry(FailKind.Concurrent, T, T, T.AddSeconds(10)));
+
+    [Fact]
+    public void Does_not_retry_on_a_first_connect_or_other_failures()
+    {
+        Assert.False(Reconnect.ShouldRetry(FailKind.Concurrent, default, T, T.AddSeconds(1)));
+        Assert.False(Reconnect.ShouldRetry(FailKind.Auth, T, T, T.AddSeconds(1)));
+        Assert.False(Reconnect.ShouldRetry(FailKind.Expired, T, T, T.AddSeconds(1)));
+    }
+
+    [Fact]
+    public void Gives_up_after_the_window() =>
+        Assert.False(Reconnect.ShouldRetry(FailKind.Rejected, T.AddSeconds(150), T, T.AddSeconds(151)));
 }

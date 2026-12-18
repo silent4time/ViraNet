@@ -19,6 +19,9 @@ public sealed class SettingsStore
     public string? SessionCredKey { get; set; }
     public string? SessionGroup { get; set; }
     public bool TrayHintShown { get; set; }
+    /// <summary>Last registered order (id and its lookup token), like Android prefs order_id / order_token.</summary>
+    public int? OrderId { get; set; }
+    public string? OrderToken { get; set; }
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
