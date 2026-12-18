@@ -1,0 +1,94 @@
+name: Android client
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "backend/seed/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "backend/seed/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "ndk;30.0.14904198" "cmake;3.31.6" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+      - name: Install swig and ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq swig ninja-build > /dev/null
+
+      - name: Build the unsigned release APK
+        working-directory: android
+        env:
+          VIRANET_BACKEND_URL: ${{ secrets.VIRANET_BACKEND_URL }}
+          VIRANET_OVPN_KEY_PASSPHRASE: ${{ secrets.VIRANET_OVPN_KEY_PASSPHRASE }}
+        run: |
+          args=(-PviranetUnsigned)
+          if [ -n "$VIRANET_BACKEND_URL" ]; then args+=("-PviranetBackendUrl=$VIRANET_BACKEND_URL"); fi
+          ./gradlew :main:assembleSkeletonOvpn23Release "${args[@]}" --no-daemon
+
+      - name: Sign with the official Android key from GitHub secrets
+        env:
+          KS_B64: ${{ secrets.VIRANET_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.VIRANET_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.VIRANET_ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.VIRANET_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Android signing secrets are missing"; exit 1
+          fi
+          umask 077
+          ks="$RUNNER_TEMP/viranet-release.p12"
+          printf '%s' "$KS_B64" | base64 -d > "$ks"
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          out=android/main/build/outputs/apk/skeletonOvpn23/release
+          apk=$(ls "$out"/*.apk | grep -v -- '-signed' | head -1)
+          ver=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/main/build.gradle.kts | head -1)
+          "$bt/zipalign" -p -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          printf '%s' "$KS_PASS" > "$RUNNER_TEMP/ks.pass"
+          printf '%s' "${KEY_PASS:-$KS_PASS}" > "$RUNNER_TEMP/key.pass"
+          "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-pass "file:$RUNNER_TEMP/ks.pass" \
+            --ks-key-alias "$KEY_ALIAS" --key-pass "file:$RUNNER_TEMP/key.pass" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$out/viranet-$ver-signed.apk" "$RUNNER_TEMP/aligned.apk"
+          rm -f "$ks" "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass" "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" verify --verbose --print-certs "$out/viranet-$ver-signed.apk" | tee "$RUNNER_TEMP/verify.txt"
+          want=dfcb83370d33f7cfcc8833375b2832aacb0a206b232334a1a106b44227f96ab2
+          got=$(grep -m1 'SHA-256 digest' "$RUNNER_TEMP/verify.txt" | awk '{print tolower($NF)}')
+          if [ "$got" != "$want" ]; then echo "::error::APK is not signed with the official viranet key"; exit 1; fi
+          echo "Signed viranet-$ver-signed.apk with the official key (SHA-256 $got)" >> "$GITHUB_STEP_SUMMARY"
+          (cd "$out" && sha256sum "viranet-$ver-signed.apk" > SHA256SUMS)
+
+      - name: Upload the signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: viranet-android-signed
+          path: |
+            android/main/build/outputs/apk/skeletonOvpn23/release/*-signed.apk
+            android/main/build/outputs/apk/skeletonOvpn23/release/SHA256SUMS
+          if-no-files-found: error
