@@ -300,6 +300,15 @@ public partial class MainWindow : Window
         return t;
     }
 
+    /// <summary>True while [page] is the page on screen (pages sit inside the footer shell added by SetScreen).</summary>
+    bool OnScreen(UIElement page)
+    {
+        if (Root.Children.Contains(page)) return true;
+        foreach (var child in Root.Children)
+            if (child is Panel panel && panel.Children.Contains(page)) return true;
+        return false;
+    }
+
     void SetScreen(UIElement content)
     {
         _refit = null;
@@ -473,7 +482,7 @@ public partial class MainWindow : Window
             catch (ApiException ex) { error = ex.Message; notConfigured = ex.Code == ApiException.NotConfigured; }
             catch (Exception) { error = ApiException.MsgUnreachable; }
         }
-        if (!Root.Children.Contains(page)) return;
+        if (!OnScreen(page)) return;
         col.Children.Remove(wait);
         if (cfg == null)
         {
@@ -733,7 +742,7 @@ public partial class MainWindow : Window
 
         async void Poll()
         {
-            if (!Root.Children.Contains(page)) return;
+            if (!OnScreen(page)) return;
             string? reply = null, problem = null;
             if (_preview) reply = PreviewOrder;
             else
@@ -749,7 +758,7 @@ public partial class MainWindow : Window
                 catch (ApiException ex) { problem = ex.Message; }
                 catch (Exception) { problem = ApiException.MsgUnreachable; }
             }
-            if (!Root.Children.Contains(page)) return;
+            if (!OnScreen(page)) return;
             JsonElement o = default;
             if (reply != null)
             {
