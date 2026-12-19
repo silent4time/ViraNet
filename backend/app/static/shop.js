@@ -451,7 +451,7 @@
     var baseLine = el("<div class='total'><span>مبلغ پایه</span><span></span></div>");
     baseLine.lastChild.textContent = money(sum);
     box.appendChild(baseLine);
-    var cwrap = el("<div class='coupon-box'><label>کد تخفیف<div class='coupon-row'><input name='coupon_code' type='text' dir='ltr' placeholder='مثلاً VIRANET20'><button type='button' class='tiny'>اعمال</button></div></label><p class='coupon-msg' hidden></p></div>");
+    var cwrap = el("<div class='coupon-box'><label>کد تخفیف<div class='coupon-row'><input name='coupon_code' type='text' dir='ltr' placeholder='مثلاً VIRANET20'><button type='button' class='pri coupon-apply'>اعمال</button></div></label><p class='coupon-msg' hidden></p></div>");
     var cInput = cwrap.querySelector("input");
     var cBtn = cwrap.querySelector("button");
     var cMsg = cwrap.querySelector(".coupon-msg");

@@ -25,6 +25,7 @@ html.busy::after{content:"";position:fixed;top:0;left:0;right:0;height:3px;z-ind
   animation:busy .7s linear infinite}
 @keyframes busy{from{background-position:100% 0}to{background-position:-40% 0}}
 body,button,input,select,textarea,code,pre,label{font-family:Vazirmatn,sans-serif;font-size:16px}
+*{font-family:Vazirmatn,sans-serif}
 a{color:var(--accent)}
 .skip{position:absolute;right:-999px;top:8px;background:var(--ink);color:var(--paper);padding:8px 12px;z-index:9;border-radius:10px}
 .skip:focus{right:8px}

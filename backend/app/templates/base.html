@@ -5,7 +5,7 @@
 <title>{{ s.panel_name }} | مدیریت</title>
 <link rel="preload" href="/static/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/VazirmatnB.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/admin.css?v=45">
+<link rel="stylesheet" href="/static/admin.css?v=46">
 <link rel="stylesheet" href="/static/admin-nav.css?v=3">
 <link rel="icon" href="/static/admin-icon-192.png?v=1" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/static/admin-apple-touch-icon.png?v=1">
@@ -81,7 +81,7 @@
 </header>
 {% endif %}
 <main id="content" tabindex="-1"><span id="sale-rev" hidden data-rev="{{ sale_rev }}"></span>{% if msg %}<div class="msg {{ 'err' if ('نشد' in msg or 'نیست' in msg or 'نامعتبر' in msg or 'نداد' in msg or 'بنویسید' in msg or 'نادرست' in msg or 'نپذیرفت' in msg) else '' }}">{{ msg }}</div>{% endif %}{% block c %}{% endblock %}
-<footer class="copy"><p><span dir="ltr">© 2026 Viranet</span> — تمامی حقوق محفوظ است</p></footer></main>
+<footer class="copy"><p>© ویرانت — طراحی و توسعه توسط ویرانت</p></footer></main>
 {% if signed %}</div>{% endif %}
 <div class="toast" id="toast" role="status"></div>
 <script src="/static/admin.js?v=26" defer></script>

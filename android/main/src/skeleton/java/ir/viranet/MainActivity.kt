@@ -299,6 +299,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
+    private val COPYRIGHT = "© ویرانت — طراحی و توسعه توسط ویرانت"
+
     private fun versionLabel(): String = try { "نسخه " + Fmt.fa(Updater.currentName(this)) } catch (_: Exception) { "" }
 
     /**
@@ -312,19 +314,36 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         screen = name
         val tTop = topTarget?.paddingTop ?: 0
         val rTop = root.paddingTop; val rBottom = root.paddingBottom
+        // Every page ends with the same copyright footer; the navigation-bar / keyboard inset goes under it.
+        val foot = copyrightFooter()
+        val fBottom = foot.paddingBottom
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(if (darkTop) P.navyDeep else P.paper)
+            addView(root, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            addView(foot, lp(MATCH, WRAP))
+        }
         root.setOnApplyWindowInsetsListener { v, insets ->
             val (top, bottom) = if (Build.VERSION.SDK_INT >= 30) {
                 val i = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
                 i.top to i.bottom
             } else @Suppress("DEPRECATION") (insets.systemWindowInsetTop to insets.systemWindowInsetBottom)
             if (topTarget != null) topTarget.setPadding(topTarget.paddingLeft, tTop + top, topTarget.paddingRight, topTarget.paddingBottom)
-            v.setPadding(v.paddingLeft, if (topTarget != null) rTop else rTop + top, v.paddingRight, rBottom + bottom)
+            v.setPadding(v.paddingLeft, if (topTarget != null) rTop else rTop + top, v.paddingRight, rBottom)
+            foot.setPadding(foot.paddingLeft, foot.paddingTop, foot.paddingRight, fBottom + bottom)
             insets
         }
-        setContentView(root)
+        setContentView(shell)
         root.requestApplyInsets()
         statusBar(darkTop)
         setBack(back)
+    }
+
+    /** Footer shown under every page: copyright line in Vazirmatn. */
+    private fun copyrightFooter() = u.text(COPYRIGHT, 11.5f, false, P.faint).apply {
+        gravity = Gravity.CENTER
+        setBackgroundColor(P.paper)
+        setPaddingRelative(dp(12), dp(4), dp(12), dp(8))
     }
 
     @Suppress("DEPRECATION")
@@ -1417,7 +1436,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         if (group.childCount > 0) {
             val (cBox, cInput) = simpleField("کد تخفیف (اختیاری)", false)
             val cMsg = u.text("", 13.5f, false, P.muted).apply { visibility = View.GONE; setPaddingRelative(0, dp(6), 0, 0) }
-            val cBtn = u.secondary("اعمال کد تخفیف") {}
+            val cBtn = u.primary("اعمال") {}.apply { contentDescription = "اعمال کد تخفیف" }
             cBtn.setOnClickListener {
                 val code = cInput.text.toString().trim()
                 val pid = group.checkedRadioButtonId
@@ -1442,9 +1461,17 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                     }
                 }
             }
+            // Label on its own line; the field and a real themed «اعمال» button side by side, same height.
+            val cField = cBox.getChildAt(1)
+            cBox.removeViewAt(1)
+            val cRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            cRow.addView(cField, lp(0, MATCH, 1f))
+            cBtn.minimumHeight = dp(52)
+            cBtn.setPaddingRelative(dp(20), 0, dp(20), 0)
+            cBtn.minWidth = dp(92)
+            cRow.addView(cBtn, lp(WRAP, MATCH).apply { marginStart = dp(8) })
+            cBox.addView(cRow, lp(MATCH, WRAP))
             plansCard.addView(cBox)
-            u.gap(plansCard, 8)
-            plansCard.addView(cBtn, lp(MATCH, WRAP))
             plansCard.addView(cMsg, lp(MATCH, WRAP))
         }
         c.addView(plansCard, lp(MATCH, WRAP)); u.gap(c, 12)

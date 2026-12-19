@@ -20,7 +20,8 @@ body{
   font-size:16px;line-height:1.65;
   padding-bottom:env(safe-area-inset-bottom)
 }
-button,input{font:inherit;color:inherit}
+button,input,select,textarea{font-family:Vazirmatn,Tahoma,sans-serif;font:inherit;color:inherit}
+*{font-family:Vazirmatn,Tahoma,sans-serif}
 a{color:inherit}
 :focus{outline:none}
 :focus-visible{outline:3px solid var(--g2);outline-offset:2px}
@@ -301,8 +302,9 @@ body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:100%;max-wi
 }
 
 .coupon-box{margin:10px 0}
-.coupon-row{display:flex;gap:8px;margin-top:4px}
-.coupon-row input{flex:1}
+.coupon-row{display:flex;gap:8px;margin-top:4px;align-items:stretch}
+.coupon-row input{flex:1;min-width:0}
+.coupon-row .coupon-apply,.cart .coupon-row .coupon-apply{flex:none;width:auto;min-width:92px;min-height:46px;padding:0 20px;align-self:stretch;font-size:15px;white-space:nowrap}
 .coupon-msg{font-size:13px;margin:6px 0 0}
 .coupon-msg.ok{color:#0f766e}
 .coupon-msg.err{color:#dc2626}

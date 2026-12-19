@@ -287,6 +287,19 @@ public partial class MainWindow : Window
         };
     }
 
+    /// <summary>Footer shown under every page: copyright line in Vazirmatn.</summary>
+    internal const string CopyrightText = "© ویرانت — طراحی و توسعه توسط ویرانت";
+
+    static TextBlock CopyrightFooter()
+    {
+        var t = UiKit.Text(CopyrightText, 11.5, false, UiKit.Faint);
+        if (UiKit.Font != null) t.FontFamily = UiKit.Font;
+        t.TextAlignment = TextAlignment.Center;
+        t.HorizontalAlignment = HorizontalAlignment.Center;
+        t.Margin = new Thickness(12, 4, 12, 8);
+        return t;
+    }
+
     void SetScreen(UIElement content)
     {
         _refit = null;
@@ -296,7 +309,12 @@ public partial class MainWindow : Window
             fe.SnapsToDevicePixels = true;
         }
         Root.Children.Clear();
-        Root.Children.Add(content);
+        var shell = new DockPanel { LastChildFill = true, Background = UiKit.Paper };
+        var foot = CopyrightFooter();
+        DockPanel.SetDock(foot, Dock.Bottom);
+        shell.Children.Add(foot);
+        shell.Children.Add(content);
+        Root.Children.Add(shell);
     }
 
     /// <summary>Header bar of the inner pages (about, tunnel apps): back arrow and title.</summary>
@@ -515,7 +533,7 @@ public partial class MainWindow : Window
             var cMsg = UiKit.Text("", 13.5, false, UiKit.Muted);
             cMsg.Visibility = Visibility.Collapsed;
             Button cBtn = null!;
-            cBtn = UiKit.Secondary("اعمال کد تخفیف", async () =>
+            cBtn = UiKit.Primary("اعمال", async () =>
             {
                 var code = cInput.Text.Trim();
                 if (code.Length == 0 || plan() is not int pid) { appliedCoupon = ""; couponFinal = 0; cMsg.Visibility = Visibility.Collapsed; return; }
@@ -557,10 +575,24 @@ public partial class MainWindow : Window
                 }
                 finally { cBtn.IsEnabled = true; }
             });
+            // Label on its own line; the field and a real themed «اعمال» button side by side, same height.
+            var cField = (Border)cBox.Children[cBox.Children.Count - 1];
+            cBox.Children.Remove(cField);
+            var cRow = new Grid();
+            cRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            cField.MinHeight = 52;
+            cRow.Children.Add(cField);
+            cBtn.MinWidth = 92;
+            cBtn.MinHeight = 52;
+            cBtn.Margin = new Thickness(8, 0, 0, 0);
+            cBtn.VerticalAlignment = VerticalAlignment.Stretch;
+            System.Windows.Automation.AutomationProperties.SetName(cBtn, "اعمال کد تخفیف");
+            Grid.SetColumn(cBtn, 1);
+            cRow.Children.Add(cBtn);
+            cBox.Children.Add(cRow);
             plansCol.Children.Add(UiKit.Gap(10));
             plansCol.Children.Add(cBox);
-            plansCol.Children.Add(UiKit.Gap(8));
-            plansCol.Children.Add(cBtn);
             plansCol.Children.Add(cMsg);
         }
         c.Children.Add(UiKit.CardBox(plansCol, 20, 16));
@@ -2582,6 +2614,8 @@ public partial class MainWindow : Window
         ShowHome();
         ConfirmLogout();
         Snap(Path.Combine(folder, "7-logout.png"));
+        ShowBuy(Shop.New);
+        Snap(Path.Combine(folder, "8-buy.png"));
         ShowBuy(Shop.Renew);
         Snap(Path.Combine(folder, "8-renew.png"));
         ShowOrder();
