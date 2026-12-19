@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -27,6 +28,8 @@ public partial class MainWindow : Window
     string? _user;
     string? _pass;
     string? _account;
+    /// <summary>Jalali expiry from a finished invoice, until the next login confirms it.</summary>
+    string? _renewExpire;
     string? _rejected;
     string _phase = "idle";
     FailKind? _fail;
@@ -197,11 +200,16 @@ public partial class MainWindow : Window
                 return await api.LoginAsync(user, pass, background: true).ConfigureAwait(false);
             });
             _account = json;
+            if (!string.IsNullOrEmpty(_renewExpire))
+            {
+                _account = OverlayExpire(json, _renewExpire);
+                _renewExpire = null;
+            }
             _rejected = null;
-            _settings.SessionAccount = json;
-            _settings.SessionGroup = GroupOf(json);
+            _settings.SessionAccount = _account;
+            _settings.SessionGroup = GroupOf(_account);
             _settings.Save();
-            if (_phase == "idle") ShowHome();
+            if (_phase != "connecting") ShowHome();
         }
         catch (ApiException ex) when (LoginLogic.DefiniteReject(ex))
         {
@@ -528,45 +536,8 @@ public partial class MainWindow : Window
             plansCol.Children.Add(none);
         }
         var plan = Choices<int>(plansCol, items, items.Count == 1 ? items[0].Item1 : null);
-        if (cardOn && items.Count > 0)
-        {
-            var note = UiKit.Text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5, false, UiKit.Muted);
-            note.Margin = new Thickness(0, 10, 0, 0);
-            plansCol.Children.Add(note);
-        }
         c.Children.Add(UiKit.CardBox(plansCol, 20, 16));
         c.Children.Add(UiKit.Gap(12));
-
-        var cards = new List<(string Number, string Sub)>();
-        if (cfg.TryGetProperty("cards", out var cs) && cs.ValueKind == JsonValueKind.Array)
-            foreach (var cd in cs.EnumerateArray())
-            {
-                var number = JsonOpt.Str(cd, "number");
-                if (number.Trim().Length == 0) continue;
-                cards.Add((number, string.Join(" · ", new[] { JsonOpt.Str(cd, "holder"), JsonOpt.Str(cd, "bank") }.Where(s => s.Trim().Length > 0))));
-            }
-        if (cards.Count == 0 && JsonOpt.Str(cfg, "card_number").Trim().Length > 0)
-            cards.Add((JsonOpt.Str(cfg, "card_number"), string.Join(" · ", new[] { JsonOpt.Str(cfg, "card_holder"), JsonOpt.Str(cfg, "card_bank") }.Where(s => s.Trim().Length > 0))));
-        if (cardOn && cards.Count > 0)
-        {
-            var pay = new StackPanel();
-            pay.Children.Add(UiKit.Text("واریز به این کارت", 15, true, UiKit.Navy));
-            foreach (var (number, sub) in cards)
-            {
-                var grouped = string.Join(" ", Enumerable.Range(0, (number.Length + 3) / 4).Select(i => number.Substring(i * 4, Math.Min(4, number.Length - i * 4))));
-                var n = UiKit.Ltr(Fmt.Fa(grouped), 21, true, UiKit.Ink);
-                n.Margin = new Thickness(0, 8, 0, 2);
-                pay.Children.Add(n);
-                if (sub.Length > 0) pay.Children.Add(UiKit.Text(sub, 14, false, UiKit.Muted));
-                pay.Children.Add(UiKit.Gap(10));
-                Button copy = null!;
-                var num = number;
-                copy = UiKit.Secondary("کپی شماره کارت", () => CopyWithFeedback(copy, num, "شماره کارت کپی شد"));
-                pay.Children.Add(copy);
-            }
-            c.Children.Add(UiKit.CardBox(pay, 20, 16));
-            c.Children.Add(UiKit.Gap(12));
-        }
 
         var methodItems = new List<(int, string, string?)>();
         if (cardOn) methodItems.Add((1, "کارت به کارت", null));
@@ -582,9 +553,6 @@ public partial class MainWindow : Window
             c.Children.Add(UiKit.Gap(12));
         }
 
-        var (trackBox, track) = SimpleField("کد پیگیری، اگر بانک داده");
-        var (lastBox, last4) = SimpleField("۴ رقم آخر کارت پرداخت‌کننده");
-        last4.MaxLength = 4;
         var err = UiKit.Text("", 14, false, UiKit.Danger);
         err.Margin = new Thickness(0, 8, 0, 0);
         err.Visibility = Visibility.Collapsed;
@@ -596,19 +564,17 @@ public partial class MainWindow : Window
             var amount = prices.TryGetValue(planId, out var a) ? a : 0L;
             err.Visibility = Visibility.Collapsed;
             send.IsEnabled = false;
-            send.Content = "در حال ثبت…";
+            send.Content = "در حال صدور…";
             if (_preview) return;
             string? reply = null, problem = null;
             var u = _user ?? "";
             var pw = _pass ?? "";
-            var tr = track.Text;
-            var l4 = last4.Text;
             try
             {
                 reply = await Task.Run(async () =>
                 {
                     using var api = new ApiClient(_config.BackendUrl);
-                    return await api.OrderAsync(kind, planId, tr, l4, u, pw, how, amount);
+                    return await api.OrderAsync(kind, planId, "", "", u, pw, how, amount);
                 });
             }
             catch (ApiException ex) { problem = ex.Message; }
@@ -629,12 +595,10 @@ public partial class MainWindow : Window
             err.Text = problem ?? ApiException.MsgUnreachable;
             err.Visibility = Visibility.Visible;
             send.IsEnabled = true;
-            send.Content = "ثبت پرداخت";
+            send.Content = "صدور فاکتور";
         }
-        send = UiKit.Primary("ثبت پرداخت", Submit);
+        send = UiKit.Primary("صدور فاکتور", Submit);
         var form = new StackPanel();
-        form.Children.Add(trackBox);
-        form.Children.Add(lastBox);
         form.Children.Add(err);
         form.Children.Add(UiKit.Gap(14));
         form.Children.Add(send);
@@ -655,20 +619,12 @@ public partial class MainWindow : Window
     void ShowOrder()
     {
         var col = SubPage("پیگیری سفارش", BackFromShop);
-        var box = new StackPanel();
-        var st = UiKit.Text("در حال بررسی سفارش…", 17, true, UiKit.Ink);
-        var info = UiKit.Text("", 15, false, UiKit.Ink);
-        info.Margin = new Thickness(0, 6, 0, 0);
-        box.Children.Add(st);
-        box.Children.Add(info);
-        var actions = new StackPanel();
-        box.Children.Add(actions);
-        col.Children.Add(UiKit.CardBox(box, 20, 18));
+        var host = new StackPanel();
+        col.Children.Add(host);
         var page = UiKit.Scroller(col);
         SetScreen(page);
         var id = _settings.OrderId ?? 0;
         var tok = _settings.OrderToken ?? "";
-        Button? copyAmount = null;
 
         async void Poll()
         {
@@ -695,64 +651,16 @@ public partial class MainWindow : Window
                 try { using var d = JsonDocument.Parse(reply); o = d.RootElement.Clone(); }
                 catch (JsonException) { problem = ApiException.MsgUnreachable; }
             }
+            host.Children.Clear();
             if (o.ValueKind != JsonValueKind.Object)
             {
-                info.Text = problem ?? ApiException.MsgUnreachable;
-                info.Foreground = UiKit.Danger;
+                host.Children.Add(UiKit.Text(problem ?? ApiException.MsgUnreachable, 15, false, UiKit.Danger));
                 Later(8);
                 return;
             }
-            info.Foreground = UiKit.Ink;
-            st.Text = "سفارش " + Fmt.Fa(id) + ": " + JsonOpt.Str(o, "status_fa");
-            switch (JsonOpt.Str(o, "status"))
-            {
-                case "done":
-                    var hasPassword = o.TryGetProperty("password", out var pv) && pv.ValueKind == JsonValueKind.String;
-                    var newUser = JsonOpt.Str(o, "username");
-                    var newPass = hasPassword ? pv.GetString() ?? "" : "";
-                    if (hasPassword)
-                        info.Text = "نام کاربری: " + newUser + "\nرمز عبور: " + newPass + "\nانقضا: " + Fmt.JalaliDate(JsonOpt.Str(o, "expire_at_jalali"));
-                    else
-                        info.Text = "تمدید انجام شد. انقضای جدید: " + Fmt.JalaliDate(JsonOpt.Str(o, "expire_at_jalali"));
-                    _settings.OrderId = null;
-                    _settings.OrderToken = null;
-                    if (!_preview) _settings.Save();
-                    actions.Children.Clear();
-                    actions.Children.Add(UiKit.Gap(12));
-                    actions.Children.Add(UiKit.Primary("ورود به حساب", () =>
-                    {
-                        if (hasPassword) SignInWith(newUser, newPass);
-                        else if (_user != null) { ShowHome(); _ = RecheckAsync(); }
-                        else ShowLogin(null);
-                    }));
-                    break;
-                case "rejected":
-                    info.Text = "پرداخت تأیید نشد.";
-                    info.Foreground = UiKit.Danger;
-                    break;
-                case "expired":
-                    info.Text = "مهلت این سفارش تمام شد. دوباره ثبت کنید و مبلغ تازه را واریز کنید.";
-                    info.Foreground = UiKit.Danger;
-                    break;
-                default:
-                    var payable = JsonOpt.Long(o, "amount");
-                    var how = JsonOpt.Str(o, "method");
-                    info.Text = payable > 0 && (how.Length == 0 || how == "card")
-                        ? "دقیقاً " + Fmt.Money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
-                        : "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود.";
-                    if (payable > 0 && copyAmount == null)
-                    {
-                        actions.Children.Add(UiKit.Gap(10));
-                        Button b = null!;
-                        b = UiKit.Secondary("کپی مبلغ", () => CopyWithFeedback(b, payable.ToString(System.Globalization.CultureInfo.InvariantCulture), "مبلغ کپی شد"));
-                        copyAmount = b;
-                        actions.Children.Add(b);
-                    }
-                    var payRef = JsonOpt.Str(o, "pay_ref");
-                    if (payRef.Trim().Length > 0) info.Text += "\nشناسه پرداخت: " + payRef;
-                    Later(5);
-                    break;
-            }
+            PaintBill(host, o);
+            var status = JsonOpt.Str(o, "status");
+            if (status is not ("done" or "rejected" or "expired" or "cancelled")) Later(5);
         }
         void Later(int seconds)
         {
@@ -762,6 +670,286 @@ public partial class MainWindow : Window
             t.Start();
         }
         Poll();
+    }
+
+    static int BillStep(string status) => status switch
+    {
+        "done" => 3,
+        "processing" or "review" or "paid" => 2,
+        "pending" => 1,
+        _ => 0
+    };
+
+    static string BillStatus(JsonElement o)
+    {
+        var status = JsonOpt.Str(o, "status");
+        var receipt = JsonOpt.Bool(o, "receipt");
+        if (status == "done") return "تکمیل شد";
+        if ((status == "review" || status == "processing") && receipt) return "در حال تکمیل";
+        if (status is "review" or "processing" or "paid") return "در حال تأیید";
+        if (status == "pending") return "در انتظار واریز";
+        return JsonOpt.Str(o, "status_fa");
+    }
+
+    static string BillLead(JsonElement o)
+    {
+        var status = JsonOpt.Str(o, "status");
+        var receipt = JsonOpt.Bool(o, "receipt");
+        if (status == "done") return "سفارش شما کامل شد.";
+        if ((status == "review" || status == "processing") && receipt) return "رسید ارسال شد. سفارش در حال تکمیل است.";
+        if (status is "review" or "processing" or "paid") return "واریز ثبت شد. سفارش در حال تکمیل است.";
+        if (status == "pending" && receipt) return "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند.";
+        if (status == "pending") return "مبلغ زیر را به شماره کارت واریز کنید.";
+        return "";
+    }
+
+    static long BillRial(JsonElement o)
+    {
+        var rial = JsonOpt.Long(o, "rial");
+        if (rial > 0) return rial;
+        var amount = JsonOpt.Long(o, "amount");
+        return amount > 0 ? amount * 10 : 0;
+    }
+
+    static string GroupCard(string raw)
+    {
+        var digits = new string(raw.Where(char.IsDigit).ToArray());
+        if (digits.Length == 0) digits = raw.Trim();
+        var parts = new List<string>();
+        for (var i = 0; i < digits.Length; i += 4)
+            parts.Add(digits.Substring(i, Math.Min(4, digits.Length - i)));
+        return string.Join(" ", parts);
+    }
+
+    UIElement BillSteps(int step)
+    {
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        var labels = new[] { "صدور", "واریز", "بررسی", "تکمیل" };
+        for (var i = 0; i < labels.Length; i++)
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var i = 0; i < labels.Length; i++)
+        {
+            var on = i <= step;
+            var col = new StackPanel { Margin = new Thickness(3, 0, 3, 0) };
+            col.Children.Add(new Border
+            {
+                Height = 5,
+                CornerRadius = new CornerRadius(99),
+                Background = on ? UiKit.Teal : UiKit.IdleSoft
+            });
+            var label = UiKit.Text(labels[i], 12, i == step, on ? UiKit.Teal : UiKit.Muted);
+            label.TextAlignment = TextAlignment.Center;
+            label.Margin = new Thickness(0, 6, 0, 0);
+            col.Children.Add(label);
+            Grid.SetColumn(col, i);
+            row.Children.Add(col);
+        }
+        return row;
+    }
+
+    void PaintBill(StackPanel host, JsonElement o)
+    {
+        var status = JsonOpt.Str(o, "status");
+        var box = new StackPanel();
+        box.Children.Add(BillSteps(BillStep(status)));
+        var lead = BillLead(o);
+        if (lead.Length > 0)
+        {
+            var line = UiKit.Text(lead, 15, true, status == "done" ? UiKit.Teal : UiKit.Ink);
+            line.Margin = new Thickness(0, 12, 0, 0);
+            box.Children.Add(line);
+        }
+        var head = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = UiKit.Text((JsonOpt.Str(o, "kind") == Shop.Renew ? "تمدید " : "خرید ") + JsonOpt.Str(o, "plan"), 16, true, UiKit.Ink);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        head.Children.Add(title);
+        Brush pillFg = UiKit.Muted, pillBg = UiKit.IdleSoft;
+        if (status == "done") { pillFg = UiKit.Teal; pillBg = UiKit.TealSoft; }
+        else if (status is "processing" or "review" or "paid") { pillFg = UiKit.Amber; pillBg = UiKit.AmberSoft; }
+        var pill = new Border
+        {
+            Background = pillBg,
+            CornerRadius = new CornerRadius(99),
+            Padding = new Thickness(10, 4, 10, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+            Child = UiKit.Text(BillStatus(o), 12, true, pillFg)
+        };
+        Grid.SetColumn(pill, 1);
+        head.Children.Add(pill);
+        box.Children.Add(head);
+
+        var discount = JsonOpt.Long(o, "discount_toman");
+        if (discount > 0)
+        {
+            var baseAmount = JsonOpt.Long(o, "base_amount");
+            if (baseAmount <= 0) baseAmount = JsonOpt.Long(o, "amount") + discount;
+            var code = JsonOpt.Str(o, "coupon_code").Trim();
+            var extra = code.Length > 0 ? " (" + code + ")" : "";
+            var disc = UiKit.Text("مبلغ پایه: " + Fmt.Money(baseAmount) + " تومان · تخفیف: " + Fmt.Money(discount) + " تومان" + extra, 13, false, UiKit.Muted);
+            disc.Margin = new Thickness(0, 8, 0, 0);
+            box.Children.Add(disc);
+        }
+
+        var rial = BillRial(o);
+        if (rial > 0)
+        {
+            var sum = new StackPanel();
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var cap = UiKit.Text("مبلغ قابل واریز", 13, false, UiKit.Muted);
+            cap.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(cap);
+            Button copy = null!;
+            var digits = rial.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            copy = UiKit.Link("کپی مبلغ", () => CopyWithFeedback(copy, digits, "مبلغ کپی شد"), UiKit.Teal, 13);
+            copy.HorizontalAlignment = HorizontalAlignment.Left;
+            copy.MinHeight = 0;
+            copy.Padding = new Thickness(8, 0, 0, 0);
+            Grid.SetColumn(copy, 1);
+            row.Children.Add(copy);
+            sum.Children.Add(row);
+            var amount = UiKit.Text(Fmt.Money(rial) + " ریال", 22, true, UiKit.Teal);
+            amount.Margin = new Thickness(0, 4, 0, 0);
+            sum.Children.Add(amount);
+            box.Children.Add(new Border
+            {
+                Background = UiKit.IdleSoft,
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 12, 0, 0),
+                Child = sum
+            });
+            var baseRial = JsonOpt.Long(o, "amount") * 10;
+            var unique = JsonOpt.Bool(o, "unique_amount") || (baseRial > 0 && rial != baseRial);
+            if (unique && status == "pending")
+            {
+                var note = UiKit.Text("لطفاً مبلغ را دقیق واریز نمایید", 13.5, true, UiKit.Amber);
+                note.Margin = new Thickness(0, 8, 0, 0);
+                box.Children.Add(note);
+            }
+        }
+
+        var showCard = status is "pending" or "processing" or "review";
+        var number = JsonOpt.Str(o, "card");
+        if (showCard && number.Trim().Length > 0)
+        {
+            var pay = new StackPanel();
+            var tag = UiKit.Text("کارت ویراکارت", 13, false, Brushes.White);
+            tag.Opacity = 0.85;
+            pay.Children.Add(tag);
+            var grouped = UiKit.Ltr(Fmt.Fa(GroupCard(number)), 20, true, Brushes.White);
+            grouped.Margin = new Thickness(0, 6, 0, 8);
+            pay.Children.Add(grouped);
+            var cardDigits = new string(number.Where(char.IsDigit).ToArray());
+            if (cardDigits.Length == 0) cardDigits = number.Trim();
+            Button copyCard = null!;
+            copyCard = UiKit.Secondary("کپی شماره کارت", () => CopyWithFeedback(copyCard, cardDigits, "شماره کارت کپی شد"), Brushes.White, 14, 40);
+            copyCard.Background = new SolidColorBrush(Color.FromArgb(0x29, 0xFF, 0xFF, 0xFF));
+            copyCard.BorderBrush = Brushes.Transparent;
+            pay.Children.Add(copyCard);
+            box.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(18),
+                Padding = new Thickness(16, 14, 16, 14),
+                Margin = new Thickness(0, 12, 0, 0),
+                Background = new LinearGradientBrush(
+                    Color.FromRgb(0x0F, 0x3A, 0x5E),
+                    Color.FromRgb(0x1A, 0x82, 0xAC),
+                    new Point(0, 0),
+                    new Point(1, 1)),
+                Child = pay
+            });
+            var who = string.Join(" — ", new[] { JsonOpt.Str(o, "bank"), JsonOpt.Str(o, "holder") }.Where(s => s.Trim().Length > 0));
+            if (who.Length > 0)
+            {
+                var whoLine = UiKit.Text(who, 13.5, false, UiKit.Muted);
+                whoLine.Margin = new Thickness(0, 6, 0, 0);
+                box.Children.Add(whoLine);
+            }
+        }
+        else if (status == "pending")
+        {
+            var missing = UiKit.Text("شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.", 14, false, UiKit.Muted);
+            missing.Margin = new Thickness(0, 10, 0, 0);
+            box.Children.Add(missing);
+        }
+
+        if (status == "done")
+        {
+            RememberRenewed(o);
+            var hasPassword = o.TryGetProperty("password", out var pv) && pv.ValueKind == JsonValueKind.String && (pv.GetString() ?? "").Length > 0;
+            var newUser = JsonOpt.Str(o, "username");
+            var newPass = hasPassword ? pv.GetString() ?? "" : "";
+            var exp = JsonOpt.Str(o, "expire_at_jalali").Trim();
+            var rows = new List<(string, string)>();
+            if (newUser.Trim().Length > 0) rows.Add(("نام کاربری", newUser));
+            if (newPass.Length > 0) rows.Add(("رمز عبور", newPass));
+            if (exp.Length > 0) rows.Add(("انقضا", Fmt.JalaliDate(exp)));
+            if (rows.Count > 0) box.Children.Add(UiKit.Gap(12));
+            foreach (var (label, value) in rows)
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+                var name = UiKit.Text(label, 13, false, UiKit.Muted);
+                name.VerticalAlignment = VerticalAlignment.Center;
+                line.Children.Add(name);
+                var valueText = label == "انقضا" ? UiKit.Text(value, 15, true, UiKit.Ink) : UiKit.Ltr(value, 15, true, UiKit.Ink);
+                valueText.Margin = new Thickness(8, 0, 0, 0);
+                valueText.VerticalAlignment = VerticalAlignment.Center;
+                line.Children.Add(valueText);
+                box.Children.Add(line);
+            }
+            box.Children.Add(UiKit.Gap(12));
+            box.Children.Add(UiKit.Primary("ورود به حساب", () =>
+            {
+                if (hasPassword) SignInWith(newUser, newPass);
+                else if (_user != null) { ShowHome(); _ = RecheckAsync(); }
+                else ShowLogin(null);
+            }));
+            _settings.OrderId = null;
+            _settings.OrderToken = null;
+            if (!_preview) _settings.Save();
+        }
+        else
+        {
+            var user = JsonOpt.Str(o, "username").Trim();
+            if (user.Length > 0)
+            {
+                var note = UiKit.Text("نام کاربری: " + user, 14, false, UiKit.Muted);
+                note.Margin = new Thickness(0, 8, 0, 0);
+                box.Children.Add(note);
+            }
+        }
+        host.Children.Add(UiKit.CardBox(box, 20, 18));
+    }
+
+    /// <summary>Keep the invoice expiry until login returns the same date, so a stale memory cannot paint the old day count.</summary>
+    void RememberRenewed(JsonElement o)
+    {
+        var exp = JsonOpt.Str(o, "expire_at_jalali").Trim();
+        if (exp.Length == 0) return;
+        _renewExpire = exp;
+        if (string.IsNullOrWhiteSpace(_account)) return;
+        _account = OverlayExpire(_account, exp);
+        _settings.SessionAccount = _account;
+        if (!_preview) _settings.Save();
+    }
+
+    static string OverlayExpire(string json, string exp)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject node) return json;
+            var got = node["expire_at_jalali"] is JsonValue v && v.TryGetValue<string>(out var s) ? (s ?? "").Trim() : "";
+            if (got == exp) return json;
+            node["expire_at_jalali"] = exp;
+            node.Remove("remaining_days");
+            return node.ToJsonString();
+        }
+        catch (JsonException) { return json; }
     }
 
     /// <summary>Signs in with the credentials of a finished purchase (Android remember + refresh).</summary>
@@ -774,7 +962,13 @@ public partial class MainWindow : Window
         }));
         if (outcome is LoginLogic.Outcome.Ok ok)
         {
-            Accept(user, pass, ok.AccountJson);
+            var json = ok.AccountJson;
+            if (!string.IsNullOrEmpty(_renewExpire))
+            {
+                json = OverlayExpire(json, _renewExpire);
+                _renewExpire = null;
+            }
+            Accept(user, pass, json);
             return;
         }
         _settings.SessionUser = LoginLogic.NormalizeUser(user);
@@ -1316,9 +1510,9 @@ public partial class MainWindow : Window
             who.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             who.Children.Add(UiKit.Icon(UiKit.Icons.User, UiKit.Navy, u.Icon));
             var whoName = UiKit.Ltr(_user ?? "", u.NameFont, true, UiKit.Ink);
-            whoName.Margin = new Thickness(10, 0, 0, 0);
+            whoName.Margin = new Thickness(0, 0, 10, 0);
             whoName.VerticalAlignment = VerticalAlignment.Center;
-            whoName.HorizontalAlignment = HorizontalAlignment.Left;
+            whoName.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(whoName, 1);
             who.Children.Add(whoName);
             accBox.Children.Add(who);
@@ -1330,20 +1524,31 @@ public partial class MainWindow : Window
                 var expire = JsonOpt.Str(a, "expire_at_jalali");
                 if (!offline && (status.Length > 0 || expire.Length > 0))
                 {
-                    var parts = new List<string>();
-                    if (status.Length > 0) parts.Add("اشتراک: " + status);
-                    if (expire.Length > 0) parts.Add("انقضا: " + Fmt.JalaliDate(expire));
-                    var days = JsonOpt.Str(a, "remaining_days");
-                    if (days.Length > 0) parts.Add(Fmt.Fa(days) + " روز مانده");
+                    var head = new List<string>();
+                    if (status.Length > 0) head.Add("اشتراک: " + status);
                     if (a.TryGetProperty("status_badges", out var badges) && badges.ValueKind == JsonValueKind.Array)
                         foreach (var b in badges.EnumerateArray())
                         {
                             var s = b.ValueKind == JsonValueKind.String ? (b.GetString() ?? "").Trim() : "";
-                            if (s.Length > 0 && s != status) parts.Add(s);
+                            if (s.Length > 0 && s != status) head.Add(s);
                         }
-                    var line = UiKit.Text(string.Join("  ·  ", parts), u.Body, false, status == "فعال" ? UiKit.Teal : UiKit.Muted);
-                    line.Margin = new Thickness(0, 6, 0, 0);
-                    accBox.Children.Add(line);
+                    var when = new List<string>();
+                    if (expire.Length > 0) when.Add("انقضا: " + Fmt.JalaliDate(expire));
+                    var days = JsonOpt.Str(a, "remaining_days");
+                    if (days.Length > 0) when.Add(Fmt.Fa(days) + " روز مانده");
+                    var color = status == "فعال" ? UiKit.Teal : UiKit.Muted;
+                    if (head.Count > 0)
+                    {
+                        var line = UiKit.Text(string.Join("  ·  ", head), u.Body, false, color);
+                        line.Margin = new Thickness(0, 6, 0, 0);
+                        accBox.Children.Add(line);
+                    }
+                    if (when.Count > 0)
+                    {
+                        var line = UiKit.Text(string.Join("  ·  ", when), u.Body, false, color);
+                        line.Margin = new Thickness(0, 2, 0, 0);
+                        accBox.Children.Add(line);
+                    }
                 }
                 var hints = LoginLogic.ReadHints(_account);
                 if (hints.Expired || hints.Inactive)

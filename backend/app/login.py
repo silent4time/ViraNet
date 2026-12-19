@@ -236,6 +236,23 @@ def _shape(s):
     return "len=%d nonascii=%s space=%s" % (len(s), any(not c.isascii() for c in s), any(c.isspace() for c in s))
 
 
+def drop(username):
+    """Forget a remembered login so the next check reads the panel again.
+
+    A renewal keeps the same password, so the six-hour memory would keep showing the old
+    expiry and remaining days until it aged out. The stored key may differ in case from
+    the name on the invoice, so every matching entry is removed.
+    """
+    username = norm(username or "")
+    if not username:
+        return
+    low = username.lower()
+    with _memo_lock:
+        for key in list(_memo):
+            if key == username or str(key).lower() == low:
+                _memo.pop(key, None)
+
+
 def _remember(username, password, rec):
     info = public(username, rec)
     with _memo_lock:

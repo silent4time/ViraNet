@@ -56,6 +56,24 @@ class LoginTests(unittest.TestCase):
         self.assertNoSecret(r)
         g.assert_called_once_with("user1", True)
 
+    def test_drop_forgets_expiry_after_renewal(self):
+        with mock.patch.object(gateway, "user", return_value=rec(remaining_days=77, expire_at_jalali="1405/12/14")):
+            first = self.post("nasrollah", PANEL_PW)
+        self.assertEqual(first.json()["remaining_days"], 77)
+        login.drop("Nasrollah")
+        with mock.patch.object(gateway, "user", return_value=rec(remaining_days=107, expire_at_jalali="1406/01/14")) as g:
+            second = self.post("nasrollah", PANEL_PW)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(second.json()["remaining_days"], 107)
+        self.assertEqual(second.json()["expire_at_jalali"], "1406/01/14")
+        g.assert_called()
+
+    def test_shown_expire_fills_a_blank_jalali(self):
+        self.assertEqual(orders._shown_expire({"expire_at_jalali": "1405/12/14"}), "1405/12/14")
+        self.assertIsNone(orders._shown_expire({}))
+        shown = orders._shown_expire({"expire_at": "2026-12-01T00:00:00"})
+        self.assertTrue(shown and shown.startswith("1405/"), shown)
+
     def test_other_products_are_s1s7(self):
         for pid in ("11", "7", 11):
             login.reset()

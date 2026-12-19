@@ -453,11 +453,21 @@ def api_order_status(oid: int, token: str):
     o = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
     if not o or not hmac.compare_digest(o["token"], token):
         raise HTTPException(404, "سفارش پیدا نشد")
+    if o.get("status") in ("pending", "review"):
+        try:
+            from . import viracard_routes
+            viracard_routes.settle_saved_payment(o)
+            o = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) or o
+        except Exception:
+            pass
     try:
         o = orders.refresh(o)
     except Exception:
         pass
-    return orders.public(o)
+    view = orders.public(o)
+    if o.get("status") == "done":
+        orders._forget_login(view.get("username") or o.get("username"))
+    return view
 
 # ---------------------------------------------------------------- customer shop
 # A browser page for the account holder. It never sets the admin session, never calls

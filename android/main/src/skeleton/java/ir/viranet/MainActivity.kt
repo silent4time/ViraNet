@@ -809,18 +809,26 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val acc = u.card(20f, 16)
         val who = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         who.addView(u.icon(R.drawable.vn_ic_user, P.navy, 22))
-        who.addView(u.text(user(), 16f, true, P.ink).apply { setPaddingRelative(dp(10), 0, 0, 0); textDirection = View.TEXT_DIRECTION_LTR }, lp(0, WRAP, 1f))
+        who.addView(u.text(user(), 16f, true, P.ink).apply {
+            setPaddingRelative(dp(10), 0, 0, 0)
+            textDirection = View.TEXT_DIRECTION_LTR
+        })
         acc.addView(who)
         val status = account.optString("status", "")
         val expire = account.optString("expire_at_jalali", "")
         val daysLeft = remainingDays(account)
         if (!account.optBoolean("offline") && (status.isNotBlank() || expire.isNotBlank() || daysLeft.isNotEmpty())) {
-            val parts = ArrayList<String>()
-            if (status.isNotBlank()) parts.add("اشتراک: $status")
-            if (expire.isNotBlank()) parts.add("انقضا: " + Fmt.jalaliDate(expire))
-            if (daysLeft.isNotEmpty()) parts.add(daysLeft)
-            account.optJSONArray("status_badges")?.let { b -> (0 until b.length()).map { b.optString(it).trim() }.filter { it.isNotEmpty() && it != status }.forEach { parts.add(it) } }
-            acc.addView(u.text(parts.joinToString("  ·  "), 14f, false, if (status == "فعال") P.teal else P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
+            val head = ArrayList<String>()
+            if (status.isNotBlank()) head.add("اشتراک: $status")
+            account.optJSONArray("status_badges")?.let { b ->
+                (0 until b.length()).map { b.optString(it).trim() }.filter { it.isNotEmpty() && it != status }.forEach { head.add(it) }
+            }
+            val whenLine = ArrayList<String>()
+            if (expire.isNotBlank()) whenLine.add("انقضا: " + Fmt.jalaliDate(expire))
+            if (daysLeft.isNotEmpty()) whenLine.add(daysLeft)
+            val color = if (status == "فعال") P.teal else P.muted
+            if (head.isNotEmpty()) acc.addView(u.text(head.joinToString("  ·  "), 14f, false, color).apply { setPaddingRelative(0, dp(6), 0, 0) })
+            if (whenLine.isNotEmpty()) acc.addView(u.text(whenLine.joinToString("  ·  "), 14f, false, color).apply { setPaddingRelative(0, dp(2), 0, 0) })
         }
         val backendGroup = account.optString("group")
         if (!account.optBoolean("offline") && backendGroup.isNotBlank() && !Servers.backendMatches(backendGroup, Config.serverGroup))
@@ -1449,43 +1457,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             if (kind == "renew") "پلنی برای تمدید این حساب پیدا نشد." else "فعلاً پلنی برای این بخش تعریف نشده است.",
             14f, false, P.muted))
         plansCard.addView(group)
-        if (cardOn && group.childCount > 0) {
-            plansCard.addView(u.text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5f, false, P.muted).apply {
-                setPaddingRelative(0, dp(8), 0, 0)
-            })
-        }
         c.addView(plansCard, lp(MATCH, WRAP)); u.gap(c, 12)
-        val cardNo = cfg.optString("card_number")
-        val cards = cfg.optJSONArray("cards")
-        if (cardOn && cards != null && cards.length() > 0) {
-            val pay = u.card(20f, 16)
-            pay.addView(u.text("واریز به این کارت", 15f, true, P.navy))
-            for (i in 0 until cards.length()) {
-                val card = cards.optJSONObject(i) ?: continue
-                val number = card.optString("number")
-                if (number.isBlank()) continue
-                pay.addView(u.text(Fmt.fa(number.chunked(4).joinToString(" ")), 21f, true, P.ink).apply {
-                    textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(8), 0, dp(2))
-                })
-                pay.addView(u.text(listOf(card.optString("holder"), card.optString("bank")).filter { it.isNotBlank() }.joinToString(" · "), 14f, false, P.muted))
-                pay.addView(u.secondary("کپی شماره کارت") {
-                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("card", number))
-                    toast("شماره کارت کپی شد.")
-                }, lp(MATCH, WRAP))
-            }
-            c.addView(pay, lp(MATCH, WRAP)); u.gap(c, 12)
-        } else if (cardOn && cardNo.isNotBlank()) {
-            val pay = u.card(20f, 16)
-            pay.addView(u.text("واریز به این کارت", 15f, true, P.navy))
-            pay.addView(u.text(Fmt.fa(cardNo.chunked(4).joinToString(" ")), 21f, true, P.ink).apply { textDirection = View.TEXT_DIRECTION_LTR; setPaddingRelative(0, dp(8), 0, dp(2)) })
-            pay.addView(u.text(listOf(cfg.optString("card_holder"), cfg.optString("card_bank")).filter { it.isNotBlank() }.joinToString(" · "), 14f, false, P.muted))
-            u.gap(pay, 10)
-            pay.addView(u.secondary("کپی شماره کارت") {
-                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("card", cardNo))
-                toast("شماره کارت کپی شد.")
-            }, lp(MATCH, WRAP))
-            c.addView(pay, lp(MATCH, WRAP)); u.gap(c, 12)
-        }
         val methodGroup = RadioGroup(this)
         if (cardOn) methodGroup.addView(RadioButton(this).apply { id = 9101; text = "کارت به کارت"; typeface = font; textSize = 15f })
         if (baleOn) methodGroup.addView(RadioButton(this).apply { id = 9102; text = "پرداخت بله"; typeface = font; textSize = 15f })
@@ -1502,82 +1474,292 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             methodsCard.addView(methodGroup)
             c.addView(methodsCard, lp(MATCH, WRAP)); u.gap(c, 12)
         }
-        val (trackBox, track) = simpleField("کد پیگیری، اگر بانک داده", true)
-        val (lastBox, last4) = simpleField("۴ رقم آخر کارت پرداخت‌کننده", true)
         val err = u.text("", 14f, false, P.danger).apply { visibility = View.GONE; setPaddingRelative(0, dp(8), 0, 0) }
-        val send = u.primary("ثبت پرداخت") {}
+        val send = u.primary("صدور فاکتور") {}
         send.setOnClickListener {
             if (group.checkedRadioButtonId == -1) { err.text = "یک پلن انتخاب کنید."; err.visibility = View.VISIBLE; return@setOnClickListener }
             val method = selectedMethod()
             val amount = prices[group.checkedRadioButtonId] ?: 0L
-            err.visibility = View.GONE; send.isEnabled = false; send.text = "در حال ثبت…"
+            err.visibility = View.GONE; send.isEnabled = false; send.text = "در حال صدور…"
             thread {
                 val r: Any = try {
-                    Api.order(kind, group.checkedRadioButtonId, track.text.toString(), last4.text.toString(),
-                        user(), pass(), method, amount)
+                    Api.order(kind, group.checkedRadioButtonId, "", "", user(), pass(), method, amount)
                 } catch (e: Exception) { e.message ?: ApiError.MSG_UNREACHABLE }
                 ui.post {
                     if (r is JSONObject) {
                         prefs.edit().putInt("order_id", r.getInt("id")).putString("order_token", r.getString("token")).apply()
                         showOrder()
-                    } else { err.text = r.toString(); err.visibility = View.VISIBLE; send.isEnabled = true; send.text = "ثبت پرداخت" }
+                    } else { err.text = r.toString(); err.visibility = View.VISIBLE; send.isEnabled = true; send.text = "صدور فاکتور" }
                 }
             }
         }
         val form = u.card(20f, 16)
-        form.addView(trackBox); form.addView(lastBox); form.addView(err); u.gap(form, 14); form.addView(send, lp(MATCH, WRAP))
+        form.addView(err); u.gap(form, 8); form.addView(send, lp(MATCH, WRAP))
         c.addView(form, lp(MATCH, WRAP))
         if (cfg.optString("support_text").isNotBlank()) { u.gap(c, 12); c.addView(u.text(cfg.optString("support_text"), 14f, false, P.muted)) }
         if (prefs.contains("order_id")) { u.gap(c, 8); c.addView(u.link("پیگیری آخرین سفارش", P.navy) { showOrder() }, lp(MATCH, WRAP)) }
     }
 
-    private fun showOrder() = subPage("پیگیری سفارش", { home() }) { c ->
+    private fun billStep(status: String) = when (status) {
+        "done" -> 3
+        "processing", "review", "paid" -> 2
+        "pending" -> 1
+        else -> 0
+    }
+
+    private fun billStatus(o: JSONObject): String {
+        val status = o.optString("status")
+        val receipt = o.optBoolean("receipt")
+        return when {
+            status == "done" -> "تکمیل شد"
+            (status == "review" || status == "processing") && receipt -> "در حال تکمیل"
+            status == "review" || status == "processing" || status == "paid" -> "در حال تأیید"
+            status == "pending" -> "در انتظار واریز"
+            else -> o.optString("status_fa")
+        }
+    }
+
+    private fun billLead(o: JSONObject): String {
+        val status = o.optString("status")
+        val receipt = o.optBoolean("receipt")
+        return when {
+            status == "done" -> "سفارش شما کامل شد."
+            (status == "review" || status == "processing") && receipt -> "رسید ارسال شد. سفارش در حال تکمیل است."
+            status == "review" || status == "processing" || status == "paid" -> "واریز ثبت شد. سفارش در حال تکمیل است."
+            status == "pending" && receipt -> "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند."
+            status == "pending" -> "مبلغ زیر را به شماره کارت واریز کنید."
+            else -> ""
+        }
+    }
+
+    private fun billRial(o: JSONObject): Long {
+        val rial = o.optLong("rial")
+        if (rial > 0) return rial
+        val amount = o.optLong("amount")
+        return if (amount > 0) amount * 10 else 0L
+    }
+
+    private fun groupCard(raw: String): String {
+        val digits = raw.filter { it.isDigit() }.ifEmpty { raw.trim() }
+        return digits.chunked(4).joinToString(" ")
+    }
+
+    /** Same four steps as the user panel: صدور، واریز، بررسی، تکمیل. */
+    private fun billSteps(step: Int): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("صدور", "واریز", "بررسی", "تکمیل").forEachIndexed { index, label ->
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            val on = index <= step
+            col.addView(View(this).apply { background = u.fill(if (on) P.teal else P.idleSoft, 99f) },
+                LinearLayout.LayoutParams(MATCH, dp(5)).apply { marginStart = dp(3); marginEnd = dp(3) })
+            col.addView(u.text(label, 12f, index == step, if (on) P.teal else P.muted).apply {
+                gravity = Gravity.CENTER
+                setPaddingRelative(0, dp(6), 0, 0)
+            })
+            row.addView(col, lp(0, WRAP, 1f))
+        }
+        return row
+    }
+
+    private fun copyText(label: String, value: String, done: String) {
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, value))
+        toast(done)
+    }
+
+    /**
+     * The invoice may already know the new expiry before the login memory does.
+     * Paint that date now and drop the old «روز مانده» so ۷۷ روز next to a new date cannot linger.
+     */
+    private fun patchRenewed(o: JSONObject) {
+        val exp = o.optString("expire_at_jalali").trim()
+        if (exp.isEmpty() || !prefs.contains("cache")) return
+        val acc = cached()
+        acc.put("expire_at_jalali", exp)
+        acc.remove("remaining_days")
+        val raw = acc.toString()
+        prefs.edit().putString("cache", raw).putString("last_account", raw).apply()
+        account = acc
+    }
+
+    /** «ورود به حساب» waits for a fresh login, then opens home. The server drops its six-hour memory when the order is done. */
+    private fun enterAfterOrder(o: JSONObject) {
+        val pass = if (o.isNull("password")) "" else o.optString("password")
+        val name = o.optString("username")
+        if (pass.isNotBlank() && name.isNotBlank()) remember(name, pass, null)
+        patchRenewed(o)
+        val c = creds
+        if (c == null || c.user.isEmpty() || c.pass.isEmpty()) { home(); return }
+        thread {
+            val r = try { Api.login(c.user, c.pass) } catch (_: Exception) { null }
+            ui.post {
+                if (creds != c) return@post
+                if (r != null) {
+                    val exp = o.optString("expire_at_jalali").trim()
+                    if (exp.isNotEmpty() && r.optString("expire_at_jalali").trim() != exp) {
+                        r.put("expire_at_jalali", exp)
+                        r.remove("remaining_days")
+                    }
+                    Servers.accountGroup(r)?.let { g -> if (g != c.group) remember(c.user, c.pass, r) }
+                    val raw = r.toString()
+                    prefs.edit().putString("cache", raw).putString("last_account", raw).remove("acct_rejected").apply()
+                    account = r
+                }
+                home()
+            }
+        }
+    }
+
+    private fun paintBill(host: LinearLayout, o: JSONObject) {
+        val status = o.optString("status")
         val box = u.card(20f, 18)
-        val st = u.text("در حال بررسی سفارش…", 17f, true); val info = u.text("", 15f)
-        box.addView(st); box.addView(info)
-        c.addView(box, lp(MATCH, WRAP))
-        val id = prefs.getInt("order_id", 0); val tok = prefs.getString("order_token", "") ?: ""
+        box.addView(billSteps(billStep(status)))
+        val lead = billLead(o)
+        if (lead.isNotEmpty()) {
+            box.addView(u.text(lead, 15f, true, if (status == "done") P.teal else P.ink).apply {
+                setPaddingRelative(0, dp(12), 0, 0)
+            })
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(0, dp(12), 0, 0)
+        }
+        val title = (if (o.optString("kind") == "renew") "تمدید " else "خرید ") + o.optString("plan")
+        head.addView(u.text(title, 16f, true, P.ink), lp(0, WRAP, 1f))
+        val pillColor = when (status) {
+            "done" -> P.teal
+            "processing", "review", "paid" -> P.amber
+            else -> P.muted
+        }
+        val pillBg = when (status) {
+            "done" -> P.tealSoft
+            "processing", "review", "paid" -> P.amberSoft
+            else -> P.idleSoft
+        }
+        head.addView(u.text(billStatus(o), 12f, true, pillColor).apply {
+            background = u.fill(pillBg, 99f)
+            setPaddingRelative(dp(10), dp(4), dp(10), dp(4))
+        })
+        box.addView(head)
+        val discount = o.optLong("discount_toman")
+        if (discount > 0) {
+            val base = o.optLong("base_amount").let { if (it > 0) it else o.optLong("amount") + discount }
+            val code = o.optString("coupon_code")
+            val extra = if (code.isNotBlank()) " ($code)" else ""
+            box.addView(u.text(
+                "مبلغ پایه: " + Fmt.money(base) + " تومان · تخفیف: " + Fmt.money(discount) + " تومان" + extra,
+                13f, false, P.muted
+            ).apply { setPaddingRelative(0, dp(8), 0, 0) })
+        }
+        val rial = billRial(o)
+        if (rial > 0) {
+            u.gap(box, 12)
+            val sum = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = u.fill(P.idleSoft, 16f)
+                setPaddingRelative(dp(14), dp(12), dp(14), dp(12))
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(u.text("مبلغ قابل واریز", 13f, false, P.muted), lp(0, WRAP, 1f))
+            row.addView(u.text("کپی مبلغ", 13f, true, P.teal).apply {
+                setPaddingRelative(dp(8), dp(4), dp(8), dp(4))
+                isClickable = true
+                setOnClickListener { copyText("amount", rial.toString(), "مبلغ کپی شد.") }
+            })
+            sum.addView(row)
+            sum.addView(u.text(Fmt.money(rial) + " ریال", 22f, true, P.teal).apply { setPaddingRelative(0, dp(4), 0, 0) })
+            box.addView(sum)
+            val baseRial = o.optLong("amount") * 10
+            val unique = o.optBoolean("unique_amount") || (baseRial > 0 && rial != baseRial)
+            if (unique && status == "pending") {
+                box.addView(u.text("لطفاً مبلغ را دقیق واریز نمایید", 13.5f, true, P.amber).apply {
+                    setPaddingRelative(0, dp(8), 0, 0)
+                })
+            }
+        }
+        val showCard = status == "pending" || status == "processing" || status == "review"
+        val number = o.optString("card")
+        if (showCard && number.isNotBlank()) {
+            u.gap(box, 12)
+            val pay = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xFF0F3A5E.toInt(), 0xFF1A82AC.toInt())
+                ).apply { cornerRadius = u.dpf(18f) }
+                setPaddingRelative(dp(16), dp(14), dp(16), dp(14))
+            }
+            pay.addView(u.text("کارت ویراکارت", 13f, false, Color.WHITE).apply { alpha = 0.85f })
+            pay.addView(u.text(Fmt.fa(groupCard(number)), 20f, true, Color.WHITE).apply {
+                textDirection = View.TEXT_DIRECTION_LTR
+                setPaddingRelative(0, dp(6), 0, dp(8))
+            })
+            val digits = number.filter { it.isDigit() }.ifEmpty { number.trim() }
+            pay.addView(u.text("کپی شماره کارت", 14f, true, Color.WHITE).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(40)
+                background = u.fill(0x29FFFFFF, 12f)
+                setOnClickListener { copyText("card", digits, "شماره کارت کپی شد.") }
+            })
+            box.addView(pay)
+            val who = listOf(o.optString("bank"), o.optString("holder")).filter { it.isNotBlank() }.joinToString(" — ")
+            if (who.isNotEmpty()) box.addView(u.text(who, 13.5f, false, P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
+        } else if (status == "pending") {
+            box.addView(u.text("شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.", 14f, false, P.muted).apply {
+                setPaddingRelative(0, dp(10), 0, 0)
+            })
+        }
+        if (status == "done") {
+            patchRenewed(o)
+            val rows = listOf(
+                "نام کاربری" to o.optString("username"),
+                "رمز عبور" to if (o.isNull("password")) "" else o.optString("password"),
+                "انقضا" to o.optString("expire_at_jalali").trim().let { if (it.isEmpty()) "" else Fmt.jalaliDate(it) }
+            ).filter { it.second.isNotBlank() }
+            if (rows.isNotEmpty()) u.gap(box, 12)
+            rows.forEach { (label, value) ->
+                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                line.addView(u.text(label, 13f, false, P.muted))
+                line.addView(u.text(value, 15f, true, P.ink).apply {
+                    setPaddingRelative(dp(8), dp(2), 0, dp(2))
+                    if (label != "انقضا") textDirection = View.TEXT_DIRECTION_LTR
+                }, lp(0, WRAP, 1f))
+                box.addView(line)
+            }
+            u.gap(box, 12)
+            box.addView(u.primary("ورود به حساب") { enterAfterOrder(o) }, lp(MATCH, WRAP))
+            prefs.edit().remove("order_id").apply()
+        } else if (o.optString("username").isNotBlank()) {
+            box.addView(u.text("نام کاربری: " + o.optString("username"), 14f, false, P.muted).apply {
+                setPaddingRelative(0, dp(8), 0, 0)
+            })
+        }
+        host.addView(box, lp(MATCH, WRAP))
+    }
+
+    private fun showOrder() = subPage("پیگیری سفارش", { home() }) { c ->
+        val host = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        c.addView(host, lp(MATCH, WRAP))
+        val id = prefs.getInt("order_id", 0)
+        val tok = prefs.getString("order_token", "") ?: ""
         fun poll() {
             thread {
                 val r: Any = try { Api.orderStatus(id, tok) } catch (e: Exception) { e.message ?: ApiError.MSG_UNREACHABLE }
                 ui.post {
-                    if (!st.isAttachedToWindow) return@post
-                    if (r !is JSONObject) { info.text = r.toString(); info.setTextColor(P.danger); ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 8000); return@post }
-                    val o = r
-                    st.text = "سفارش " + Fmt.fa(id) + ": " + o.optString("status_fa")
-                    when (o.optString("status")) {
-                        "done" -> {
-                            if (!o.isNull("password")) {
-                                remember(o.getString("username"), o.getString("password"), o)
-                                info.text = "نام کاربری: " + o.getString("username") + "\nرمز عبور: " + o.getString("password") +
-                                    "\nانقضا: " + Fmt.jalaliDate(o.optString("expire_at_jalali"))
-                            } else info.text = "تمدید انجام شد. انقضای جدید: " + Fmt.jalaliDate(o.optString("expire_at_jalali", ""))
-                            prefs.edit().remove("order_id").apply()
-                            u.gap(box, 12)
-                            box.addView(u.primary("ورود به حساب") { refresh(); if (prefs.contains("cache")) home() else showLogin() }, lp(MATCH, WRAP))
-                        }
-                        "rejected" -> { info.text = "پرداخت تأیید نشد."; info.setTextColor(P.danger) }
-                        "expired" -> { info.text = "مهلت این سفارش تمام شد. دوباره ثبت کنید و مبلغ تازه را واریز کنید."; info.setTextColor(P.danger) }
-                        else -> {
-                            val payable = o.optLong("amount")
-                            info.text = if (payable > 0 && o.optString("method", "card") == "card")
-                                "دقیقاً " + Fmt.money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
-                            else "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود."
-                            if (payable > 0) {
-                                u.gap(box, 10)
-                                if (box.findViewWithTag<View>("copy-amount") == null) {
-                                    box.addView(u.secondary("کپی مبلغ") {
-                                        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-                                            .setPrimaryClip(ClipData.newPlainText("amount", payable.toString()))
-                                        toast("مبلغ کپی شد.")
-                                    }.apply { tag = "copy-amount" }, lp(MATCH, WRAP))
-                                }
-                            }
-                            if (o.optString("pay_ref").isNotBlank())
-                                info.append("\nشناسه پرداخت: " + o.optString("pay_ref"))
-                            ui.postDelayed({ if (st.isAttachedToWindow) poll() }, 5000)
-                        }
+                    if (!host.isAttachedToWindow) return@post
+                    host.removeAllViews()
+                    if (r !is JSONObject) {
+                        host.addView(u.text(r.toString(), 15f, false, P.danger))
+                        ui.postDelayed({ if (host.isAttachedToWindow) poll() }, 8000)
+                        return@post
                     }
+                    paintBill(host, r)
+                    val status = r.optString("status")
+                    if (status != "done" && status != "rejected" && status != "expired" && status != "cancelled")
+                        ui.postDelayed({ if (host.isAttachedToWindow) poll() }, 5000)
                 }
             }
         }

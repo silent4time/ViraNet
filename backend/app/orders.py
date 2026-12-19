@@ -121,6 +121,16 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
         coupons.consume(norm_code)
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
 
+def _forget_login(username):
+    if not username:
+        return
+    try:
+        from . import login
+        login.drop(username)
+    except Exception:
+        pass
+
+
 def refresh(o):
     """Pull the nvpanel result so the app sees a paid order without a second click."""
     if not o or not o.get("remote_id") or o.get("status") in ("done", "rejected"):
@@ -137,6 +147,8 @@ def refresh(o):
         fields["username"] = body.get("username") or o.get("username") or ""
     _set(o["id"], **fields)
     fresh = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True)
+    if status == "done":
+        _forget_login(fresh.get("username") if fresh else "")
     maybe_mail(fresh)
     return fresh
 
@@ -157,8 +169,10 @@ def approve(oid):
     if o.get("remote_id"):
         r = gateway.confirm_order(o["remote_id"])
         if r.get("ok") and r.get("status") == "done":
+            user = r.get("username") or o.get("username") or ""
             _set(oid, status="done", result=json.dumps(r, ensure_ascii=False), error="",
-                 username=r.get("username") or o.get("username") or "")
+                 username=user)
+            _forget_login(user)
             maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
             return "✅ انجام شد " + (r.get("username") or "")
         st = "review" if r.get("status") in ("review", "paid") or r.get("_http") == 202 else "failed"
@@ -168,7 +182,9 @@ def approve(oid):
     key = f"viravpn-order-{oid}"          # same key on every retry -> gateway never double-buys
     r = gateway.create(key, o["product"]) if o["kind"] == "new" else gateway.renew(o["username"], key)
     if r.get("ok"):
-        _set(oid, status="done", result=json.dumps(r, ensure_ascii=False), error="")
+        user = r.get("username") or o.get("username") or ""
+        _set(oid, status="done", result=json.dumps(r, ensure_ascii=False), error="", username=user)
+        _forget_login(user)
         maybe_mail(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
         return "✅ انجام شد " + (r.get("username") or "") + " تا " + str(r.get("expire_at_jalali") or r.get("expire_at") or "")
     code = r.get("code") or r.get("status") or "error"
@@ -313,6 +329,30 @@ def send_account_info(username, password, product_id, product_title, email):
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
 
+def _shown_expire(result):
+    """Jalali date the apps can print. A Gregorian expire_at is converted; a blank stays blank."""
+    jalali = str((result or {}).get("expire_at_jalali") or "").strip()
+    if jalali:
+        return jalali
+    raw = str((result or {}).get("expire_at") or "").strip()
+    if not raw:
+        return None
+    head = raw[:4]
+    if head.isdigit() and 1300 <= int(head) <= 1499:
+        return raw
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import jdatetime
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=ZoneInfo("Asia/Tehran"))
+        wall = dt.astimezone(ZoneInfo("Asia/Tehran")).replace(tzinfo=None)
+        return jdatetime.datetime.fromgregorian(datetime=wall).strftime("%Y/%m/%d")
+    except Exception:
+        return None
+
+
 def public(o):
     r = json.loads(o["result"] or "{}") if o["status"] == "done" else {}
     rial = viracard.order_expected_rial(o)
@@ -345,7 +385,7 @@ def public(o):
         "unique_direction": direction,
         "username": r.get("username") or o["username"],
         "password": r.get("password"),
-        "expire_at_jalali": r.get("expire_at_jalali"),
+        "expire_at_jalali": _shown_expire(r),
         "receipt": bool(o.get("receipt")),
         "client": o.get("client") or "",
     }
