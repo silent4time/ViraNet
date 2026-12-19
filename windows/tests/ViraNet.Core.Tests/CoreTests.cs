@@ -457,13 +457,13 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":1011,"version_name":"1.0.11","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":1012,"version_name":"1.0.12","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(1011, info!.Code);
+        Assert.Equal(1012, info!.Code);
         Assert.Equal("تازه", UpdateLogic.ReleaseNotes(json));
         Assert.Equal("", UpdateLogic.ReleaseNotes(json.Replace("تازه", "   ")));
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1011", "1010"), AppVersion.Code));
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1012", "1011"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
@@ -767,9 +767,9 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // Windows client 1.0.10 (code 1010).
-        Assert.Equal(1010, AppVersion.Code);
-        Assert.Equal("1.0.10", AppVersion.Name);
+        // Windows client 1.0.11 (code 1011).
+        Assert.Equal(1011, AppVersion.Code);
+        Assert.Equal("1.0.11", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
