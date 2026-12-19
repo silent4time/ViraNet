@@ -62,6 +62,16 @@ def version_code_of(version):
     return major * 1000 + minor * 100 + patch
 
 
+def android_asset_name(version):
+    """Panel label, same shape as viranet-X.Y.Z-windows.exe."""
+    ver = str(version or "").strip()
+    if ver[:1] in ("v", "V"):
+        ver = ver[1:]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", ver):
+        return ""
+    return "viranet-%s-android.apk" % ver
+
+
 def pick_app_asset(names):
     """Newest full Android APK. Template and Windows names are ignored."""
     matched = [n for n in names if isinstance(n, str) and _APP_RE.match(n)]
@@ -409,7 +419,11 @@ def ensure_app_release(dest):
         raise
     db.put("github_app_tag", tag)
     db.put("app_version_code", str(code))
-    db.put("app_version_name", str(meta.get("version_name") or info.get("version") or "")[:64])
+    shown = str(meta.get("version_name") or info.get("version") or "")[:64]
+    db.put("app_version_name", shown)
+    asset = android_asset_name(shown) or android_asset_name(info.get("version"))
+    if asset:
+        db.put("app_asset_name", asset)
     db.put("app_sha256", digest)
     # The GitHub release text is not shown in the app. A note appears only after it is saved in the panel.
     db.put("app_notes", "")

@@ -15,13 +15,16 @@
 <li>در سازنده، آدرس بک‌اند را <b dir="ltr">{{s.backend_public_url}}</b> و نام اپ را <b>{{s.app_name}}</b> بگذارید، کلید را بسازید یا بارگذاری کنید و APK را بسازید.</li>
 </ol>
 </section>
-<section class="card"><div class="hd"><h2>انتشار برای مشتری</h2></div>
+<section class="card"><div class="hd"><h2>انتشار اندروید</h2>
+{{ h("جدا از فایل ویندوز. نام فایل viranet-X.Y.Z-android.apk یا viranet-X.Y.Z.apk است. اگر نام فایل این الگو را ندارد، نسخه را به شکل X.Y.Z بنویسید. مشتری همچنان فایل را از /download/latest.apk می‌گیرد.") }}
+</div>
 <form method="post" action="/admin/app/upload" enctype="multipart/form-data" class="fields">
 <label>فایل APK<input type="file" name="apk" accept=".apk" required></label>
-<label>تغییرات این نسخه<textarea name="notes" rows="3"></textarea></label>
-<div class="actions"><button>انتشار</button></div>
+<label>نسخه، اگر نام فایل الگوی viranet-X.Y.Z-android را ندارد<input type="text" name="version" dir="ltr" placeholder="1.0.3"></label>
+<label>تغییرات این نسخه<textarea name="notes" rows="2">{{ info.notes or '' }}</textarea></label>
+<div class="actions"><button>انتشار اندروید</button></div>
 </form>
-<p class="hint">{% if info.has %}نسخه منتشرشده: <b dir="ltr">{{info.name}} ({{info.code}})</b> — {{info.size}} KB — {{info.when}}{% else %}هنوز APK منتشر نشده.{% endif %}</p>
+<p class="hint">{% if info.has %}نسخه اندروید: <b dir="ltr">{{info.name}} ({{info.code}})</b> — <span dir="ltr">{{info.asset}}</span>{% else %}هنوز فایل اندروید منتشر نشده.{% endif %}</p>
 <p>لینک مشتری: <a href="/download/latest.apk" dir="ltr">{{s.backend_public_url}}/download/latest.apk</a></p>
 </section>
 <section class="card"><div class="hd"><h2>انتشار ویندوز</h2>

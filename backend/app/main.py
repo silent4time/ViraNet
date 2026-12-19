@@ -2634,7 +2634,9 @@ def app_page(req: Request):
         pass
     info = {"has": APK_PATH.exists(), "size": APK_PATH.stat().st_size // 1024 if APK_PATH.exists() else 0,
             "when": jalali.to_gregorian(APK_PATH.stat().st_mtime) if APK_PATH.exists() else ""}
-    info.update(code=db.get("app_version_code"), name=db.get("app_version_name"), notes=db.get("app_notes"),
+    name = db.get("app_version_name")
+    info.update(code=db.get("app_version_code"), name=name, notes=db.get("app_notes"),
+                asset=str(db.get("app_asset_name") or "") or updater.android_asset_name(name),
                 tpl=updater.TEMPLATE_PATH.exists(), tpl_ver=db.get("template_version"),
                 win_has=WIN_PATH.is_file() and not WIN_PATH.is_symlink(),
                 win_name=db.get("win_version_name"), win_code=db.get("win_version_code"),
@@ -2694,13 +2696,15 @@ async def _upload_bytes(req):
     ctype = req.headers.get("content-type", "")
     if "multipart/form-data" not in ctype:
         raise ValueError("form")
-    parser = MultiPartParser(req.headers, _chunks(bytes(buf)), max_files=2, max_fields=4, max_part_size=64 * 1024)
+    parser = MultiPartParser(req.headers, _chunks(bytes(buf)), max_files=2, max_fields=6, max_part_size=64 * 1024)
     try:
         form = await parser.parse()
     except MultiPartException:
         raise ValueError("form") from None
     upload = form.get("apk")
     notes = str(form.get("notes") or "")
+    version = str(form.get("version") or "")
+    filename = str(getattr(upload, "filename", "") or "")
     if upload is None or not hasattr(upload, "read"):
         raise ValueError("form")
     data = bytearray()
@@ -2718,13 +2722,13 @@ async def _upload_bytes(req):
             res = close()
             if hasattr(res, "__await__"):
                 await res
-    return bytes(data), notes
+    return bytes(data), notes, version, filename
 
 @app.post("/admin/app/upload")
 async def app_upload(req: Request):
     need(req)
     try:
-        data, notes = await _upload_bytes(req)
+        data, notes, version, filename = await _upload_bytes(req)
     except ValueError as e:
         return redir("/admin/app", "حجم APK بیش از حد مجاز است" if str(e) == "size" else "فایل APK معتبر نیست")
     try:
@@ -2734,6 +2738,18 @@ async def app_upload(req: Request):
     old = int(db.get("app_version_code") or 0)
     if inf.get("version_code", 0) <= old:
         return redir("/admin/app", "versionCode این فایل (%s) باید از نسخه منتشرشده (%s) بیشتر باشد" % (inf.get("version_code"), old))
+    shown = str(inf.get("version_name") or "").strip()
+    if not updater.android_asset_name(shown):
+        base = os.path.basename(str(filename or "").replace("\\", "/"))
+        matched = re.fullmatch(r"viranet-(\d+\.\d+\.\d+)(?:-android)?\.apk", base, re.IGNORECASE)
+        typed = version.strip()
+        if matched:
+            shown = matched.group(1)
+        elif re.fullmatch(r"\d+\.\d+\.\d+", typed):
+            shown = typed
+        else:
+            return redir("/admin/app", "نسخه باید به شکل X.Y.Z باشد، یا نام فایل viranet-X.Y.Z-android.apk باشد")
+    asset = updater.android_asset_name(shown)
     digest = hashlib.sha256(data).hexdigest()
     part = APK_PATH.with_name(APK_PATH.name + ".part")
     with _pub_lock:
@@ -2741,11 +2757,12 @@ async def app_upload(req: Request):
             return redir("/admin/app", "مسیر فایل نامعتبر است")
         part.write_bytes(data)
         os.replace(part, APK_PATH)
-        for k, v in {"app_version_code": inf.get("version_code", 0), "app_version_name": inf.get("version_name", ""),
-                     "app_sha256": digest, "app_notes": updateguard.redact(notes.strip())[:4000]}.items():
+        for k, v in {"app_version_code": inf.get("version_code", 0), "app_version_name": shown,
+                     "app_asset_name": asset, "app_sha256": digest,
+                     "app_notes": updateguard.redact(notes.strip())[:4000]}.items():
             db.put(k, str(v))
         invalidate_publish_cache()
-    return redir("/admin/app", "نسخه " + str(inf.get("version_name")) + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند")
+    return redir("/admin/app", "نسخه " + shown + " منتشر شد؛ اپ‌ها اعلان به‌روزرسانی می‌گیرند")
 
 async def _upload_windows_bytes(req):
     """Admin upload of the Windows asset. The cap is separate from the APK cap."""
