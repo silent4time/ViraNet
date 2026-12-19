@@ -8,8 +8,9 @@
 <input name="panel_name" value="{{ s.panel_name }}" maxlength="40"></div>
 <div class="field"><div class="lab"><span>شناسه بسته</span>{{ h("شناسهٔ نصب اندروید. برای اینکه به‌روزرسانی روی نصب‌های قبلی بنشیند، همین ir.viravpn.app بماند.") }}</div>
 <input name="app_package" dir="ltr" value="{{s.app_package}}"></div>
-<div class="field"><div class="lab"><span>آدرس عمومی بک‌اند</span>{{ h("آدرسی که برنامه برای ورود، خرید و دانلود استفاده می‌کند. باید همین سایت باشد و با https شروع شود.") }}</div>
-<input name="backend_public_url" dir="ltr" value="{{s.backend_public_url}}"></div>
+<div class="field"><div class="lab"><span>آدرس عمومی بک‌اند</span>{{ h("این آدرسِ خودِ همین پنل است. برنامه برای ورود، خرید و دانلود به همین‌جا وصل می‌شود. صفحهٔ مشتری جداست و نباید اینجا نوشته شود.") }}</div>
+<input name="backend_public_url" dir="ltr" value="{{s.backend_public_url}}">
+<p class="hint">صفحهٔ مشتری: <b dir="ltr">{{ s.shop_link }}</b>. آدرس بالا را با صفحهٔ مشتری عوض نکنید؛ برنامه به دامنهٔ صفحهٔ مشتری وصل نمی‌شود.</p></div>
 <div class="field"><div class="lab"><span>توکن GitHub{% if s.github_token_set %} — ذخیره شده، خالی یعنی بدون تغییر{% else %} — خالی یعنی استفاده از فایل سرور{% endif %}</span>{{ h("توکن را Fine-grained و فقط برای همین مخزن، با دسترسی خواندنِ محتوا بسازید. ترجیح با فایل سرور /etc/viranet/token است. توکن داخل برنامه، لاگ و آدرس دانلود قرار نمی‌گیرد.") }}</div>
 <input name="github_token" dir="ltr" type="password" autocomplete="new-password" value=""></div>
 {% if s.github_token_set %}<label class="tick"><input type="checkbox" name="clear_github_token" value="1"> حذف توکن ذخیره‌شده در پنل</label>{% endif %}

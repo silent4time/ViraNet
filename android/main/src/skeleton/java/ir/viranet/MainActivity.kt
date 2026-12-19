@@ -1185,15 +1185,15 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private fun home() { if (loggedIn()) { account = cached(); showHome() } else showLogin(prefillUser = creds?.user) }
 
     private val defaultUserPanelUrl = "https://nvlshop.site/shop"
-    private val defaultSupportEmail = "vira.apps.official@gmail.com"
+    private val defaultSupportTelegram = "https://t.me/silentpingvpn"
     private var userPanelUrlValue = defaultUserPanelUrl
-    private var supportEmailValue = defaultSupportEmail
+    private var supportUrlValue = defaultSupportTelegram
 
     private fun rememberClientLinks(cfg: JSONObject) {
         val url = cfg.optString("user_panel_url").trim()
         if (url.startsWith("https://", true) && url.length <= 300 && !url.any { it.isWhitespace() }) userPanelUrlValue = url
-        val mail = cfg.optString("support_email").trim()
-        if (mail.matches(Regex("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$"))) supportEmailValue = mail
+        val telegram = cfg.optString("support_telegram").trim()
+        if (telegram.startsWith("https://", true) && telegram.length <= 300 && !telegram.any { it.isWhitespace() }) supportUrlValue = telegram
     }
 
     private fun refreshClientLinks() {
@@ -1206,7 +1206,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     private fun userPanelUrl(): String = userPanelUrlValue.ifBlank { defaultUserPanelUrl }
 
-    private fun supportMailUrl(): String = "mailto:" + supportEmailValue.ifBlank { defaultSupportEmail }
+    private fun supportUrl(): String = supportUrlValue.ifBlank { defaultSupportTelegram }
 
     private fun openExternal(url: String) {
         try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) { toast("برنامه‌ای برای باز کردن این لینک پیدا نشد.") }
@@ -1228,7 +1228,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         c.addView(box, lp(MATCH, WRAP))
         u.gap(c, 12)
         val actions = u.card(20f, 18)
-        actions.addView(u.primary("پشتیبانی") { openExternal(supportMailUrl()) }, lp(MATCH, WRAP))
+        actions.addView(u.primary("پشتیبانی") { openExternal(supportUrl()) }, lp(MATCH, WRAP))
         u.gap(actions, 10)
         actions.addView(u.secondary("صفحه کاربری") { openExternal(userPanelUrl()) }, lp(MATCH, WRAP))
         c.addView(actions, lp(MATCH, WRAP))

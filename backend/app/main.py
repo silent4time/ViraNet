@@ -119,7 +119,7 @@ def view_settings():
     host = shop_public_host()
     s["shop_public_host"] = host
     s["shop_preview"] = not bool(host)
-    s["shop_link"] = ("https://" + host + "/shop") if host else "https://viranet.silentping.site/shop"
+    s["shop_link"] = ("https://" + host + "/shop") if host else DEFAULT_USER_PANEL_URL
     s["user_panel_url"] = _clean_user_panel_url(s.get("user_panel_url")) or DEFAULT_USER_PANEL_URL
     s["support_email"] = _clean_support_email(s.get("support_email")) or DEFAULT_SUPPORT_EMAIL
     s["shop_support"] = shop_support_links()
@@ -275,6 +275,7 @@ def pay_last4(amount, preferred=""):
 
 DEFAULT_USER_PANEL_URL = "https://nvlshop.site/shop"
 DEFAULT_SUPPORT_EMAIL = "vira.apps.official@gmail.com"
+DEFAULT_SUPPORT_TELEGRAM = "https://t.me/silentpingvpn"
 _PANEL_URL_RE = re.compile(
     r"^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
     r"(?::\d{2,5})?(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$",
@@ -344,7 +345,8 @@ def public_catalog():
             "card_bank": card_bank, "support_text": s["support_text"], "plans": plans,
             "methods": methods, "cards": cards, "price_source": source,
             "user_panel_url": _clean_user_panel_url(s.get("user_panel_url")) or DEFAULT_USER_PANEL_URL,
-            "support_email": _clean_support_email(s.get("support_email")) or DEFAULT_SUPPORT_EMAIL}
+            "support_email": _clean_support_email(s.get("support_email")) or DEFAULT_SUPPORT_EMAIL,
+            "support_telegram": support_telegram_url()}
 
 @app.get("/api/config")
 def api_config():
@@ -530,7 +532,7 @@ def _clean_shop_host(raw):
     return host
 
 def shop_allowed(req):
-    want = shop_public_host() or "viranet.silentping.site"
+    want = shop_public_host() or "nvlshop.site"
     got = (req.headers.get("host") or "").split(":")[0].strip().lower()
     return got == want
 
@@ -603,6 +605,18 @@ def shop_support_links():
         if len(out) == 8:
             break
     return out
+
+def support_telegram_url():
+    """Telegram support button in the apps. The user panel's Telegram link wins; otherwise the known channel."""
+    for item in shop_support_links():
+        url = str(item.get("url") or "")
+        if item.get("kind") == "telegram" and url.startswith("https://"):
+            return url
+    for item in shop_support_links():
+        url = str(item.get("url") or "")
+        if url.startswith("https://") and ("t.me/" in url or "telegram." in url):
+            return url
+    return DEFAULT_SUPPORT_TELEGRAM
 
 def _hero_px(raw, default, lo, hi):
     try:
@@ -2608,6 +2622,16 @@ TEMPLATE_URL = "https://github.com/silent4time/ViraNet/releases"
 def app_page(req: Request):
     need(req)
     from . import jalali
+    try:
+        if updater.ensure_windows_release(WIN_PATH):
+            invalidate_publish_cache()
+    except Exception:
+        pass
+    try:
+        if updater.ensure_app_release(APK_PATH):
+            invalidate_publish_cache()
+    except Exception:
+        pass
     info = {"has": APK_PATH.exists(), "size": APK_PATH.stat().st_size // 1024 if APK_PATH.exists() else 0,
             "when": jalali.to_gregorian(APK_PATH.stat().st_mtime) if APK_PATH.exists() else ""}
     info.update(code=db.get("app_version_code"), name=db.get("app_version_name"), notes=db.get("app_notes"),

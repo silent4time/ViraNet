@@ -1799,22 +1799,19 @@ public partial class MainWindow : Window
     }
 
     const string DefaultUserPanelUrl = "https://nvlshop.site/shop";
-    const string DefaultSupportEmail = "vira.apps.official@gmail.com";
+    const string DefaultSupportTelegram = "https://t.me/silentpingvpn";
     string _userPanelUrl = DefaultUserPanelUrl;
-    string _supportEmail = DefaultSupportEmail;
+    string _supportUrl = DefaultSupportTelegram;
 
     static bool IsPanelUrl(string url) =>
         url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && url.Length <= 300 && !url.Any(char.IsWhiteSpace);
 
-    static bool IsSupportEmail(string email) =>
-        System.Text.RegularExpressions.Regex.IsMatch(email, @"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$");
-
     void RememberClientLinks(JsonElement root)
     {
         var url = JsonOpt.Str(root, "user_panel_url").Trim();
-        var mail = JsonOpt.Str(root, "support_email").Trim();
         if (IsPanelUrl(url)) _userPanelUrl = url;
-        if (IsSupportEmail(mail)) _supportEmail = mail;
+        var telegram = JsonOpt.Str(root, "support_telegram").Trim();
+        if (IsPanelUrl(telegram)) _supportUrl = telegram;
     }
 
     void RefreshClientLinks()
@@ -1836,7 +1833,7 @@ public partial class MainWindow : Window
 
     string UserPanelUrl() => string.IsNullOrWhiteSpace(_userPanelUrl) ? DefaultUserPanelUrl : _userPanelUrl;
 
-    string SupportMailUrl() => "mailto:" + (string.IsNullOrWhiteSpace(_supportEmail) ? DefaultSupportEmail : _supportEmail);
+    string SupportUrl() => string.IsNullOrWhiteSpace(_supportUrl) ? DefaultSupportTelegram : _supportUrl;
 
     void OpenExternalUrl(string url)
     {
@@ -1881,7 +1878,7 @@ public partial class MainWindow : Window
         col.Children.Add(UiKit.CardBox(box, 20, 18));
         col.Children.Add(UiKit.Gap(12));
         var actions = new StackPanel();
-        actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl(SupportMailUrl())));
+        actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl(SupportUrl())));
         actions.Children.Add(UiKit.Gap(10));
         actions.Children.Add(UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy));
         col.Children.Add(UiKit.CardBox(actions, 20, 18));

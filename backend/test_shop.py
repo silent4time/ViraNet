@@ -45,6 +45,7 @@ class ShopTests(unittest.TestCase):
         cat = main.public_catalog()
         self.assertEqual(cat["user_panel_url"], "https://nvlshop.site/shop")
         self.assertEqual(cat["support_email"], "vira.apps.official@gmail.com")
+        self.assertEqual(cat["support_telegram"], "https://t.me/silentpingvpn")
         db.put("user_panel_url", "https://shop.example.test/account")
         db.put("support_email", "Support@Example.test")
         saved = main.public_catalog()

@@ -4,7 +4,7 @@
 
 <section class="card">
 <h2>ساخت یا ویرایش کد تخفیف</h2>
-<form class="grid" method="post" action="/admin/coupons/save">
+<form class="fields" method="post" action="/admin/coupons/save">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="cid" value="{{ edit.id if edit else '' }}">
 <label>کد تخفیف (لاتین)<input name="code" dir="ltr" required placeholder="مثلاً VIRANET20" value="{{ edit.code if edit else '' }}"></label>
@@ -27,8 +27,10 @@
 {% endfor %}
 </select></label>
 <label>توضیح کوتاه (اختیاری)<input name="note" value="{{ edit.note if edit else '' }}" placeholder="مثلاً کمپین زمستانه"></label>
-<label class="chk"><input type="checkbox" name="enabled" value="1" {% if not edit or edit.enabled %}checked{% endif %}> فعال باشد</label>
+<div class="coupon-foot">
+<label class="tick"><input type="checkbox" name="enabled" value="1" {% if not edit or edit.enabled %}checked{% endif %}><span>فعال باشد</span></label>
 <div class="actions"><button type="submit">{{ 'ذخیره تغییرات' if edit else 'ثبت کد تخفیف' }}</button>{% if edit %}<a class="btn ghost" href="/admin/coupons">انصراف</a>{% endif %}</div>
+</div>
 </form>
 </section>
 
