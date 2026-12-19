@@ -56,9 +56,10 @@ public partial class MainWindow : Window
     bool _aboutChecked;
     string _aboutPhase = "";
     UpdateInfo? _update;
-    TextBlock? _downValue, _upValue, _downUnit, _upUnit, _downTotal, _upTotal, _tunnelBlock, _statusLine, _exitBlock, _aboutStatus;
+    TextBlock? _downValue, _upValue, _downUnit, _upUnit, _downTotal, _upTotal, _tunnelBlock, _statusLine, _exitBlock, _aboutStatus, _aboutNotesBody;
     ProgressBar? _aboutBar;
     Button? _aboutButton;
+    FrameworkElement? _aboutNotesWrap;
     ComboBox? _serverMenu;
     double _layoutSqueeze;
     /// <summary>Preview only: the client height a real window of the requested Height would have (the CI
@@ -1874,6 +1875,15 @@ public partial class MainWindow : Window
             box.Children.Add(_aboutButton);
         }
         col.Children.Add(UiKit.CardBox(box, 20, 18));
+        var notes = new StackPanel();
+        notes.Children.Add(UiKit.Text("توضیحات", 15, true, UiKit.Navy));
+        notes.Children.Add(UiKit.Gap(6));
+        _aboutNotesBody = UiKit.Text("", 14.5, false, UiKit.Ink);
+        notes.Children.Add(_aboutNotesBody);
+        _aboutNotesWrap = UiKit.CardBox(notes, 20, 18);
+        _aboutNotesWrap.Visibility = Visibility.Collapsed;
+        _aboutNotesWrap.Margin = new Thickness(0, 12, 0, 0);
+        col.Children.Add(_aboutNotesWrap);
         col.Children.Add(UiKit.Gap(12));
         var actions = new StackPanel();
         actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl(SupportUrl())));
@@ -1889,6 +1899,38 @@ public partial class MainWindow : Window
         SetScreen(UiKit.Scroller(col));
         PaintAboutUpdate();
         RefreshClientLinks();
+        LoadAboutNotes();
+    }
+
+    void ShowReleaseNotes(string notes)
+    {
+        var card = _aboutNotesWrap;
+        var body = _aboutNotesBody;
+        if (card == null || body == null) return;
+        var text = (notes ?? "").Trim();
+        if (text.Length == 0)
+        {
+            card.Visibility = Visibility.Collapsed;
+            return;
+        }
+        body.Text = text;
+        card.Visibility = Visibility.Visible;
+    }
+
+    void LoadAboutNotes()
+    {
+        if (_preview || !_config.HasBackend) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var api = new ApiClient(_config.BackendUrl);
+                var json = await api.VersionAsync(background: true).ConfigureAwait(false);
+                var notes = UpdateLogic.ReleaseNotes(json);
+                Dispatcher.BeginInvoke(() => ShowReleaseNotes(notes));
+            }
+            catch (Exception) { }
+        });
     }
 
     void ConfirmLogout()
@@ -2005,9 +2047,7 @@ public partial class MainWindow : Window
                 _aboutStatus.Foreground = UiKit.Ink;
                 _aboutStatus.Text = partial
                     ? "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود."
-                    : (string.IsNullOrWhiteSpace(_update.Notes)
-                        ? "نسخهٔ " + Fmt.Fa(_update.Name) + " موجود است."
-                        : _update.Notes);
+                    : "نسخهٔ " + Fmt.Fa(_update.Name) + " موجود است.";
             }
             if (_aboutBar != null) _aboutBar.Visibility = Visibility.Collapsed;
             if (_aboutButton != null)
@@ -2054,6 +2094,7 @@ public partial class MainWindow : Window
                 using var api = new ApiClient(_config.BackendUrl);
                 return await api.VersionAsync(background: true).ConfigureAwait(false);
             });
+            Dispatcher.BeginInvoke(() => ShowReleaseNotes(UpdateLogic.ReleaseNotes(json)));
             _update = UpdateLogic.ParseNewer(json, AppVersion.Code);
             _installReady = false;
             _aboutChecked = true;

@@ -813,10 +813,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         acc.addView(who)
         val status = account.optString("status", "")
         val expire = account.optString("expire_at_jalali", "")
-        if (!account.optBoolean("offline") && (status.isNotBlank() || expire.isNotBlank())) {
+        val daysLeft = remainingDays(account)
+        if (!account.optBoolean("offline") && (status.isNotBlank() || expire.isNotBlank() || daysLeft.isNotEmpty())) {
             val parts = ArrayList<String>()
             if (status.isNotBlank()) parts.add("اشتراک: $status")
             if (expire.isNotBlank()) parts.add("انقضا: " + Fmt.jalaliDate(expire))
+            if (daysLeft.isNotEmpty()) parts.add(daysLeft)
             account.optJSONArray("status_badges")?.let { b -> (0 until b.length()).map { b.optString(it).trim() }.filter { it.isNotEmpty() && it != status }.forEach { parts.add(it) } }
             acc.addView(u.text(parts.joinToString("  ·  "), 14f, false, if (status == "فعال") P.teal else P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
         }
@@ -1208,6 +1210,22 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     private fun userPanelUrl(): String = userPanelUrlValue.ifBlank { defaultUserPanelUrl }
 
+    /** Same line as Windows: the number the panel sent, in Persian digits. Hidden when the field is absent. */
+    private fun remainingDays(account: JSONObject): String {
+        if (!account.has("remaining_days") || account.isNull("remaining_days")) return ""
+        val raw = account.opt("remaining_days")
+        val text = when (raw) {
+            is Number -> {
+                val n = raw.toDouble()
+                if (n.isNaN()) return ""
+                if (n % 1.0 == 0.0) n.toLong().toString() else raw.toString()
+            }
+            else -> raw?.toString()?.trim().orEmpty()
+        }
+        if (text.isEmpty() || text == "null") return ""
+        return Fmt.fa(text) + " روز مانده"
+    }
+
     private fun supportUrl(): String = supportUrlValue.ifBlank { defaultSupportTelegram }
 
     private fun openExternal(url: String) {
@@ -1228,6 +1246,28 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5f)
         box.addView(st)
         c.addView(box, lp(MATCH, WRAP))
+        val notesCard = u.card(20f, 18)
+        notesCard.visibility = View.GONE
+        notesCard.addView(u.text("توضیحات", 15f, true, P.navy))
+        u.gap(notesCard, 6)
+        val notesBody = u.text("", 14.5f, false, P.ink)
+        notesCard.addView(notesBody)
+        val notesLp = lp(MATCH, WRAP)
+        notesLp.topMargin = dp(12)
+        c.addView(notesCard, notesLp)
+        fun showNotes(text: String) {
+            val clean = text.trim()
+            if (clean.isEmpty() || !notesCard.isAttachedToWindow) {
+                if (notesCard.isAttachedToWindow) notesCard.visibility = View.GONE
+                return
+            }
+            notesBody.text = clean
+            notesCard.visibility = View.VISIBLE
+        }
+        if (Config.hasBackend) thread {
+            val text = try { Updater.releaseNotes() } catch (_: Exception) { "" }
+            ui.post { showNotes(text) }
+        }
         u.gap(c, 12)
         val actions = u.card(20f, 18)
         actions.addView(u.primary("پشتیبانی") { openExternal(supportUrl()) }, lp(MATCH, WRAP))
@@ -1247,7 +1287,6 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         u.gap(head, 12)
         val b = u.primary("بررسی به‌روزرسانی") {}
         head.addView(b, lp(MATCH, WRAP))
-        var notesShown = false
         var busy = false
         fun showProgress(done: Long, total: Long) {
             bar.visibility = View.VISIBLE
@@ -1327,10 +1366,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         b.isEnabled = true; b.text = "بررسی به‌روزرسانی"
                         return@runOnUiThread
                     }
-                    if (!notesShown && up.notes.isNotBlank()) {
-                        box.addView(u.text(up.notes, 14f, false, P.muted).apply { setPaddingRelative(0, dp(8), 0, 0) }, 1)
-                        notesShown = true
-                    }
+                    showNotes(up.notes)
                     b.setOnClickListener { if (Updater.ready(this, up)) installNow(up) else runDownload(up) }
                     if (Updater.ready(this, up)) paintReady(up.name) else runDownload(up)
                 }

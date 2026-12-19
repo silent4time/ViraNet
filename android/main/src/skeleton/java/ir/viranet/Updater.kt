@@ -61,6 +61,12 @@ object Updater {
         return if (i.code > currentCode(c)) i else null
     }
 
+    /** Admin «توضیح به‌روزرسانی». Empty when the panel left it blank, so the about page can hide the field. */
+    fun releaseNotes(): String {
+        val txt = try { readVersion() } catch (_: Exception) { return "" }
+        return try { JSONObject(txt).optString("notes").trim() } catch (_: Exception) { "" }
+    }
+
     fun notify(c: Context, u: Info, now: Long = System.currentTimeMillis()) {
         val sp = c.getSharedPreferences("vira", 0)
         if (snoozed(now, u.code, sp.getLong("upd_snooze_code", 0), sp.getLong("upd_snooze_until", 0))) return

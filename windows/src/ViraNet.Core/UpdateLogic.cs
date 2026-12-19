@@ -43,6 +43,20 @@ public static class UpdateLogic
         return info.Code > currentCode ? info : null;
     }
 
+    /// <summary>The admin update note. Blank when the panel saved nothing.</summary>
+    public static string ReleaseNotes(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return JsonOpt.Str(doc.RootElement, "notes").Trim();
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
     public static Uri RequireSameHost(Uri backend, string raw, string pathNeed)
     {
         var baseUrl = new Uri(backend.ToString().TrimEnd('/') + "/");
