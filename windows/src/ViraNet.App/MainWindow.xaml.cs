@@ -522,7 +522,9 @@ public partial class MainWindow : Window
         try
         {
             using var doc = JsonDocument.Parse(cfg);
-            BuyForm(col, kind, doc.RootElement.Clone());
+            var root = doc.RootElement.Clone();
+            RememberClientLinks(root);
+            BuyForm(col, kind, root);
         }
         catch (JsonException)
         {
@@ -1903,6 +1905,11 @@ public partial class MainWindow : Window
         _settings.Save();
     }
 
+    const string DefaultUserPanelUrl = "https://nvlshop.site/shop";
+    const string DefaultSupportEmail = "vira.apps.official@gmail.com";
+    string _userPanelUrl = DefaultUserPanelUrl;
+    string _supportEmail = DefaultSupportEmail;
+
     void OpenExternalUrl(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return;
@@ -1910,11 +1917,40 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    string UserPanelUrl()
+    static bool IsPanelUrl(string url) =>
+        url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && url.Length <= 300 && !url.Any(char.IsWhiteSpace);
+
+    static bool IsSupportEmail(string email) =>
+        System.Text.RegularExpressions.Regex.IsMatch(email, @"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$");
+
+    void RememberClientLinks(JsonElement root)
     {
-        if (_config.HasBackend) return _config.BackendUrl.TrimEnd('/') + "/shop";
-        return "";
+        var url = JsonOpt.Str(root, "user_panel_url").Trim();
+        var mail = JsonOpt.Str(root, "support_email").Trim();
+        if (IsPanelUrl(url)) _userPanelUrl = url;
+        if (IsSupportEmail(mail)) _supportEmail = mail;
     }
+
+    void RefreshClientLinks()
+    {
+        if (_preview || !_config.HasBackend) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var api = new ApiClient(_config.BackendUrl);
+                var json = await api.ConfigAsync();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement.Clone();
+                Dispatcher.BeginInvoke(() => RememberClientLinks(root));
+            }
+            catch (Exception) { }
+        });
+    }
+
+    string UserPanelUrl() => string.IsNullOrWhiteSpace(_userPanelUrl) ? DefaultUserPanelUrl : _userPanelUrl;
+
+    string SupportMailUrl() => "mailto:" + (string.IsNullOrWhiteSpace(_supportEmail) ? DefaultSupportEmail : _supportEmail);
 
     void ShowAbout()
     {
@@ -1941,18 +1977,13 @@ public partial class MainWindow : Window
         col.Children.Add(UiKit.Gap(12));
 
         var actions = new StackPanel();
-        actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl("mailto:vira.apps.official@gmail.com")));
+        actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl(SupportMailUrl())));
         actions.Children.Add(UiKit.Gap(10));
         var panelBtn = UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy);
-        if (string.IsNullOrWhiteSpace(UserPanelUrl())) panelBtn.IsEnabled = false;
         actions.Children.Add(panelBtn);
         col.Children.Add(UiKit.CardBox(actions, 20, 18));
-        col.Children.Add(UiKit.Gap(16));
-
-        var credit = UiKit.Text("طراحی و توسعه توسط ویرانت", 13.5, false, UiKit.Muted);
-        credit.TextAlignment = TextAlignment.Center;
-        col.Children.Add(credit);
         SetScreen(UiKit.Scroller(col));
+        RefreshClientLinks();
     }
 
     void ShowUpdateDialog()

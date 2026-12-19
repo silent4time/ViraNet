@@ -1209,7 +1209,29 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { toast("برنامه‌ای برای باز کردن این لینک پیدا نشد.") }
     }
 
-    private fun userPanelUrl(): String = if (Config.hasBackend) Config.backendUrl.trimEnd('/') + "/shop" else ""
+    private val defaultUserPanelUrl = "https://nvlshop.site/shop"
+    private val defaultSupportEmail = "vira.apps.official@gmail.com"
+    private var userPanelUrlValue = defaultUserPanelUrl
+    private var supportEmailValue = defaultSupportEmail
+
+    private fun rememberClientLinks(cfg: JSONObject) {
+        val url = cfg.optString("user_panel_url").trim()
+        if (url.startsWith("https://", true) && url.length <= 300 && !url.any { it.isWhitespace() }) userPanelUrlValue = url
+        val mail = cfg.optString("support_email").trim()
+        if (mail.matches(Regex("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$"))) supportEmailValue = mail
+    }
+
+    private fun refreshClientLinks() {
+        if (!Config.hasBackend) return
+        thread {
+            val cfg = try { Api.config() as? JSONObject } catch (_: Exception) { null } ?: return@thread
+            ui.post { rememberClientLinks(cfg) }
+        }
+    }
+
+    private fun userPanelUrl(): String = userPanelUrlValue.ifBlank { defaultUserPanelUrl }
+
+    private fun supportMailUrl(): String = "mailto:" + supportEmailValue.ifBlank { defaultSupportEmail }
 
     private fun showUpdateDialog(up: Updater.Info) {
         if (isFinishing || isDestroyed) return
@@ -1253,15 +1275,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         c.addView(head, lp(MATCH, WRAP))
         u.gap(c, 12)
         val actions = u.card(20f, 18)
-        actions.addView(u.primary("پشتیبانی") { openExternal("mailto:vira.apps.official@gmail.com") }, lp(MATCH, WRAP))
+        actions.addView(u.primary("پشتیبانی") { openExternal(supportMailUrl()) }, lp(MATCH, WRAP))
         u.gap(actions, 10)
-        val panelUrl = userPanelUrl()
-        val panelBtn = u.secondary("صفحه کاربری") { openExternal(panelUrl) }
-        if (panelUrl.isBlank()) panelBtn.isEnabled = false
+        val panelBtn = u.secondary("صفحه کاربری") { openExternal(userPanelUrl()) }
         actions.addView(panelBtn, lp(MATCH, WRAP))
         c.addView(actions, lp(MATCH, WRAP))
-        u.gap(c, 16)
-        c.addView(u.text("طراحی و توسعه توسط ویرانت", 13.5f, false, P.muted).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+        refreshClientLinks()
         val box = head
         if (!Config.hasBackend || !startUpdate) return@subPage
         st.visibility = View.VISIBLE
@@ -1408,6 +1427,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     }
 
     private fun buyForm(c: LinearLayout, kind: String, cfg: JSONObject) {
+        rememberClientLinks(cfg)
         val plans = cfg.optJSONArray("plans") ?: JSONArray()
         val methods = cfg.optJSONObject("methods")
         val cardOn = methods == null || methods.optBoolean("card", true)

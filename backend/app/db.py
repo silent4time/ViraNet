@@ -50,6 +50,8 @@ DEFAULT_SETTINGS = {
     "app_icon": "",                                      # file name in data/ (png)
     "orders_enabled": "",                                # "" follows the env flag; "0" or "1" is the panel switch
     "shop_public_host": "",                             # customer shop domain; empty means the shop link is off
+    "user_panel_url": "https://nvlshop.site/shop",      # «صفحه کاربری» in the Windows and Android apps
+    "support_email": "vira.apps.official@gmail.com",    # «پشتیبانی» opens a mail to this address
     "shop_hero_title": "خرید و تمدید اکانت ویرانت، ساده و بدون پیچیدگی",
     "shop_hero_text": "مبلغ فاکتور را کارت‌به‌کارت کنید؛ با تأیید واریز، اکانت خودکار ساخته یا تمدید می‌شود.",
     "shop_points": ["تأیید خودکار واریز", "مشخصات در ایمیل و همین صفحه", "یک اکانت در هر فاکتور"],
