@@ -90,6 +90,7 @@ public partial class MainWindow : Window
             }
         }
         InitializeComponent();
+        if (!preview) WindowCorners.Attach(this);
         // Fixed size like a phone screen. On a short work area the window is shorter and the layout
         // picks tighter fonts and gaps (no Viewbox — scaling the tree made the text fuzzy).
         if (!preview)
@@ -128,7 +129,7 @@ public partial class MainWindow : Window
             ContentRendered += (_, _) =>
             {
                 StartupClock.Mark("first frame shown");
-                if (_mutexOwned) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { Init(); Boot(); StartupClock.Mark("first page built"); StartupClock.Finish(); });
+                if (_mutexOwned) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { Init(); Boot(); StartupClock.Mark("first page built"); StartupClock.Finish(); });
             };
         }
         Closing += OnClosing;
@@ -163,8 +164,10 @@ public partial class MainWindow : Window
             _pass = saved;
             _account = _settings.SessionAccount;
             ShowHome();
-            _ = RecheckAsync();
-            _ = CheckUpdateAsync(false);
+            // Sync the subscription and look for updates only after the home page has been painted, and off the
+            // UI thread: creating the first HttpClient (proxy detection, TLS) can stall for many seconds on a
+            // fresh install, and doing it here kept the placeholder on screen until it finished.
+            AfterFirstPaint(() => { _ = RecheckAsync(); _ = CheckUpdateAsync(false); });
             return;
         }
         if (!string.IsNullOrEmpty(_settings.SessionSecret) && saved == null)
@@ -173,13 +176,22 @@ public partial class MainWindow : Window
             ShowLogin(null);
     }
 
+    /// <summary>Runs [work] at background priority, i.e. after the page just built has been rendered.</summary>
+    void AfterFirstPaint(Action work) => Dispatcher.BeginInvoke(DispatcherPriority.Background, work);
+
     async Task RecheckAsync()
     {
         if (!_config.HasBackend || _user == null || _pass == null) return;
         try
         {
-            using var api = new ApiClient(_config.BackendUrl);
-            var json = await api.LoginAsync(LoginLogic.NormalizeUser(_user), LoginLogic.NormalizePass(_pass));
+            var user = LoginLogic.NormalizeUser(_user);
+            var pass = LoginLogic.NormalizePass(_pass);
+            // HttpClient creation and the request setup run on the thread pool, never on the UI thread.
+            var json = await Task.Run(async () =>
+            {
+                using var api = new ApiClient(_config.BackendUrl);
+                return await api.LoginAsync(user, pass, background: true).ConfigureAwait(false);
+            });
             _account = json;
             _rejected = null;
             _settings.SessionAccount = json;
@@ -246,10 +258,18 @@ public partial class MainWindow : Window
     /// <summary>Client area in DIPs, used to pick compact vs comfortable metrics.</summary>
     double PaneHeight()
     {
-        if (_paneOverride is double forced) return forced;
-        if (IsLoaded && Root.ActualHeight > 1) return Root.ActualHeight;
-        return Math.Max(400, Height - Chrome);
+        // Pages sit above the copyright footer added by SetScreen, so the footer height is not page space.
+        // Counting it made the home page (which never scrolls) lay out too tall, and its last line
+        // "version / connection log" was cut off at the bottom on real screens.
+        if (_paneOverride is double forced) return Math.Max(300, forced - FooterHeight);
+        if (IsLoaded && Root.ActualHeight > 1) return Math.Max(300, Root.ActualHeight - FooterHeight);
+        return Math.Max(400, Height - Chrome - FooterHeight);
     }
+
+    double FooterHeight => _footer is { ActualHeight: > 1 } f ? f.ActualHeight : FooterEstimate;
+
+    /// <summary>Copyright line 11.5 pt (~20 DIP) plus its margins 4 + 10.</summary>
+    const double FooterEstimate = 34;
 
     double PaneWidth() => !_preview && IsLoaded && Root.ActualWidth > 1 ? Root.ActualWidth : ContentWidth;
 
@@ -290,13 +310,16 @@ public partial class MainWindow : Window
     /// <summary>Footer shown under every page: copyright line in Vazirmatn.</summary>
     internal const string CopyrightText = "© ویرانت — طراحی و توسعه توسط ویرانت";
 
-    static TextBlock CopyrightFooter()
+    TextBlock? _footer;
+
+    TextBlock CopyrightFooter()
     {
         var t = UiKit.Text(CopyrightText, 11.5, false, UiKit.Faint);
         if (UiKit.Font != null) t.FontFamily = UiKit.Font;
         t.TextAlignment = TextAlignment.Center;
         t.HorizontalAlignment = HorizontalAlignment.Center;
-        t.Margin = new Thickness(12, 4, 12, 8);
+        t.Margin = new Thickness(12, 4, 12, 10);
+        _footer = t;
         return t;
     }
 
@@ -877,7 +900,7 @@ public partial class MainWindow : Window
         _settings.SessionGroup = GroupOf(_account);
         _settings.Save();
         ShowHome();
-        _ = CheckUpdateAsync(false);
+        AfterFirstPaint(() => _ = CheckUpdateAsync(false));
     }
 
     const string PreviewShopConfig = """{"plans":[{"id":11,"title":"یکماهه نامحدود، تک کاربره","price_toman":500000,"renew_toman":400000,"kind":"both","product_id":"11"},{"id":12,"title":"سه ماهه نامحدود، تک کاربره","price_toman":1350000,"kind":"new","product_id":"12"}],"methods":{"card":true,"bale":false,"bank":false},"cards":[{"number":"6037000000000000","holder":"نمونه","bank":"نمونه"}],"support_text":"پشتیبانی روزانه از ساعت ۸ تا ۲۰"}""";
@@ -1458,11 +1481,17 @@ public partial class MainWindow : Window
             col.Children.Add(UiKit.CardBox(accBox, u.CardRadius, u.CardPad));
 
             // Version and the connection log on one line: the home screen never scrolls.
-            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, u.Gap, 0, 0) };
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, Math.Max(4, u.Gap - 2), 0, 2) };
             var ver = UiKit.Text(VersionLabel() + "  ·  ", u.Small, false, UiKit.Faint);
             ver.VerticalAlignment = VerticalAlignment.Center;
             foot.Children.Add(ver);
-            foot.Children.Add(UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5));
+            var logLink = UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5);
+            // The shared link style is 40 DIP tall (touch target); in this one-line footer that extra height
+            // pushed the line into the copyright footer. Keep it to the text height plus a little padding.
+            logLink.MinHeight = 0;
+            logLink.Padding = new Thickness(8, 2, 8, 2);
+            logLink.VerticalAlignment = VerticalAlignment.Center;
+            foot.Children.Add(logLink);
             col.Children.Add(foot);
 
             if (NeedsSqueeze(col)) { ShowHome(); return; }
@@ -2033,8 +2062,11 @@ public partial class MainWindow : Window
         if (_aboutStatus != null) _aboutStatus.Text = "در حال بررسی نسخهٔ جدید…";
         try
         {
-            using var api = new ApiClient(_config.BackendUrl);
-            var json = await api.VersionAsync();
+            var json = await Task.Run(async () =>
+            {
+                using var api = new ApiClient(_config.BackendUrl);
+                return await api.VersionAsync(background: true).ConfigureAwait(false);
+            });
             _update = UpdateLogic.ParseNewer(json, AppVersion.Code);
             if (_update == null)
             {
