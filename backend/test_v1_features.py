@@ -220,5 +220,102 @@ class V1FeatureTests(unittest.TestCase):
         self.assertEqual(r3.json()["rial"], 3700000)
 
 
+class PaymentNoticeTests(unittest.TestCase):
+    def setUp(self):
+        db.init()
+        db.put("tg_bot_token", "123:token")
+        db.put("tg_chat_id", "111")
+        db.put("tg_channel_id", "-100999")
+        db.put("paid_notice_ready", "1")
+        db.put("deadline_sweep_ready", "1")
+        self.sent = []
+        self.patch = mock.patch.object(bot, "call_ep", side_effect=self._send)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def _send(self, ep, method, **data):
+        self.sent.append((str(ep["chat"]), method, data.get("text") or ""))
+        return {"ok": True, "result": {"message_id": 7}}
+
+    def _paid(self):
+        return [item for item in self.sent if item[2].startswith("تراکنش تأیید شد")]
+
+    def test_confirmed_renewal_reaches_admin_and_channel_once(self):
+        made = orders.create("renew", 1, "ali", "", "2222", amount=180000)
+        with mock.patch.object(gateway, "renew", return_value={
+            "ok": True, "username": "ali", "expire_at_jalali": "1405/03/03",
+        }):
+            orders.approve(made["id"])
+        paid = self._paid()
+        self.assertEqual(sorted(item[0] for item in paid), ["-100999", "111"])
+        self.assertIn("تمدید اکانت ali", paid[0][2])
+        self.assertIn("1405/03/03", paid[0][2])
+        self.assertEqual(db.q("SELECT paid_notified FROM orders WHERE id=?", (made["id"],), one=True)["paid_notified"], 1)
+        orders.approve(made["id"])
+        self.assertEqual(len(self._paid()), 2)
+
+    def test_same_channel_is_not_sent_twice(self):
+        db.put("tg_channel_id", "111")
+        made = orders.create("renew", 1, "ali", "", "2222", amount=180000)
+        orders._set(made["id"], status="done", username="ali",
+                    result=json.dumps({"expire_at_jalali": "1405/04/04"}, ensure_ascii=False))
+        self.assertEqual([item[0] for item in self._paid()], ["111"])
+
+    def test_recent_missed_renewal_is_announced_once(self):
+        db.put("paid_notice_ready", "")
+        made = orders.create("renew", 1, "sara", "", "2222", amount=90000)
+        db.q(
+            "UPDATE orders SET status='done', paid_notified=0, completed_at=?, result=? WHERE id=?",
+            (time.time() - 3600, json.dumps({"expire_at_jalali": "1405/05/05"}), made["id"]),
+        )
+        bot.deliver_paid_notices()
+        self.assertEqual(len(self._paid()), 2)
+        self.assertEqual(db.q("SELECT paid_notified FROM orders WHERE id=?", (made["id"],), one=True)["paid_notified"], 1)
+        self.sent.clear()
+        bot.deliver_paid_notices()
+        self.assertEqual(self._paid(), [])
+
+    def test_unconfirmed_window_notifies_once_and_old_invoices_stay_quiet(self):
+        db.put("deadline_sweep_ready", "")
+        old = orders.create("renew", 1, "old", "", "2222", amount=1000)
+        recent = orders.create("renew", 1, "new", "", "2222", amount=1000)
+        rejected = orders.create("new", 1, "", "", "2222", amount=1000)
+        orders._set(old["id"], expires=time.time() - 5 * 3600)
+        orders._set(recent["id"], expires=time.time() - 60)
+        orders._set(rejected["id"], status="rejected", error="دستی", expires=time.time() - 30)
+        bot.sweep_deadlines()
+        notes = [item for item in self.sent if item[2].startswith("مهلت واریز تمام شد")]
+        self.assertEqual(sorted(item[0] for item in notes), ["-100999", "-100999", "111", "111"])
+        blob = "\n".join(item[2] for item in notes)
+        self.assertIn("جور نشد", blob)
+        self.assertIn("رد یا لغو شد", blob)
+        self.assertIn("دستی", blob)
+        self.assertNotIn("تمدید اکانت old", blob)
+        self.assertEqual(db.q("SELECT status FROM orders WHERE id=?", (recent["id"],), one=True)["status"], "expired")
+        self.sent.clear()
+        bot.sweep_deadlines()
+        self.assertEqual(self.sent, [])
+
+    def test_a_payment_still_finishing_is_not_called_late(self):
+        made = orders.create("renew", 1, "ali", "", "2222", amount=1000)
+        orders._set(made["id"], status="processing", expires=time.time() - 30)
+        bot.sweep_deadlines()
+        self.assertEqual(self.sent, [])
+        orders._set(made["id"], expires=time.time() - 400)
+        bot.sweep_deadlines()
+        self.assertTrue(any("تأیید تا پایان مهلت تمام نشد" in item[2] for item in self.sent))
+
+    def test_channel_id_is_checked(self):
+        self.assertEqual(main._clean_channel_id("-1001234567890"), "-1001234567890")
+        self.assertEqual(main._clean_channel_id("@ViraChannel"), "@ViraChannel")
+        self.assertEqual(main._clean_channel_id("javascript:alert(1)"), "")
+        from pathlib import Path
+        page = Path(main.__file__).resolve().parent.joinpath("templates", "settings.html").read_text(encoding="utf-8")
+        self.assertIn('name="tg_channel_id"', page)
+        self.assertIn('name="bale_channel_id"', page)
+
+
 if __name__ == "__main__":
     unittest.main()

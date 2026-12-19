@@ -153,12 +153,24 @@ def refresh(o):
     return fresh
 
 def _set(oid, **kw):
+    became_done = False
     if kw.get("status") == "done":
-        row = db.q("SELECT completed_at FROM orders WHERE id=?", (oid,), one=True)
+        row = db.q("SELECT status, completed_at, paid_notified FROM orders WHERE id=?", (oid,), one=True)
+        if row is not None and str(row.get("status") or "") != "done" and not int(row.get("paid_notified") or 0):
+            became_done = True
         if row is not None and not row["completed_at"]:
             kw.setdefault("completed_at", time.time())
     kw["updated"] = time.time()
     db.q(f"UPDATE orders SET {','.join(k+'=?' for k in kw)} WHERE id=?", (*kw.values(), oid))
+    if not became_done:
+        return
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+    try:
+        from . import bot
+        if fresh:
+            bot.announce_paid(fresh)
+    except Exception:
+        pass
 
 def approve(oid):
     if not enabled():
