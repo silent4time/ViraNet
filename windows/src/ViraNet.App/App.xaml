@@ -11,7 +11,7 @@
         <SolidColorBrush x:Key="Muted" Color="#5C6B7A" />
         <SolidColorBrush x:Key="Faint" Color="#8A97A5" />
         <SolidColorBrush x:Key="Line" Color="#D3DCE5" />
-        <SolidColorBrush x:Key="FieldLine" Color="#AEBBC8" />
+        <SolidColorBrush x:Key="FieldLine" Color="#16324F" />
         <SolidColorBrush x:Key="Paper" Color="#F1F4F8" />
 
         <!-- Rounded filled or outlined button (u.primary / u.secondary). -->
@@ -197,12 +197,13 @@
                                           IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="B" CornerRadius="12" Background="#F1F4F8" BorderBrush="#D3DCE5" BorderThickness="1">
-                                            <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0" Data="M0,0 L5,5 L10,0" Stroke="#5C6B7A" StrokeThickness="2" />
+                                        <Border x:Name="B" CornerRadius="12" Background="#F1F4F8" BorderBrush="#16324F" BorderThickness="1">
+                                            <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0" Data="M0,0 L5,5 L10,0" Stroke="#16324F" StrokeThickness="2" />
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="B" Property="BorderBrush" Value="#0F6E6B" />
+                                                <Setter TargetName="B" Property="BorderBrush" Value="#16324F" />
+                                                <Setter TargetName="B" Property="BorderThickness" Value="2" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -213,7 +214,7 @@
                                               TextElement.FontWeight="Bold" />
                             <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
                                    IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="Fade">
-                                <Border Background="White" CornerRadius="12" BorderBrush="#D3DCE5" BorderThickness="1" Padding="4" Margin="0,4,0,8"
+                                <Border Background="White" CornerRadius="12" BorderBrush="#16324F" BorderThickness="1" Padding="4" Margin="0,4,0,8"
                                         MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
                                     <Border.Effect>
                                         <DropShadowEffect BlurRadius="12" ShadowDepth="2" Direction="270" Opacity="0.15" />

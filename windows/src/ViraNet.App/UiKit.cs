@@ -22,7 +22,7 @@ public static class UiKit
     public static readonly SolidColorBrush Muted = Hex("#5C6B7A");
     public static readonly SolidColorBrush Faint = Hex("#8A97A5");
     public static readonly SolidColorBrush Line = Hex("#D3DCE5");
-    public static readonly SolidColorBrush FieldLine = Hex("#AEBBC8");
+    public static readonly SolidColorBrush FieldLine = Hex("#16324F");
     public static readonly SolidColorBrush Paper = Hex("#F1F4F8");
     public static readonly SolidColorBrush Card = Frozen(Brushes.White);
     public static readonly SolidColorBrush Danger = Hex("#B3261E");

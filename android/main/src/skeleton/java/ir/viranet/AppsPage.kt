@@ -327,6 +327,7 @@ internal class AppsPage(private val activity: Activity, private val u: Ui, priva
         col.addView(count.apply { setPaddingRelative(0, u.dp(2), 0, u.dp(4)) })
         col.addView(empty)
         col.addView(rowsBox)
+        col.addView(u.copyright())
 
         val scroll = ScrollView(activity).apply {
             isFillViewport = true

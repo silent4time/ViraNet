@@ -31,7 +31,7 @@ object Palette {
     val muted = Color.parseColor("#5C6B7A")
     val faint = Color.parseColor("#8A97A5")
     val line = Color.parseColor("#D3DCE5")
-    val fieldLine = Color.parseColor("#AEBBC8")
+    val fieldLine = Color.parseColor("#16324F")
     val paper = Color.parseColor("#F1F4F8")
     val card = Color.WHITE
     val danger = Color.parseColor("#B3261E")
@@ -171,6 +171,12 @@ class Ui(private val c: Context, val font: Typeface, val bold: Typeface) {
         gravity = Gravity.CENTER; minHeight = dp(44); setPaddingRelative(dp(8), 0, dp(8), 0)
         background = ripple(null, 0x2216324F); isClickable = true; isFocusable = true
         setOnClickListener { onClick() }
+    }
+
+    /** Same line as the user panel footer. Shown under every screen. */
+    fun copyright() = text("© ویرانت — طراحی و توسعه توسط ویرانت", 11.5f, false, Palette.faint).apply {
+        gravity = Gravity.CENTER
+        setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
     }
 
     fun iconButton(res: Int, tint: Int, desc: String, onClick: () -> Unit) = ImageView(c).apply {

@@ -30,6 +30,10 @@ public partial class MainWindow : Window
     string? _account;
     /// <summary>Jalali expiry from a finished invoice, until the next login confirms it.</summary>
     string? _renewExpire;
+    /// <summary>In-app update dialog. Kept across page changes until the user answers it.</summary>
+    Grid? _updateOffer;
+    bool _updateOfferDismissed;
+    bool _aboutOpen;
     string? _rejected;
     string _phase = "idle";
     FailKind? _fail;
@@ -314,6 +318,17 @@ public partial class MainWindow : Window
         };
     }
 
+    const string CopyrightText = "© ویرانت — طراحی و توسعه توسط ویرانت";
+
+    UIElement CopyrightLine()
+    {
+        var t = UiKit.Text(CopyrightText, 11.5, false, UiKit.Faint);
+        t.TextAlignment = TextAlignment.Center;
+        t.HorizontalAlignment = HorizontalAlignment.Center;
+        t.Margin = new Thickness(12, 8, 12, 8);
+        return t;
+    }
+
     void SetScreen(UIElement content)
     {
         _refit = null;
@@ -324,6 +339,8 @@ public partial class MainWindow : Window
         }
         Root.Children.Clear();
         Root.Children.Add(content);
+        _aboutOpen = false;
+        if (_updateOffer != null) Root.Children.Add(_updateOffer);
     }
 
     /// <summary>Header bar of the inner pages (about, tunnel apps): back arrow and title.</summary>
@@ -496,6 +513,7 @@ public partial class MainWindow : Window
             }
             col.Children.Add(UiKit.Gap(12));
             col.Children.Add(UiKit.Link("بازگشت", BackFromShop, UiKit.Navy));
+            col.Children.Add(CopyrightLine());
             return;
         }
         try
@@ -506,6 +524,7 @@ public partial class MainWindow : Window
         catch (JsonException)
         {
             col.Children.Add(NoticeCard(ApiException.MsgUnreachable, UiKit.Danger, UiKit.DangerSoft, UiKit.DangerLine, UiKit.Icons.Alert));
+            col.Children.Add(CopyrightLine());
         }
     }
 
@@ -614,6 +633,7 @@ public partial class MainWindow : Window
             c.Children.Add(UiKit.Gap(8));
             c.Children.Add(UiKit.Link("پیگیری آخرین سفارش", ShowOrder, UiKit.Navy));
         }
+        c.Children.Add(CopyrightLine());
     }
 
     void ShowOrder()
@@ -621,6 +641,7 @@ public partial class MainWindow : Window
         var col = SubPage("پیگیری سفارش", BackFromShop);
         var host = new StackPanel();
         col.Children.Add(host);
+        col.Children.Add(CopyrightLine());
         var page = UiKit.Scroller(col);
         SetScreen(page);
         var id = _settings.OrderId ?? 0;
@@ -1155,8 +1176,9 @@ public partial class MainWindow : Window
         }
         var ver = UiKit.Text(VersionLabel(), 12, false, UiKit.Faint);
         ver.TextAlignment = TextAlignment.Center;
-        ver.Margin = new Thickness(0, 22, 0, 18);
+        ver.Margin = new Thickness(0, 22, 0, 4);
         root.Children.Add(ver);
+        root.Children.Add(CopyrightLine());
 
         if (NeedsSqueeze(root)) { ShowLogin(error); return; }
         SetScreen(PageHost(root));
@@ -1505,15 +1527,21 @@ public partial class MainWindow : Window
             // Account
             col.Children.Add(UiKit.Gap(u.Section));
             var accBox = new StackPanel();
-            var who = new Grid();
-            who.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            who.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            who.Children.Add(UiKit.Icon(UiKit.Icons.User, UiKit.Navy, u.Icon));
+            var who = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                // Left is the start edge once the window's right-to-left flow mirrors it, so the pair sits on the right.
+                HorizontalAlignment = HorizontalAlignment.Left,
+                FlowDirection = FlowDirection.RightToLeft
+            };
+            var whoIcon = UiKit.Icon(UiKit.Icons.User, UiKit.Navy, u.Icon);
+            whoIcon.VerticalAlignment = VerticalAlignment.Center;
+            who.Children.Add(whoIcon);
             var whoName = UiKit.Ltr(_user ?? "", u.NameFont, true, UiKit.Ink);
+            // The name is left-to-right, so the gap sits on its physical right, against the icon.
             whoName.Margin = new Thickness(0, 0, 10, 0);
             whoName.VerticalAlignment = VerticalAlignment.Center;
-            whoName.HorizontalAlignment = HorizontalAlignment.Right;
-            Grid.SetColumn(whoName, 1);
             who.Children.Add(whoName);
             accBox.Children.Add(who);
             if (acc != null)
@@ -1586,19 +1614,25 @@ public partial class MainWindow : Window
             // that extra height is what cut the words off.
             var foot = new StackPanel
             {
-                Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(12, Math.Max(4, u.Gap - 2), 12, BottomInset)
+            };
+            var footRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center
             };
             var ver = UiKit.Text(VersionLabel() + "  ·  ", u.Small, false, UiKit.Faint);
             ver.VerticalAlignment = VerticalAlignment.Center;
             ver.TextWrapping = TextWrapping.NoWrap;
-            foot.Children.Add(ver);
+            footRow.Children.Add(ver);
             var logLink = UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5);
             logLink.MinHeight = 0;
             logLink.Padding = new Thickness(8, 2, 8, 2);
             logLink.VerticalAlignment = VerticalAlignment.Center;
-            foot.Children.Add(logLink);
+            footRow.Children.Add(logLink);
+            foot.Children.Add(footRow);
+            foot.Children.Add(CopyrightLine());
             col.Children.Add(foot);
 
             if (NeedsSqueeze(col)) { ShowHome(); return; }
@@ -1647,9 +1681,12 @@ public partial class MainWindow : Window
         Grid.SetRow(logCard, 1);
         page.Children.Add(logCard);
         var copy = UiKit.Secondary("کپی گزارش برای پشتیبانی", CopyConnectionLog);
-        copy.Margin = new Thickness(16, 10, 16, 16);
-        Grid.SetRow(copy, 2);
-        page.Children.Add(copy);
+        copy.Margin = new Thickness(16, 10, 16, 0);
+        var bottom = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        bottom.Children.Add(copy);
+        bottom.Children.Add(CopyrightLine());
+        Grid.SetRow(bottom, 2);
+        page.Children.Add(bottom);
         SetScreen(page);
         box.Loaded += (_, _) => box.ScrollToEnd();
     }
@@ -1971,6 +2008,7 @@ public partial class MainWindow : Window
         UpdateBanner();
         col.Children.Add(empty);
         col.Children.Add(list);
+        col.Children.Add(CopyrightLine());
         SetScreen(UiKit.Scroller(col));
     }
 
@@ -2056,6 +2094,7 @@ public partial class MainWindow : Window
 
     void ShowAbout()
     {
+        DismissUpdateOffer();
         var col = SubPage("درباره و به‌روزرسانی", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
         var head = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
         var mark = UiKit.Mark(64);
@@ -2119,6 +2158,7 @@ public partial class MainWindow : Window
         actions.Children.Add(UiKit.Gap(10));
         actions.Children.Add(UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy));
         col.Children.Add(UiKit.CardBox(actions, 20, 18));
+        col.Children.Add(CopyrightLine());
         var scroller = UiKit.Scroller(col);
         if (scroller.Content is UIElement page)
         {
@@ -2129,6 +2169,7 @@ public partial class MainWindow : Window
             scroller.Content = wrap;
         }
         SetScreen(scroller);
+        _aboutOpen = true;
         PaintAboutUpdate();
         RefreshClientLinks();
         LoadAboutNotes();
@@ -2266,10 +2307,10 @@ public partial class MainWindow : Window
             if (_aboutStatus != null)
             {
                 _aboutStatus.Foreground = UiKit.Ink;
-                _aboutStatus.Text = "فایل نسخهٔ " + Fmt.Fa(_update.Name) + " آماده است. نصب را تأیید کنید.";
+                _aboutStatus.Text = "نسخه جدید ورژن " + Fmt.Fa(_update.Name) + " آماده است.";
             }
             HideAboutProgress();
-            if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "نصب"; }
+            if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "دانلود و نصب"; }
             return;
         }
         if (_update != null)
@@ -2280,13 +2321,13 @@ public partial class MainWindow : Window
                 _aboutStatus.Foreground = UiKit.Ink;
                 _aboutStatus.Text = partial
                     ? "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود."
-                    : "نسخهٔ " + Fmt.Fa(_update.Name) + " موجود است.";
+                    : "نسخه جدید ورژن " + Fmt.Fa(_update.Name) + " آماده است.";
             }
             HideAboutProgress();
             if (_aboutButton != null)
             {
                 _aboutButton.IsEnabled = true;
-                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "به‌روزرسانی";
+                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "دانلود و نصب";
             }
             return;
         }
@@ -2301,17 +2342,59 @@ public partial class MainWindow : Window
         if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "بررسی به‌روزرسانی"; }
     }
 
-    void MaybeUpdateBalloon()
+    /// <summary>In-app offer. Shown on every launch while a newer build exists; «بعداً» hides it only until the next open.</summary>
+    void MaybeUpdateOffer()
     {
-        if (_update == null || _preview) return;
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (UpdateLogic.Snoozed(now, _update.Code, _settings.UpdateSnoozeCode, _settings.UpdateSnoozeUntil)) return;
-        _settings.UpdateSnoozeCode = _update.Code;
-        _settings.UpdateSnoozeUntil = now + UpdateLogic.SnoozeMs;
-        _settings.Save();
-        _tray.Balloon("نسخه جدید " + _update.Name, _installReady
-            ? "فایل آماده است. در بخش درباره، نصب را بزنید."
-            : "در بخش درباره، بررسی به‌روزرسانی را بزنید.");
+        if (_update == null || _preview || _updateOfferDismissed || _updateOffer != null || _aboutOpen) return;
+        var name = _update.Name;
+        var overlay = new Grid { Background = UiKit.Alpha(110, UiKit.NavyDeep.Color) };
+        var box = new StackPanel();
+        box.Children.Add(UiKit.Text("به‌روزرسانی", 18, true, UiKit.Ink));
+        box.Children.Add(UiKit.Gap(8));
+        box.Children.Add(UiKit.Text("نسخه جدید ورژن " + Fmt.Fa(name) + " آماده است.", 14.5, false, UiKit.Ink));
+        box.Children.Add(UiKit.Gap(18));
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var yes = UiKit.Primary("دانلود و نصب", () =>
+        {
+            _updateOfferDismissed = true;
+            DismissUpdateOffer();
+            ShowAbout();
+            if (_installReady) InstallUpdate();
+            else _ = DownloadUpdateAsync();
+        });
+        var no = UiKit.Secondary("بعداً", () =>
+        {
+            _updateOfferDismissed = true;
+            DismissUpdateOffer();
+        }, UiKit.Navy);
+        no.IsCancel = true;
+        row.Children.Add(yes);
+        Grid.SetColumn(no, 2);
+        row.Children.Add(no);
+        box.Children.Add(row);
+        var card = UiKit.CardBox(box, 22, 20);
+        card.Margin = new Thickness(26);
+        card.VerticalAlignment = VerticalAlignment.Center;
+        overlay.Children.Add(card);
+        overlay.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource != overlay) return;
+            _updateOfferDismissed = true;
+            DismissUpdateOffer();
+        };
+        _updateOffer = overlay;
+        Root.Children.Add(overlay);
+        no.Focus();
+    }
+
+    void DismissUpdateOffer()
+    {
+        if (_updateOffer == null) return;
+        Root.Children.Remove(_updateOffer);
+        _updateOffer = null;
     }
 
     async Task CheckUpdateAsync(bool force)
@@ -2337,22 +2420,10 @@ public partial class MainWindow : Window
                 PaintAboutUpdate();
                 return;
             }
-            if (UpdateLogic.IsReady(UpdateFilePath(), _update))
-            {
-                _installReady = true;
-                _aboutPhase = "";
-                if (!force) MaybeUpdateBalloon();
-                PaintAboutUpdate();
-                return;
-            }
-            if (!force)
-            {
-                _aboutPhase = "";
-                MaybeUpdateBalloon();
-                PaintAboutUpdate();
-                return;
-            }
-            await DownloadUpdateAsync();
+            if (UpdateLogic.IsReady(UpdateFilePath(), _update)) _installReady = true;
+            _aboutPhase = "";
+            if (!force) MaybeUpdateOffer();
+            PaintAboutUpdate();
         }
         catch (Exception ex)
         {
@@ -2462,7 +2533,7 @@ public partial class MainWindow : Window
             if (_aboutButton != null)
             {
                 _aboutButton.IsEnabled = true;
-                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "به‌روزرسانی";
+                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "دانلود و نصب";
             }
         }
         finally { _updateBusy = false; }

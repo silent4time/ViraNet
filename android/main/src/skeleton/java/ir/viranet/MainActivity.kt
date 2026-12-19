@@ -84,6 +84,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private var remotesInAttempt = 1
     private var serversCard: View? = null
     private var serverSpinner: Spinner? = null
+    /** «بعداً» hides the update dialog until the next time the app is opened. */
+    private var updateOfferDismissed = false
     private var account: JSONObject = JSONObject()
     /** Saved account username/password (decrypted from [CredStore] once at start); null = logged out. */
     private var creds: CredStore.Creds? = null
@@ -142,7 +144,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
         if (Config.hasBackend) thread {
             val up = try { Updater.check(this) } catch (_: Exception) { null }
-            if (up != null) runOnUiThread { Updater.notify(this, up) }
+            if (up != null) runOnUiThread { offerUpdate(up) }
             val cfg = try { Api.config() as? JSONObject } catch (_: Exception) { null }
             if (cfg != null) runOnUiThread { rememberClientLinks(cfg) }
         }
@@ -352,6 +354,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         col.addView(bar)
         u.gap(col, 10)
         body(col)
+        col.addView(u.copyright(), lp(MATCH, WRAP))
         setScreen(title, scroller(col), back)
     }
 
@@ -489,7 +492,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         buy.addView(u.link("خرید اشتراک") { showBuy("new") })
         root.addView(buy, lp(MATCH, WRAP).apply { topMargin = dp(14) })
         root.addView(Space(this), lp(1, 0, 1f))
-        root.addView(u.text(versionLabel(), 12f, false, P.faint).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(16), 0, dp(18)) }, lp(MATCH, WRAP))
+        root.addView(u.text(versionLabel(), 12f, false, P.faint).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(16), 0, dp(4)) }, lp(MATCH, WRAP))
+        root.addView(u.copyright(), lp(MATCH, WRAP))
 
         setScreen("login", scroller(root), null, topTarget = hero, darkTop = true)
         if (Config.hasBackend) thread { Api.warm() }
@@ -781,10 +785,18 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             row.addView(u.text("سرورها", 14f, true, P.navy).apply { setPaddingRelative(0, 0, dp(8), 0) })
+            val field = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = u.outline(P.fieldLine, 1, P.paper, 12f)
+                minimumHeight = dp(48)
+                setPaddingRelative(dp(4), 0, dp(6), 0)
+            }
             val spin = Spinner(this).apply {
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
                 contentDescription = "انتخاب سرور"
                 minimumHeight = dp(48)
+                background = null
                 adapter = ServerMenu(this@MainActivity, font, choices)
                 setSelection(selected)
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -796,7 +808,11 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 }
             }
             serverSpinner = spin
-            row.addView(spin, lp(0, WRAP, 1f))
+            field.addView(spin, lp(0, WRAP, 1f))
+            val chevron = u.icon(R.drawable.vn_ic_chevron, P.navy, 18)
+            chevron.setOnClickListener { spin.performClick() }
+            field.addView(chevron)
+            row.addView(field, lp(0, WRAP, 1f))
             sv.addView(row, lp(MATCH, WRAP))
         }
         col.addView(sv, lp(MATCH, WRAP))
@@ -844,8 +860,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         col.addView(u.link("گزارش اتصال", P.muted, 13f) { copyConnectionLog() }.apply {
             gravity = Gravity.CENTER
             minHeight = 0
-            setPaddingRelative(dp(8), dp(2), dp(8), dp(16))
+            setPaddingRelative(dp(8), dp(2), dp(8), dp(4))
         }, lp(MATCH, WRAP))
+        col.addView(u.copyright(), lp(MATCH, WRAP))
 
         val scroll = scroller(col)
         setScreen("home", scroll, null)
@@ -897,6 +914,37 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         addView(u.icon(R.drawable.vn_ic_logout, P.danger, 20))
         addView(u.text(Login.LOGOUT, 15f, true, P.danger).apply { setPaddingRelative(dp(8), 0, 0, 0) })
         setOnClickListener { confirmLogout() }
+    }
+
+    /** In-app offer on every open. «بعداً» hides it only until the next launch. */
+    private fun offerUpdate(up: Updater.Info) {
+        if (updateOfferDismissed || isFinishing || isDestroyed) return
+        if (screen == "درباره و به‌روزرسانی") return
+        val d = android.app.Dialog(this)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val box = u.card(22f, 20).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        box.addView(u.text("به‌روزرسانی", 18f, true, P.ink))
+        u.gap(box, 8)
+        box.addView(u.text("نسخه جدید ورژن " + Fmt.fa(up.name) + " آماده است.", 14.5f, false, P.ink))
+        u.gap(box, 18)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(u.primary("دانلود و نصب") {
+            updateOfferDismissed = true
+            d.dismiss()
+            showAbout(startUpdate = true)
+        }, lp(0, WRAP, 1f))
+        row.addView(Space(this), lp(dp(10), 1))
+        row.addView(u.secondary("بعداً", P.navy) {
+            updateOfferDismissed = true
+            d.dismiss()
+        }, lp(0, WRAP, 1f))
+        box.addView(row, lp(MATCH, WRAP))
+        d.setContentView(box)
+        d.setOnCancelListener { updateOfferDismissed = true }
+        d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        d.window?.decorView?.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        d.show()
+        d.window?.setLayout((resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     /** «خروج» asks first: it disconnects the VPN and deletes the saved username/password from this phone. */
@@ -1309,20 +1357,20 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             }
             st.setTextColor(P.ink)
         }
-        // A finished file waits for the user: the button turns into «نصب» instead of opening the installer by itself.
+        // The file is on disk. The button stays «دانلود و نصب»; the tap opens the installer.
         fun paintReady(name: String) {
             bar.progress = 1000
             bar.visibility = View.GONE
-            st.text = "فایل نسخهٔ " + Fmt.fa(name) + " آماده است. نصب را تأیید کنید."
+            st.text = "نسخه جدید ورژن " + Fmt.fa(name) + " آماده است."
             st.setTextColor(P.ink)
             b.isEnabled = true
-            b.text = "نصب"
+            b.text = "دانلود و نصب"
         }
         fun installNow(up: Updater.Info) {
             val r = try { Updater.install(this, up); null } catch (e: Exception) { e.message ?: "خطا" }
             if (st.isAttachedToWindow && r != null) {
                 st.text = r; st.setTextColor(P.danger)
-                b.isEnabled = true; b.text = "نصب"
+                b.isEnabled = true; b.text = "دانلود و نصب"
             }
         }
         fun runDownload(up: Updater.Info) {
@@ -1343,7 +1391,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         // A cut download stays on disk; the next tap continues from the same byte.
                         val partial = Updater.hasPartial(this, up)
                         b.isEnabled = true
-                        b.text = if (partial) "ادامهٔ دریافت" else "به‌روزرسانی"
+                        b.text = if (partial) "ادامهٔ دریافت" else "دانلود و نصب"
                         bar.visibility = View.GONE
                         st.setTextColor(P.danger)
                         st.text = if (partial) "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود." else r
@@ -1353,7 +1401,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 }
             }
         }
-        fun runCheck() {
+        fun runCheck(download: Boolean) {
             if (busy) return
             b.isEnabled = false
             b.text = "در حال بررسی…"
@@ -1376,12 +1424,22 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                     }
                     showNotes(up.notes)
                     b.setOnClickListener { if (Updater.ready(this, up)) installNow(up) else runDownload(up) }
-                    if (Updater.ready(this, up)) paintReady(up.name) else runDownload(up)
+                    when {
+                        Updater.ready(this, up) && download -> installNow(up)
+                        Updater.ready(this, up) -> paintReady(up.name)
+                        download -> runDownload(up)
+                        else -> {
+                            b.isEnabled = true
+                            b.text = "دانلود و نصب"
+                            st.setTextColor(P.ink)
+                            st.text = "نسخه جدید ورژن " + Fmt.fa(up.name) + " آماده است."
+                        }
+                    }
                 }
             }
         }
-        b.setOnClickListener { runCheck() }
-        if (startUpdate) runCheck()
+        b.setOnClickListener { runCheck(false) }
+        if (startUpdate) runCheck(true)
     }
 
     private fun simpleField(label: String, num: Boolean): Pair<LinearLayout, EditText> {
