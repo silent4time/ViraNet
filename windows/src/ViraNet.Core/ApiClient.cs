@@ -29,14 +29,17 @@ public sealed class ApiClient : IDisposable
         }
     }
 
-    public async Task<string> LoginAsync(string user, string pass, CancellationToken ct = default)
+    /// <summary>Timeout of the background checks at startup (subscription sync, update check).</summary>
+    public static readonly TimeSpan BackgroundTimeout = TimeSpan.FromSeconds(8);
+
+    public async Task<string> LoginAsync(string user, string pass, CancellationToken ct = default, bool background = false)
     {
         var body = JsonSerializer.Serialize(new Dictionary<string, string> { ["username"] = user, ["password"] = pass });
-        return await SendAsync(HttpMethod.Post, "api/login", body, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+        return await SendAsync(HttpMethod.Post, "api/login", body, background ? BackgroundTimeout : TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
     }
 
-    public async Task<string> VersionAsync(CancellationToken ct = default) =>
-        await SendAsync(HttpMethod.Get, "app/version?platform=windows", null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+    public async Task<string> VersionAsync(CancellationToken ct = default, bool background = false) =>
+        await SendAsync(HttpMethod.Get, "app/version?platform=windows", null, background ? BackgroundTimeout : TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
 
     /// <summary>Sell offers, payment methods and the card to pay to (public; no account needed).</summary>
     public async Task<string> ConfigAsync(CancellationToken ct = default) =>

@@ -120,6 +120,8 @@ def view_settings():
     s["shop_public_host"] = host
     s["shop_preview"] = not bool(host)
     s["shop_link"] = ("https://" + host + "/shop") if host else "https://viranet.silentping.site/shop"
+    s["user_panel_url"] = _clean_user_panel_url(s.get("user_panel_url")) or DEFAULT_USER_PANEL_URL
+    s["support_email"] = _clean_support_email(s.get("support_email")) or DEFAULT_SUPPORT_EMAIL
     s["shop_support"] = shop_support_links()
     raw_points = s.get("shop_points")
     s["shop_points"] = [str(p).strip() for p in raw_points if str(p or "").strip()][:3] if isinstance(raw_points, list) else []
@@ -271,6 +273,36 @@ def pay_last4(amount, preferred=""):
     return "".join(ch for ch in str(card.get("number") or "") if ch.isdigit())[-4:]
 
 
+DEFAULT_USER_PANEL_URL = "https://nvlshop.site/shop"
+DEFAULT_SUPPORT_EMAIL = "vira.apps.official@gmail.com"
+_PANEL_URL_RE = re.compile(
+    r"^https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
+    r"(?::\d{2,5})?(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$",
+    re.IGNORECASE,
+)
+_EMAIL_RE = re.compile(r"^[a-z0-9._%+\-]+@[a-z0-9](?:[a-z0-9.\-]*[a-z0-9])?\.[a-z]{2,}$")
+
+
+def _clean_user_panel_url(raw):
+    """https address of the customer page. Blank means the built-in default. None means invalid."""
+    url = str(raw or "").strip()
+    if not url:
+        return DEFAULT_USER_PANEL_URL
+    if len(url) > 300 or any(ch.isspace() for ch in url) or not _PANEL_URL_RE.fullmatch(url):
+        return None
+    return url
+
+
+def _clean_support_email(raw):
+    """Address the in-app support button writes to. Blank means the built-in default. None means invalid."""
+    email = str(raw or "").strip().lower()
+    if not email:
+        return DEFAULT_SUPPORT_EMAIL
+    if len(email) > 120 or not _EMAIL_RE.fullmatch(email):
+        return None
+    return email
+
+
 def public_catalog():
     """Prices and cards the customer may see. Never includes tokens or wallet access."""
     s = db.all_settings()
@@ -310,7 +342,9 @@ def public_catalog():
     card_bank = cards[0]["bank"] if cards else ""
     return {"app_name": s["app_name"], "card_number": card_number, "card_holder": card_holder,
             "card_bank": card_bank, "support_text": s["support_text"], "plans": plans,
-            "methods": methods, "cards": cards, "price_source": source}
+            "methods": methods, "cards": cards, "price_source": source,
+            "user_panel_url": _clean_user_panel_url(s.get("user_panel_url")) or DEFAULT_USER_PANEL_URL,
+            "support_email": _clean_support_email(s.get("support_email")) or DEFAULT_SUPPORT_EMAIL}
 
 @app.get("/api/config")
 def api_config():
@@ -642,6 +676,16 @@ def _save_shop_page(f):
         note = str(f.get("support_text") or "").strip()
         if len(note) > 300:
             return "توضیح پشتیبانی حداکثر ۳۰۰ حرف است"
+    panel_url = None
+    if "user_panel_url" in f:
+        panel_url = _clean_user_panel_url(f.get("user_panel_url"))
+        if panel_url is None:
+            return "نشانی صفحهٔ کاربری نامعتبر است. فقط نشانی https"
+    support_mail = None
+    if "support_email" in f:
+        support_mail = _clean_support_email(f.get("support_email"))
+        if support_mail is None:
+            return "ایمیل پشتیبانی نامعتبر است"
     if cleaned is not None:
         db.put("shop_public_host", cleaned)
     db.put("shop_hero_title", title)
@@ -651,6 +695,10 @@ def _save_shop_page(f):
     db.put("shop_points", points)
     if note is not None:
         db.put("support_text", note)
+    if panel_url is not None:
+        db.put("user_panel_url", panel_url)
+    if support_mail is not None:
+        db.put("support_email", support_mail)
     if "support_kind" in f or "support_url" in f:
         _save_shop_support(f)
     return ""

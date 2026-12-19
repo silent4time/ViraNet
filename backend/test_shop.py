@@ -41,6 +41,22 @@ class ShopTests(unittest.TestCase):
         self.assertEqual(main._clean_shop_host("1.2.3.4"), "ip")
         self.assertEqual(main._clean_shop_host("https://NVLshop.site/shop"), "nvlshop.site")
 
+    def test_client_links_come_from_the_panel(self):
+        cat = main.public_catalog()
+        self.assertEqual(cat["user_panel_url"], "https://nvlshop.site/shop")
+        self.assertEqual(cat["support_email"], "vira.apps.official@gmail.com")
+        db.put("user_panel_url", "https://shop.example.test/account")
+        db.put("support_email", "Support@Example.test")
+        saved = main.public_catalog()
+        self.assertEqual(saved["user_panel_url"], "https://shop.example.test/account")
+        self.assertEqual(saved["support_email"], "support@example.test")
+        self.assertIsNone(main._clean_user_panel_url("http://nvlshop.site/shop"))
+        self.assertIsNone(main._clean_support_email("not-an-email"))
+        self.assertEqual(main._clean_user_panel_url(""), main.DEFAULT_USER_PANEL_URL)
+        page = Path(main.__file__).resolve().parent.joinpath("templates", "store.html").read_text(encoding="utf-8")
+        self.assertIn('name="user_panel_url"', page)
+        self.assertIn('name="support_email"', page)
+
     def test_assets_are_public(self):
         for p in ("/static/shop.css", "/static/shop.js", "/static/site.webmanifest"):
             self.assertEqual(self.c.get(p).status_code, 200, p)
