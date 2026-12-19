@@ -143,6 +143,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         if (Config.hasBackend) thread {
             val up = try { Updater.check(this) } catch (_: Exception) { null }
             if (up != null) runOnUiThread { Updater.notify(this, up) }
+            val cfg = try { Api.config() as? JSONObject } catch (_: Exception) { null }
+            if (cfg != null) runOnUiThread { rememberClientLinks(cfg) }
         }
         openFromNotification(intent)
     }

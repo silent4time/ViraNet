@@ -742,9 +742,9 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // 0.7.6 (code 706), the same version as the Android build.
-        Assert.Equal(1001, AppVersion.Code);
-        Assert.Equal("1.0.1", AppVersion.Name);
+        // 1.0.2 (code 1002), the same version as the Android build.
+        Assert.Equal(1002, AppVersion.Code);
+        Assert.Equal("1.0.2", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));

@@ -13,6 +13,7 @@ class ShopTests(unittest.TestCase):
     def setUp(self):
         self.c = TestClient(main.app)
         db.put("shop_public_host", "shop.test")
+        db.put("shop_support", [])
 
     def test_other_hosts_get_404(self):
         self.assertEqual(self.c.get("/shop", headers={"host": "evil.test"}).status_code, 404)
@@ -48,9 +49,11 @@ class ShopTests(unittest.TestCase):
         self.assertEqual(cat["support_telegram"], "https://t.me/silentpingvpn")
         db.put("user_panel_url", "https://shop.example.test/account")
         db.put("support_email", "Support@Example.test")
+        db.put("shop_support", [{"kind": "telegram", "label": "تلگرام", "url": "https://t.me/sample"}])
         saved = main.public_catalog()
         self.assertEqual(saved["user_panel_url"], "https://shop.example.test/account")
         self.assertEqual(saved["support_email"], "support@example.test")
+        self.assertEqual(saved["support_telegram"], "https://t.me/sample")
         self.assertIsNone(main._clean_user_panel_url("http://nvlshop.site/shop"))
         self.assertIsNone(main._clean_support_email("not-an-email"))
         self.assertEqual(main._clean_user_panel_url(""), main.DEFAULT_USER_PANEL_URL)

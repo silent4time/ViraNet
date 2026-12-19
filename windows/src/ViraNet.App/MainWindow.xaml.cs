@@ -165,13 +165,14 @@ public partial class MainWindow : Window
             ShowHome();
             // The first HttpClient (proxy detection and TLS) can stall the UI thread for many seconds on a
             // fresh install. Paint the home page first, then do the network work on the thread pool.
-            AfterFirstPaint(() => { _ = RecheckAsync(); _ = CheckUpdateAsync(false); });
+            AfterFirstPaint(() => { RefreshClientLinks(); _ = RecheckAsync(); _ = CheckUpdateAsync(false); });
             return;
         }
         if (!string.IsNullOrEmpty(_settings.SessionSecret) && saved == null)
             ShowLogin(LoginLogic.MsgStoreBroken);
         else
             ShowLogin(null);
+        AfterFirstPaint(RefreshClientLinks);
     }
 
     /// <summary>Runs work after the page just built has been rendered.</summary>

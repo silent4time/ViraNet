@@ -126,7 +126,7 @@ jobs:
           ver=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/main/build.gradle.kts | head -1)
           src="android/main/build/outputs/apk/skeletonOvpn23/release/viranet-$ver-signed.apk"
           test -f "$src"
-          cp "$src" "ViraNet-$ver.apk"
+          cp "$src" "viranet-$ver.apk"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null
-          gh release upload "$TAG" "ViraNet-$ver.apk" --repo "${{ github.repository }}" --clobber
-          sha256sum "ViraNet-$ver.apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release upload "$TAG" "viranet-$ver.apk" --repo "${{ github.repository }}" --clobber
+          sha256sum "viranet-$ver.apk" | tee -a "$GITHUB_STEP_SUMMARY"
