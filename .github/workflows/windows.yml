@@ -415,5 +415,5 @@ jobs:
           if ("${{ steps.cert.outputs.enabled }}" -ne "true") { throw "Refusing to attach an unsigned setup" }
           gh release view $env:TAG --repo "${{ github.repository }}" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Release $env:TAG does not exist" }
-          gh release upload $env:TAG $setup --repo "${{ github.repository }}"
+          gh release upload $env:TAG $setup --repo "${{ github.repository }}" --clobber
           "Attached viranet-$ver-windows.exe to $env:TAG. Add the line from SHA256SUMS-windows to the release SHA256SUMS." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
