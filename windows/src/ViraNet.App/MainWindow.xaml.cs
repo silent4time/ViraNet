@@ -2310,7 +2310,7 @@ public partial class MainWindow : Window
                 _aboutStatus.Text = "نسخه جدید ورژن " + Fmt.Fa(_update.Name) + " آماده است.";
             }
             HideAboutProgress();
-            if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "دانلود و نصب"; }
+            if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "نصب"; }
             return;
         }
         if (_update != null)
@@ -2327,7 +2327,7 @@ public partial class MainWindow : Window
             if (_aboutButton != null)
             {
                 _aboutButton.IsEnabled = true;
-                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "دانلود و نصب";
+                _aboutButton.Content = partial ? "ادامه دانلود" : "دانلود";
             }
             return;
         }
@@ -2357,7 +2357,7 @@ public partial class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var yes = UiKit.Primary("دانلود و نصب", () =>
+        var yes = UiKit.Primary(_installReady ? "نصب" : UpdateLogic.HasPartial(UpdateFilePath(), _update) ? "ادامه دانلود" : "دانلود", () =>
         {
             _updateOfferDismissed = true;
             DismissUpdateOffer();
@@ -2519,6 +2519,7 @@ public partial class MainWindow : Window
             _installReady = true;
             _aboutPhase = "";
             PaintAboutUpdate();
+            InstallUpdate();
         }
         catch (Exception ex)
         {
@@ -2533,7 +2534,7 @@ public partial class MainWindow : Window
             if (_aboutButton != null)
             {
                 _aboutButton.IsEnabled = true;
-                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "دانلود و نصب";
+                _aboutButton.Content = partial ? "ادامه دانلود" : "دانلود";
             }
         }
         finally { _updateBusy = false; }

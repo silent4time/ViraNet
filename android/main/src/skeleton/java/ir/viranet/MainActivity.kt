@@ -928,7 +928,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         box.addView(u.text("نسخه جدید ورژن " + Fmt.fa(up.name) + " آماده است.", 14.5f, false, P.ink))
         u.gap(box, 18)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(u.primary("دانلود و نصب") {
+        val action = when {
+            Updater.ready(this, up) -> "نصب"
+            Updater.hasPartial(this, up) -> "ادامه دانلود"
+            else -> "دانلود"
+        }
+        row.addView(u.primary(action) {
             updateOfferDismissed = true
             d.dismiss()
             showAbout(startUpdate = true)
@@ -1357,20 +1362,20 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             }
             st.setTextColor(P.ink)
         }
-        // The file is on disk. The button stays «دانلود و نصب»; the tap opens the installer.
+        // The file is on disk. The button is «نصب»; a tap opens the installer.
         fun paintReady(name: String) {
             bar.progress = 1000
             bar.visibility = View.GONE
             st.text = "نسخه جدید ورژن " + Fmt.fa(name) + " آماده است."
             st.setTextColor(P.ink)
             b.isEnabled = true
-            b.text = "دانلود و نصب"
+            b.text = "نصب"
         }
         fun installNow(up: Updater.Info) {
             val r = try { Updater.install(this, up); null } catch (e: Exception) { e.message ?: "خطا" }
             if (st.isAttachedToWindow && r != null) {
                 st.text = r; st.setTextColor(P.danger)
-                b.isEnabled = true; b.text = "دانلود و نصب"
+                b.isEnabled = true; b.text = "نصب"
             }
         }
         fun runDownload(up: Updater.Info) {
@@ -1391,12 +1396,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         // A cut download stays on disk; the next tap continues from the same byte.
                         val partial = Updater.hasPartial(this, up)
                         b.isEnabled = true
-                        b.text = if (partial) "ادامهٔ دریافت" else "دانلود و نصب"
+                        b.text = if (partial) "ادامه دانلود" else "دانلود"
                         bar.visibility = View.GONE
                         st.setTextColor(P.danger)
                         st.text = if (partial) "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود." else r
                     } else {
                         paintReady(up.name)
+                        installNow(up)
                     }
                 }
             }
@@ -1429,10 +1435,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         Updater.ready(this, up) -> paintReady(up.name)
                         download -> runDownload(up)
                         else -> {
+                            val partial = Updater.hasPartial(this, up)
                             b.isEnabled = true
-                            b.text = "دانلود و نصب"
+                            b.text = if (partial) "ادامه دانلود" else "دانلود"
                             st.setTextColor(P.ink)
-                            st.text = "نسخه جدید ورژن " + Fmt.fa(up.name) + " آماده است."
+                            st.text = if (partial) "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود."
+                                else "نسخه جدید ورژن " + Fmt.fa(up.name) + " آماده است."
                         }
                     }
                 }

@@ -124,7 +124,7 @@ object Updater {
     /**
      * Downloads the update into the cache. A cut download is kept and continued with an HTTP Range
      * request next time; it is checked against the SHA-256 before it counts as ready.
-     * This only downloads. [install] opens the installer after the user taps «نصب».
+     * This only downloads. The screen starts [install] itself when the file is complete.
      */
     fun download(c: Context, u: Info, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
         if (!u.sha256.matches(SHA_RE)) throw Exception("اطلاعات به‌روزرسانی ناقص است")
@@ -217,7 +217,7 @@ object Updater {
                 writeMeta(c, u.code, u.sha256, true)
                 return
             } catch (e: Exception) {
-                // A broken or oversized file is thrown away; a cut connection keeps the part for «ادامهٔ دریافت».
+                // A broken or oversized file is thrown away; a cut connection keeps the part for «ادامه دانلود».
                 if (e.message == MSG_BAD_FILE || e.message == MSG_TOO_BIG) clearFile(c)
                 throw e
             } finally { conn?.disconnect() }
