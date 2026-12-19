@@ -18,17 +18,15 @@
 <label>آیکون اپ، PNG مربعی<input type="file" name="app_icon" accept="image/png"></label>
 </div></section>
 <div class="bots">
-<section class="card botcard"><div class="hd"><h2><span class="brand tg" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.5 4.4 2.7 11.6c-1.3.5-1.3 1.2-.2 1.5l4.8 1.5 1.9 5.8c.2.7.1.9.8.9.5 0 .7-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.7c.3-1.2-.5-1.8-1.4-1.4zM8.8 14.6l9.3-5.9c.5-.3.9-.1.5.2l-7.6 6.9-.3 3.2-1.9-4.4z"/></svg></span>تلگرام</h2>{{ h("توکن و شناسه چت مدیر، پیام پیش‌فاکتور و دکمه‌های تأیید و رد را به گفتگوی مدیر می‌فرستد. شناسه کانال جداست: همان ربات باید در کانال مدیر باشد. تأیید شدن تراکنش، و تمام شدن مهلت واریز بدون تأیید، هم به گفتگوی مدیر می‌رود و هم به کانال. خالی گذاشتن کانال یعنی فقط گفتگوی مدیر.") }}</div>
+<section class="card botcard"><div class="hd"><h2><span class="brand tg" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M21.5 4.4 2.7 11.6c-1.3.5-1.3 1.2-.2 1.5l4.8 1.5 1.9 5.8c.2.7.1.9.8.9.5 0 .7-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.7c.3-1.2-.5-1.8-1.4-1.4zM8.8 14.6l9.3-5.9c.5-.3.9-.1.5.2l-7.6 6.9-.3 3.2-1.9-4.4z"/></svg></span>تلگرام</h2>{{ h("توکن و شناسهٔ گفتگوی مدیر کافی است و کانال جداگانه نیست. با ثبت سفارش، پیام «سفارش ثبت شد» به همین گفتگو می‌رود. وقتی مهلت رسیدن پیامک تمام شود و سفارش هنوز باز باشد، همان‌جا درخواست تأیید یا رد با دکمه‌های «تایید سفارش» و «رد سفارش» نشان داده می‌شود. با زدن هر دکمه، آن درخواست پاک می‌شود و پیام تأیید یا رد به‌جایش می‌آید.") }}</div>
 <div class="fields">
 <label>توکن ربات<input name="tg_bot_token" dir="ltr" value="{{ s.tg_bot_token }}" autocomplete="off" spellcheck="false"></label>
 <label>شناسه چت مدیر<input name="tg_chat_id" dir="ltr" value="{{ s.tg_chat_id }}" inputmode="numeric" autocomplete="off"></label>
-<label>شناسه کانال<input name="tg_channel_id" dir="ltr" value="{{ s.tg_channel_id }}" autocomplete="off" placeholder="-100… یا @channel"></label>
 </div></section>
-<section class="card botcard"><div class="hd"><h2><span class="brand bale" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M5 4.5h10.2A4.8 4.8 0 0 1 20 9.3v4.2a4.8 4.8 0 0 1-4.8 4.8H9.2L4.5 21v-3.2A4.8 4.8 0 0 1 5 4.5z"/><text x="12" y="14.2" text-anchor="middle" font-size="8" font-family="Vazirmatn,sans-serif" fill="#fff">ب</text></svg></span>بله</h2>{{ h("همان تقسیم تلگرام روی بله. دکمه‌ها در گفتگوی مدیر می‌مانند. خبر تأیید تراکنش و خبر تمام شدن مهلت واریز به کانال هم می‌رود، اگر شناسه‌اش پر باشد.") }}</div>
+<section class="card botcard"><div class="hd"><h2><span class="brand bale" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M5 4.5h10.2A4.8 4.8 0 0 1 20 9.3v4.2a4.8 4.8 0 0 1-4.8 4.8H9.2L4.5 21v-3.2A4.8 4.8 0 0 1 5 4.5z"/><text x="12" y="14.2" text-anchor="middle" font-size="8" font-family="Vazirmatn,sans-serif" fill="#fff">ب</text></svg></span>بله</h2>{{ h("همان روند تلگرام، فقط در گفتگوی مدیر روی بله. کانال جدا پر نمی‌شود. اگر هر دو گفتگو پر باشد، هر دو همین پیام‌ها را می‌گیرند.") }}</div>
 <div class="fields">
 <label>توکن ربات<input name="bale_bot_token" dir="ltr" value="{{ s.bale_bot_token }}" autocomplete="off" spellcheck="false"></label>
 <label>شناسه چت مدیر<input name="bale_chat_id" dir="ltr" value="{{ s.bale_chat_id }}" inputmode="numeric" autocomplete="off"></label>
-<label>شناسه کانال<input name="bale_channel_id" dir="ltr" value="{{ s.bale_channel_id }}" autocomplete="off" placeholder="-100… یا @channel"></label>
 </div></section>
 </div>
 </form>

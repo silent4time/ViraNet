@@ -40,10 +40,8 @@ DEFAULT_SETTINGS = {
     "admin_chat_id": "",
     "tg_bot_token": "",
     "tg_chat_id": "",
-    "tg_channel_id": "",
     "bale_bot_token": "",
     "bale_chat_id": "",
-    "bale_channel_id": "",
     "support_text": "",
     "shop_support": [],                                  # customer-page social links: kind, label, url
     "default_group": "old",                              # group used when product_id not mapped

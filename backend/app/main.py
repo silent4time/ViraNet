@@ -2384,25 +2384,13 @@ def _png_icon_ok(data: bytes) -> bool:
     return 8 <= w <= 1024 and 8 <= h <= 1024
 
 SETTING_KEYS = ["app_name", "panel_name", "app_package", "backend_public_url", "gateway_url", "card_number", "card_holder",
-                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "tg_bot_token", "tg_chat_id", "tg_channel_id",
-                "bale_bot_token", "bale_chat_id", "bale_channel_id", "default_group", "template_apk_url"]
-
-def _clean_channel_id(raw):
-    """Telegram and Bale channel ids are numeric (often negative) or a public @name."""
-    text = str(raw or "").strip()
-    if re.fullmatch(r"-?\d{5,22}", text):
-        return text
-    if re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{3,31}", text):
-        return text
-    return ""
+                "card_bank", "bot_platform", "bot_token", "admin_chat_id", "tg_bot_token", "tg_chat_id",
+                "bale_bot_token", "bale_chat_id", "default_group", "template_apk_url"]
 
 async def _apply_settings(f):
     for k in SETTING_KEYS:
         if k in f:
             db.put(k, str(f[k]).strip())
-    for key in ("tg_channel_id", "bale_channel_id"):
-        if key in f:
-            db.put(key, _clean_channel_id(f.get(key)))
     if "panel_name" in f:
         db.put("panel_name", " ".join(str(f.get("panel_name") or "").split())[:40] or "ویرانت")
     if f.get("gateway_token"):

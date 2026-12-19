@@ -34,7 +34,7 @@ def _token(platform):
     return ""
 
 def endpoints():
-    """Admin chats. Approve and reject buttons stay here, not on the channel."""
+    """The admin's bot chat. There is no separate channel."""
     found = []
     for item in (
         _chat("telegram", _token("telegram"), db.get("tg_chat_id")),
@@ -48,21 +48,9 @@ def endpoints():
             found.append(item)
     return found
 
-def channels():
-    """Announcement channels. Same bot, a different chat, and no approve buttons."""
-    admin = {(e["platform"], e["chat"]) for e in endpoints()}
-    found = []
-    for item in (
-        _chat("telegram", _token("telegram"), db.get("tg_channel_id")),
-        _chat("bale", _token("bale"), db.get("bale_channel_id")),
-    ):
-        if item and (item["platform"], item["chat"]) not in admin:
-            found.append(item)
-    return found
-
 def announce(text):
-    """One text to the admin chat and, when set, the channel. True if any send lands."""
-    targets = endpoints() + channels()
+    """One text to each configured admin bot. True if any send lands."""
+    targets = endpoints()
     if not targets:
         return False
     ok = False
@@ -75,12 +63,13 @@ def announce(text):
     return ok
 
 def _kind(o):
-    if o.get("kind") == "new":
+    if (o or {}).get("kind") == "new":
         return "خرید اکانت جدید"
-    user = str(o.get("username") or "").strip()
+    user = str((o or {}).get("username") or "").strip()
     return f"تمدید اکانت {user}" if user else "تمدید اکانت"
 
 def _facts(o):
+    o = o or {}
     return [
         f"نوع: {_kind(o)}",
         f"پلن: {o.get('plan_title') or '-'}",
@@ -88,49 +77,49 @@ def _facts(o):
         f"شماره سفارش: {o.get('id')}",
     ]
 
+def _until(o):
+    try:
+        body = json.loads((o or {}).get("result") or "{}")
+    except Exception:
+        return ""
+    return str(body.get("expire_at_jalali") or body.get("expire_at") or "").strip()
+
 def notify_paid(o):
-    """Confirmed payment: admin chat and channel, including an automatic bank match."""
+    """Order is done. Sent to the bot only, once, including an automatic bank match."""
     if not o:
         return False
-    lines = ["تراکنش تأیید شد", ""] + _facts(o)
+    lines = ["سفارش تأیید شد", ""] + _facts(o)
     user = str(o.get("username") or "").strip()
-    if user and o.get("kind") != "new":
+    if user:
         lines.append(f"نام کاربری: {user}")
-    until = ""
-    try:
-        import json as _json
-        body = _json.loads(o.get("result") or "{}")
-        user = user or str(body.get("username") or "").strip()
-        if o.get("kind") == "new" and user:
-            lines.append(f"نام کاربری: {user}")
-        until = str(body.get("expire_at_jalali") or body.get("expire_at") or "").strip()
-    except Exception:
-        until = ""
+    until = _until(o)
     if until:
         lines.append(f"اعتبار تا: {until}")
     return announce("\n".join(lines))
 
-_UNCONFIRMED = {
-    "pending": "در مهلت واریز، پرداختی با این فاکتور جور نشد",
-    "review": "تا پایان مهلت، بررسی یا تطبیق واریز تمام نشد",
-    "failed": "تلاش تأیید خطا داد",
-    "rejected": "سفارش رد یا لغو شد",
-    "processing": "تأیید تا پایان مهلت تمام نشد",
-    "expired": "مهلت واریز تمام شد",
-}
-
-def notify_unconfirmed(o):
-    """The pay window ended and the order is still not done, whatever the reason."""
+def notify_rejected(o):
     if not o:
         return False
-    status = str(o.get("status") or "")
-    reason = _UNCONFIRMED.get(status, "در مهلت تعیین‌شده تراکنش تأیید نشد")
-    lines = ["مهلت واریز تمام شد و تراکنش تأیید نشد", ""] + _facts(o)
-    lines.append(f"دلیل: {reason}")
-    err = str(o.get("error") or "").strip()
-    if err:
-        lines.append("جزئیات: " + err[:180])
-    return announce("\n".join(lines))
+    return announce("سفارش رد شد\n\n" + "\n".join(_facts(o)))
+
+def ask_admin(o):
+    """After the SMS window, ask the admin to confirm or reject this deposit."""
+    if not o:
+        return False
+    text = ("مهلت رسیدن پیامک تمام شد\n\n" + "\n".join(_facts(o))
+            + "\n\nواریز این سفارش را تأیید یا رد کنید.")
+    kb = {"inline_keyboard": [[
+        {"text": "تایید سفارش", "callback_data": f"ok:{o['id']}"},
+        {"text": "رد سفارش", "callback_data": f"no:{o['id']}"},
+    ]]}
+    ok = False
+    for ep in endpoints():
+        r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text, reply_markup=kb)
+        if r and r.get("ok"):
+            ok = True
+        else:
+            log.warning("bot %s ask failed: %s", ep["platform"], (r or {}).get("description") or r)
+    return ok
 
 _notice_lock = threading.Lock()
 
@@ -148,38 +137,19 @@ def announce_paid(o):
     db.q("UPDATE orders SET paid_notified=0 WHERE id=?", (o["id"],))
     return False
 
-def deliver_paid_notices(now=None):
-    """Send a missed confirmation. The first pass may include the last two days; later only six hours."""
-    if not endpoints() and not channels():
-        return
-    now = time.time() if now is None else now
-    first = str(db.get("paid_notice_ready") or "") != "1"
-    since = now - (48 * 3600 if first else 6 * 3600)
-    rows = db.q(
-        "SELECT * FROM orders WHERE status='done' AND COALESCE(paid_notified,0)=0 "
-        "AND COALESCE(completed_at,0)>=? ORDER BY completed_at DESC LIMIT 20",
-        (since,),
-    )
-    failed = False
-    for o in rows:
-        if not announce_paid(o):
-            failed = True
-    if first and not failed:
-        db.put("paid_notice_ready", "1")
-
 def sweep_deadlines(now=None):
-    """Tell the admin once when a pay window closes without a confirmed transaction."""
+    """When the SMS window closes and the order is still open, ask the admin once."""
     now = time.time() if now is None else now
     if str(db.get("deadline_sweep_ready") or "") != "1":
-        # Do not flood the channel with every old unpaid invoice on the first run.
+        # Do not ask about every old unpaid invoice on the first run.
         db.q(
             "UPDATE orders SET deadline_alerted=1 WHERE COALESCE(deadline_alerted,0)=0 "
-            "AND status!='done' AND COALESCE(expires,0)>0 AND expires<?",
+            "AND status NOT IN ('done') AND COALESCE(expires,0)>0 AND expires<?",
             (now - 3 * 3600,),
         )
         db.put("deadline_sweep_ready", "1")
     rows = db.q(
-        "SELECT * FROM orders WHERE COALESCE(deadline_alerted,0)=0 AND status!='done' "
+        "SELECT * FROM orders WHERE COALESCE(deadline_alerted,0)=0 AND status NOT IN ('done','rejected','expired','cancelled') "
         "AND COALESCE(expires,0)>0 AND expires<=?",
         (now,),
     )
@@ -187,11 +157,8 @@ def sweep_deadlines(now=None):
         status = str(o.get("status") or "")
         if status == "processing" and now - float(o.get("expires") or 0) < 180:
             continue
-        if not notify_unconfirmed(o):
+        if not ask_admin(o):
             continue
-        if status == "pending":
-            from . import orders as ordmod
-            ordmod._set(o["id"], status="expired")
         db.q("UPDATE orders SET deadline_alerted=1 WHERE id=?", (o["id"],))
 
 def call_ep(ep, method, **data):
@@ -212,10 +179,7 @@ def fmt(n):
     return f"{int(n or 0):,}"
 
 def notify_order(o):
-    kind = "خرید اکانت جدید" if o["kind"] == "new" else f"تمدید اکانت {o['username']}"
-    text = (f"یک پیش‌فاکتور صادر شد\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
-            f"مبلغ: {fmt(o['amount'])} تومان\nشماره سفارش: {o['id']}\n"
-            f"هنوز پرداخت نشده و رسیدی نرسیده است.")
+    text = "سفارش ثبت شد\n\n" + "\n".join(_facts(o)) + "\nمنتظر پیامک واریز هستیم."
     sent = None
     for ep in endpoints():
         r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text)
@@ -231,8 +195,8 @@ def notify_receipt(o, photo: bytes, mime: str):
                f"مبلغ: {fmt(o['amount'])} تومان\nشماره سفارش: {o['id']}\n"
                f"ایمیل: {o.get('customer_email') or '-'}\n\n"
                f"اگر پیامک واریز قبلاً با این فاکتور جور شده باشد، با رسیدن این عکس سفارش تکمیل می‌شود. وگرنه از دکمه‌ها استفاده کنید.")
-    kb = {"inline_keyboard": [[{"text": "✅ تایید پرداخت", "callback_data": f"ok:{o['id']}"},
-                               {"text": "❌ رد", "callback_data": f"no:{o['id']}"}]]}
+    kb = {"inline_keyboard": [[{"text": "تایید سفارش", "callback_data": f"ok:{o['id']}"},
+                               {"text": "رد سفارش", "callback_data": f"no:{o['id']}"}]]}
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(mime, "jpg")
     sent = False
     notes = []
@@ -336,21 +300,22 @@ def _handle(ep, cb):
         return
     if act == "ok":
         res = orders.approve(int(oid))
+        fresh = db.q("SELECT status FROM orders WHERE id=?", (int(oid),), one=True) or {}
+        done = fresh.get("status") == "done"
     else:
         res = orders.reject(int(oid))
-    call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"], text=str(res)[:180])
+        done = False
+    row = db.q("SELECT * FROM orders WHERE id=?", (int(oid),), one=True)
+    call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"],
+            text=("سفارش تأیید شد" if done else "سفارش رد شد" if act != "ok" else str(res))[:180])
     cid = (msg.get("chat") or {}).get("id")
     mid = msg.get("message_id")
-    line = "\n\nنتیجه: " + str(res)
-    empty_keys = {"inline_keyboard": []}
-    if msg.get("photo") or msg.get("document"):
-        base = msg.get("caption") or ""
-        call_ep(ep, "editMessageCaption", chat_id=cid, message_id=mid,
-                caption=(base + line)[:1024], reply_markup=empty_keys)
-    else:
-        base = msg.get("text") or msg.get("caption") or ""
-        call_ep(ep, "editMessageText", chat_id=cid, message_id=mid,
-                text=(base + line)[:4000], reply_markup=empty_keys)
+    # The ask, buttons included, is removed. The result is a new message.
+    call_ep(ep, "deleteMessage", chat_id=cid, message_id=mid)
+    if act != "ok":
+        notify_rejected(row or {"id": int(oid), "kind": "", "plan_title": "", "amount": 0})
+    elif not done:
+        call_ep(ep, "sendMessage", chat_id=cid, text=("تأیید سفارش انجام نشد\n\n" + str(res))[:4000])
 
 def loop():
     offsets = {"telegram": 0, "bale": 0}
@@ -360,7 +325,6 @@ def loop():
         now = time.time()
         if now - last_orders > 30:
             try:
-                deliver_paid_notices(now)
                 sweep_deadlines(now)
             except Exception:
                 log.exception("order notices failed")
