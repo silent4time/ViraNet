@@ -457,13 +457,13 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":1006,"version_name":"1.0.6","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":1008,"version_name":"1.0.8","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(1006, info!.Code);
+        Assert.Equal(1008, info!.Code);
         Assert.Equal("تازه", UpdateLogic.ReleaseNotes(json));
         Assert.Equal("", UpdateLogic.ReleaseNotes(json.Replace("تازه", "   ")));
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1006", "1005"), AppVersion.Code));
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1008", "1007"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
@@ -507,6 +507,24 @@ public class UpdateAndApiTests
     }
 
     [Fact]
+    public void Download_reports_progress_before_the_file_is_complete()
+    {
+        var body = new byte[400_000];
+        body[0] = 1;
+        body[^1] = 2;
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();
+        var handler = new ScriptedHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) });
+        var info = new UpdateInfo(701, "0.7.1", "", "/download/latest-windows.exe", sha);
+        var dest = Path.Combine(Path.GetTempPath(), "viranet-upd-" + Guid.NewGuid().ToString("n"), "setup.exe");
+        var seen = new List<UpdateProgress>();
+        UpdateLogic.DownloadAsync(handler, new Uri("https://app.example.net/"), info, dest,
+            new SyncProgress(seen), CancellationToken.None).GetAwaiter().GetResult();
+        Assert.Contains(seen, p => p.Total == body.Length && p.Done > 0 && p.Done < body.Length);
+        Assert.Equal(body.Length, seen[^1].Done);
+    }
+
+    [Fact]
     public void Api_login_posts_json_and_version_stays_on_the_windows_query()
     {
         string? body = null;
@@ -541,6 +559,11 @@ public class UpdateAndApiTests
         Assert.Equal(401, ex.Code);
         Assert.Contains("رمز", ex.Message);
         Assert.Throws<ApiException>(() => new ApiClient("https://example.com"));
+    }
+
+    sealed class SyncProgress(List<UpdateProgress> items) : IProgress<UpdateProgress>
+    {
+        public void Report(UpdateProgress value) => items.Add(value);
     }
 
     sealed class ScriptedHandler : HttpMessageHandler
@@ -744,9 +767,9 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // 1.0.5 (code 1005), the same version as the Android build.
-        Assert.Equal(1005, AppVersion.Code);
-        Assert.Equal("1.0.5", AppVersion.Name);
+        // 1.0.7 (code 1007), the same version as the Android build.
+        Assert.Equal(1007, AppVersion.Code);
+        Assert.Equal("1.0.7", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));

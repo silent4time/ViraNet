@@ -205,6 +205,7 @@ public static class UpdateLogic
                 var buf = new byte[65536];
                 var done = append ? start : 0L;
                 var total = resp.Content.Headers.ContentLength is { } len ? (append ? start + len : len) : -1L;
+                var reported = done;
                 progress?.Report(new UpdateProgress(done, total));
                 while (true)
                 {
@@ -213,6 +214,11 @@ public static class UpdateLogic
                     done += n;
                     if (done > MaxFileBytes) throw new InvalidDataException("فایل به‌روزرسانی بیش از حد بزرگ است");
                     await output.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                    if (done - reported >= 256 * 1024)
+                    {
+                        reported = done;
+                        progress?.Report(new UpdateProgress(done, total));
+                    }
                 }
                 progress?.Report(new UpdateProgress(done, total > 0 ? total : done));
             }

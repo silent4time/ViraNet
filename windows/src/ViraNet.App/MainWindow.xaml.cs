@@ -57,7 +57,8 @@ public partial class MainWindow : Window
     string _aboutPhase = "";
     UpdateInfo? _update;
     TextBlock? _downValue, _upValue, _downUnit, _upUnit, _downTotal, _upTotal, _tunnelBlock, _statusLine, _exitBlock, _aboutStatus, _aboutNotesBody;
-    ProgressBar? _aboutBar;
+    Border? _aboutTrack, _aboutFill;
+    double _aboutFraction = -1;
     Button? _aboutButton;
     FrameworkElement? _aboutNotesWrap;
     ComboBox? _serverMenu;
@@ -1864,10 +1865,30 @@ public partial class MainWindow : Window
         col.Children.Add(UiKit.Gap(12));
         _aboutButton = null;
         _aboutStatus = UiKit.Text("", 14.5);
-        _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
+        _aboutFraction = -1;
+        _aboutFill = new Border
+        {
+            Height = 8,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = UiKit.Teal,
+            CornerRadius = new CornerRadius(4),
+            Width = 0
+        };
+        _aboutTrack = new Border
+        {
+            Height = 8,
+            Margin = new Thickness(0, 12, 0, 0),
+            Background = UiKit.Line,
+            CornerRadius = new CornerRadius(4),
+            Visibility = Visibility.Collapsed,
+            ClipToBounds = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            Child = _aboutFill
+        };
+        _aboutTrack.SizeChanged += (_, _) => ApplyAboutFraction();
         var box = new StackPanel();
         box.Children.Add(_aboutStatus);
-        box.Children.Add(_aboutBar);
+        box.Children.Add(_aboutTrack);
         if (_config.HasBackend)
         {
             box.Children.Add(UiKit.Gap(12));
@@ -1890,12 +1911,6 @@ public partial class MainWindow : Window
         actions.Children.Add(UiKit.Gap(10));
         actions.Children.Add(UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy));
         col.Children.Add(UiKit.CardBox(actions, 20, 18));
-        col.Children.Add(UiKit.Gap(12));
-        col.Children.Add(UiKit.CardBox(UiKit.Text(
-            "موتور تونل OpenVPN ۲.۶ است، از همان خانوادهٔ ics-openvpn که برنامهٔ اندروید روی آن ساخته شده (پروانهٔ GPLv2).\n" +
-            "تقسیم برنامه‌ها با WinDivert ۲.۲ (LGPL-3.0) و اجازهٔ مدیر انجام می‌شود.\n" +
-            "فونت وزیرمتن (OFL). ناشر: ViraNet.",
-            13, false, UiKit.Muted), 20, 18));
         SetScreen(UiKit.Scroller(col));
         PaintAboutUpdate();
         RefreshClientLinks();
@@ -1910,6 +1925,7 @@ public partial class MainWindow : Window
         var text = (notes ?? "").Trim();
         if (text.Length == 0)
         {
+            body.Text = "";
             card.Visibility = Visibility.Collapsed;
             return;
         }
@@ -2025,7 +2041,7 @@ public partial class MainWindow : Window
         if (_aboutPhase == "download")
         {
             if (_aboutButton != null) { _aboutButton.IsEnabled = false; _aboutButton.Content = "در حال دریافت…"; }
-            if (_aboutBar != null) _aboutBar.Visibility = Visibility.Visible;
+            if (_aboutTrack != null) _aboutTrack.Visibility = Visibility.Visible;
             return;
         }
         if (_installReady && _update != null)
@@ -2035,7 +2051,7 @@ public partial class MainWindow : Window
                 _aboutStatus.Foreground = UiKit.Ink;
                 _aboutStatus.Text = "فایل نسخهٔ " + Fmt.Fa(_update.Name) + " آماده است. نصب را تأیید کنید.";
             }
-            if (_aboutBar != null) { _aboutBar.Visibility = Visibility.Collapsed; _aboutBar.Value = 1000; }
+            HideAboutProgress();
             if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "نصب"; }
             return;
         }
@@ -2049,7 +2065,7 @@ public partial class MainWindow : Window
                     ? "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود."
                     : "نسخهٔ " + Fmt.Fa(_update.Name) + " موجود است.";
             }
-            if (_aboutBar != null) _aboutBar.Visibility = Visibility.Collapsed;
+            HideAboutProgress();
             if (_aboutButton != null)
             {
                 _aboutButton.IsEnabled = true;
@@ -2057,7 +2073,7 @@ public partial class MainWindow : Window
             }
             return;
         }
-        if (_aboutBar != null) _aboutBar.Visibility = Visibility.Collapsed;
+        HideAboutProgress();
         if (_aboutStatus != null)
         {
             _aboutStatus.Foreground = UiKit.Ink;
@@ -2135,30 +2151,54 @@ public partial class MainWindow : Window
         }
     }
 
+    void ApplyAboutFraction()
+    {
+        if (_aboutTrack == null || _aboutFill == null) return;
+        if (_aboutFraction < 0)
+        {
+            _aboutTrack.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _aboutTrack.Visibility = Visibility.Visible;
+        var width = _aboutTrack.ActualWidth;
+        if (double.IsNaN(width) || width < 1) return;
+        _aboutFill.Width = Math.Max(0, width * Math.Clamp(_aboutFraction, 0, 1));
+    }
+
+    void HideAboutProgress()
+    {
+        _aboutFraction = -1;
+        if (_aboutFill != null) _aboutFill.Width = 0;
+        if (_aboutTrack != null) _aboutTrack.Visibility = Visibility.Collapsed;
+    }
+
+    void ShowDownloadProgress(long done, long total)
+    {
+        if (_aboutTrack == null) return;
+        if (total > 0)
+            _aboutFraction = Math.Clamp(done / (double)total, 0, 1);
+        else
+            _aboutFraction = Math.Clamp(done / (double)(80L * 1024 * 1024), 0.04, 0.92);
+        ApplyAboutFraction();
+        if (_aboutStatus == null) return;
+        _aboutStatus.Foreground = UiKit.Ink;
+        _aboutStatus.Text = total > 0
+            ? "در حال دریافت… " + Fmt.Fa((int)Math.Round(_aboutFraction * 100)) + "٪"
+            : "در حال دریافت… " + Fmt.Total(Math.Max(0, done));
+    }
+
     async Task DownloadUpdateAsync()
     {
         if (_update == null || _aboutPhase == "download") return;
         _updateBusy = true;
         _aboutPhase = "download";
         if (_aboutButton != null) { _aboutButton.IsEnabled = false; _aboutButton.Content = "در حال دریافت…"; }
-        if (_aboutBar != null) _aboutBar.Visibility = Visibility.Visible;
+        ShowDownloadProgress(0, -1);
         if (_aboutStatus != null) { _aboutStatus.Foreground = UiKit.Ink; _aboutStatus.Text = "در حال دریافت…"; }
         var dest = UpdateFilePath();
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         var handler = new HttpClientHandler { AllowAutoRedirect = false };
-        var progress = new Progress<UpdateProgress>(p =>
-        {
-            if (_aboutBar == null || _aboutStatus == null) return;
-            _aboutStatus.Foreground = UiKit.Ink;
-            if (p.Total > 0)
-            {
-                var pct = (int)Math.Clamp(p.Done * 1000L / p.Total, 0, 1000);
-                _aboutBar.IsIndeterminate = false;
-                _aboutBar.Value = pct;
-                _aboutStatus.Text = "در حال دریافت… " + Fmt.Fa(pct / 10) + "٪";
-            }
-            else _aboutStatus.Text = "در حال دریافت… " + Fmt.Total(p.Done);
-        });
+        var progress = new Progress<UpdateProgress>(p => ShowDownloadProgress(p.Done, p.Total));
         try
         {
             await UpdateLogic.DownloadAsync(handler, new Uri(_config.BackendUrl.TrimEnd('/') + "/"), _update, dest, progress, CancellationToken.None);
@@ -2170,7 +2210,7 @@ public partial class MainWindow : Window
         {
             _aboutPhase = "";
             var partial = _update != null && UpdateLogic.HasPartial(dest, _update);
-            if (_aboutBar != null) _aboutBar.Visibility = Visibility.Collapsed;
+            HideAboutProgress();
             if (_aboutStatus != null)
             {
                 _aboutStatus.Foreground = UiKit.Danger;

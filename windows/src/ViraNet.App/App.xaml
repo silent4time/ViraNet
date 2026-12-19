@@ -252,11 +252,21 @@
             </Setter>
         </Style>
 
-        <!-- Thin progress bar (update download). -->
+        <!-- Thin progress bar. The template must include PART_Track and PART_Indicator;
+             an implicit style without a template removes the theme bar, so the download looks frozen. -->
         <Style TargetType="ProgressBar">
             <Setter Property="Foreground" Value="#0F6E6B" />
             <Setter Property="Background" Value="#D3DCE5" />
             <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="4" ClipToBounds="True" SnapsToDevicePixels="True">
+                            <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="4" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Application.Resources>
 </Application>

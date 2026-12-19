@@ -451,8 +451,6 @@ def ensure_app_release(dest):
     if asset:
         db.put("app_asset_name", asset)
     db.put("app_sha256", digest)
-    # The GitHub release text is not shown in the app. A note appears only after it is saved in the panel.
-    db.put("app_notes", "")
     return True
 
 
