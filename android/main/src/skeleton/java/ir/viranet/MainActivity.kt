@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,6 +13,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -142,7 +144,10 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
         if (Config.hasBackend) thread {
             val up = try { Updater.check(this) } catch (_: Exception) { null }
-            if (up != null) runOnUiThread { Updater.notify(this, up) }
+            if (up != null) runOnUiThread {
+                Updater.notify(this, up)
+                showUpdateDialog(up)
+            }
         }
         openFromNotification(intent)
     }
@@ -294,7 +299,9 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
-    private fun versionLabel(): String = try { "نسخهٔ " + Fmt.fa(Updater.currentName(this)) } catch (_: Exception) { "" }
+    private val COPYRIGHT = "© ویرانت — طراحی و توسعه توسط ویرانت"
+
+    private fun versionLabel(): String = try { "نسخه " + Fmt.fa(Updater.currentName(this)) } catch (_: Exception) { "" }
 
     /**
      * Shows [root]. From Android 15 (targetSdk 35+) windows are edge-to-edge, so system bar insets are applied as
@@ -307,19 +314,36 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         screen = name
         val tTop = topTarget?.paddingTop ?: 0
         val rTop = root.paddingTop; val rBottom = root.paddingBottom
+        // Every page ends with the same copyright footer; the navigation-bar / keyboard inset goes under it.
+        val foot = copyrightFooter()
+        val fBottom = foot.paddingBottom
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(if (darkTop) P.navyDeep else P.paper)
+            addView(root, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            addView(foot, lp(MATCH, WRAP))
+        }
         root.setOnApplyWindowInsetsListener { v, insets ->
             val (top, bottom) = if (Build.VERSION.SDK_INT >= 30) {
                 val i = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
                 i.top to i.bottom
             } else @Suppress("DEPRECATION") (insets.systemWindowInsetTop to insets.systemWindowInsetBottom)
             if (topTarget != null) topTarget.setPadding(topTarget.paddingLeft, tTop + top, topTarget.paddingRight, topTarget.paddingBottom)
-            v.setPadding(v.paddingLeft, if (topTarget != null) rTop else rTop + top, v.paddingRight, rBottom + bottom)
+            v.setPadding(v.paddingLeft, if (topTarget != null) rTop else rTop + top, v.paddingRight, rBottom)
+            foot.setPadding(foot.paddingLeft, foot.paddingTop, foot.paddingRight, fBottom + bottom)
             insets
         }
-        setContentView(root)
+        setContentView(shell)
         root.requestApplyInsets()
         statusBar(darkTop)
         setBack(back)
+    }
+
+    /** Footer shown under every page: copyright line in Vazirmatn. */
+    private fun copyrightFooter() = u.text(COPYRIGHT, 11.5f, false, P.faint).apply {
+        gravity = Gravity.CENTER
+        setBackgroundColor(P.paper)
+        setPaddingRelative(dp(12), dp(4), dp(12), dp(8))
     }
 
     @Suppress("DEPRECATION")
@@ -1180,21 +1204,41 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private fun loggedIn() = creds != null && Login.isConfirmedSession(cached())
     private fun home() { if (loggedIn()) { account = cached(); showHome() } else showLogin(prefillUser = creds?.user) }
 
-    internal fun showAbout(startUpdate: Boolean = false) = subPage("درباره و به‌روزرسانی", { home() }) { c ->
+    private fun openExternal(url: String) {
+        if (url.isBlank()) return
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { toast("برنامه‌ای برای باز کردن این لینک پیدا نشد.") }
+    }
+
+    private fun userPanelUrl(): String = if (Config.hasBackend) Config.backendUrl.trimEnd('/') + "/shop" else ""
+
+    private fun showUpdateDialog(up: Updater.Info) {
+        if (isFinishing || isDestroyed) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(dp(22), dp(20), dp(22), dp(18))
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        box.addView(u.text("نسخه جدید ویرانت آماده است!", 17f, true, P.ink).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+        u.gap(box, 16)
+        var dlg: AlertDialog? = null
+        box.addView(u.primary("به‌روزرسانی") {
+            dlg?.dismiss()
+            showAbout(startUpdate = true)
+        }, lp(MATCH, WRAP))
+        u.gap(box, 8)
+        box.addView(u.secondary("بعداً") { dlg?.dismiss() }, lp(MATCH, WRAP))
+        dlg = AlertDialog.Builder(this).setView(box).setCancelable(true).create()
+        dlg.show()
+    }
+
+    internal fun showAbout(startUpdate: Boolean = false) = subPage("درباره", { home() }) { c ->
         Updater.discardInstalled(this)
         val head = u.card(20f, 20).apply { gravity = Gravity.CENTER_HORIZONTAL }
         head.addView(u.mark(64))
         u.gap(head, 10)
         head.addView(u.text("viranet", 22f, true, P.navy).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
-        head.addView(u.text(versionLabel() + " · کد " + Fmt.fa(try { Updater.currentCode(this) } catch (_: Exception) { 0 }), 14f, false, P.muted).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
-        c.addView(head, lp(MATCH, WRAP))
-        u.gap(c, 12)
-        val box = u.card(20f, 18)
-        val st = u.text(if (Config.hasBackend) "برای دیدن نسخهٔ جدید، بررسی را بزنید." else
-            "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5f)
-        box.addView(st)
-        c.addView(box, lp(MATCH, WRAP))
-        if (!Config.hasBackend) return@subPage
+        head.addView(u.text(versionLabel(), 14f, false, P.muted).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+        val st = u.text("", 13.5f, false, P.muted).apply { gravity = Gravity.CENTER; visibility = View.GONE }
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             visibility = View.GONE
             max = 1000
@@ -1202,10 +1246,26 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             progressTintList = ColorStateList.valueOf(P.teal)
             progressBackgroundTintList = ColorStateList.valueOf(P.line)
         }
-        u.gap(box, 12); box.addView(bar, lp(MATCH, dp(8)))
-        u.gap(head, 12)
-        val b = u.primary("بررسی به‌روزرسانی") {}
+        val b = u.primary("به‌روزرسانی") {}.apply { visibility = View.GONE }
+        head.addView(st, lp(MATCH, WRAP))
+        head.addView(bar, lp(MATCH, dp(8)))
         head.addView(b, lp(MATCH, WRAP))
+        c.addView(head, lp(MATCH, WRAP))
+        u.gap(c, 12)
+        val actions = u.card(20f, 18)
+        actions.addView(u.primary("پشتیبانی") { openExternal("mailto:vira.apps.official@gmail.com") }, lp(MATCH, WRAP))
+        u.gap(actions, 10)
+        val panelUrl = userPanelUrl()
+        val panelBtn = u.secondary("صفحه کاربری") { openExternal(panelUrl) }
+        if (panelUrl.isBlank()) panelBtn.isEnabled = false
+        actions.addView(panelBtn, lp(MATCH, WRAP))
+        c.addView(actions, lp(MATCH, WRAP))
+        u.gap(c, 16)
+        c.addView(u.text("طراحی و توسعه توسط ویرانت", 13.5f, false, P.muted).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+        val box = head
+        if (!Config.hasBackend || !startUpdate) return@subPage
+        st.visibility = View.VISIBLE
+        b.visibility = View.VISIBLE
         var notesShown = false
         var busy = false
         fun showProgress(done: Long, total: Long) {
@@ -1371,10 +1431,48 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             if (kind == "renew") "پلنی برای تمدید این حساب پیدا نشد." else "فعلاً پلنی برای این بخش تعریف نشده است.",
             14f, false, P.muted))
         plansCard.addView(group)
-        if (cardOn && group.childCount > 0) {
-            plansCard.addView(u.text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5f, false, P.muted).apply {
-                setPaddingRelative(0, dp(8), 0, 0)
-            })
+        var appliedCoupon = ""
+        var couponFinal = 0L
+        if (group.childCount > 0) {
+            val (cBox, cInput) = simpleField("کد تخفیف (اختیاری)", false)
+            val cMsg = u.text("", 13.5f, false, P.muted).apply { visibility = View.GONE; setPaddingRelative(0, dp(6), 0, 0) }
+            val cBtn = u.primary("اعمال") {}.apply { contentDescription = "اعمال کد تخفیف" }
+            cBtn.setOnClickListener {
+                val code = cInput.text.toString().trim()
+                val pid = group.checkedRadioButtonId
+                if (code.isBlank() || pid == -1) { appliedCoupon = ""; couponFinal = 0L; cMsg.visibility = View.GONE; return@setOnClickListener }
+                val basePrice = prices[pid] ?: 0L
+                cBtn.isEnabled = false
+                thread {
+                    val res: Any = try { Api.previewCoupon(code, pid, kind, basePrice) } catch (e: Exception) { e.message ?: "بررسی کد تخفیف ناموفق بود." }
+                    ui.post {
+                        cBtn.isEnabled = true
+                        if (res is JSONObject && res.optBoolean("ok")) {
+                            appliedCoupon = res.optString("code")
+                            val disc = res.optLong("discount_toman")
+                            couponFinal = res.optLong("final_toman")
+                            cMsg.text = "مبلغ پایه: " + Fmt.money(basePrice) + " تومان · تخفیف: " + Fmt.money(disc) + " تومان · مبلغ نهایی: " + Fmt.money(couponFinal) + " تومان"
+                            cMsg.setTextColor(P.teal); cMsg.visibility = View.VISIBLE
+                        } else {
+                            appliedCoupon = ""; couponFinal = 0L
+                            cMsg.text = if (res is JSONObject) res.optString("error", "کد تخفیف معتبر نیست.") else res.toString()
+                            cMsg.setTextColor(P.danger); cMsg.visibility = View.VISIBLE
+                        }
+                    }
+                }
+            }
+            // Label on its own line; the field and a real themed «اعمال» button side by side, same height.
+            val cField = cBox.getChildAt(1)
+            cBox.removeViewAt(1)
+            val cRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            cRow.addView(cField, lp(0, MATCH, 1f))
+            cBtn.minimumHeight = dp(52)
+            cBtn.setPaddingRelative(dp(20), 0, dp(20), 0)
+            cBtn.minWidth = dp(92)
+            cRow.addView(cBtn, lp(WRAP, MATCH).apply { marginStart = dp(8) })
+            cBox.addView(cRow, lp(MATCH, WRAP))
+            plansCard.addView(cBox)
+            plansCard.addView(cMsg, lp(MATCH, WRAP))
         }
         c.addView(plansCard, lp(MATCH, WRAP)); u.gap(c, 12)
         val cardNo = cfg.optString("card_number")
@@ -1436,7 +1534,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             thread {
                 val r: Any = try {
                     Api.order(kind, group.checkedRadioButtonId, track.text.toString(), last4.text.toString(),
-                        user(), pass(), method, amount)
+                        user(), pass(), method, if (couponFinal > 0L) couponFinal else amount, appliedCoupon)
                 } catch (e: Exception) { e.message ?: ApiError.MSG_UNREACHABLE }
                 ui.post {
                     if (r is JSONObject) {
@@ -1449,7 +1547,6 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val form = u.card(20f, 16)
         form.addView(trackBox); form.addView(lastBox); form.addView(err); u.gap(form, 14); form.addView(send, lp(MATCH, WRAP))
         c.addView(form, lp(MATCH, WRAP))
-        if (cfg.optString("support_text").isNotBlank()) { u.gap(c, 12); c.addView(u.text(cfg.optString("support_text"), 14f, false, P.muted)) }
         if (prefs.contains("order_id")) { u.gap(c, 8); c.addView(u.link("پیگیری آخرین سفارش", P.navy) { showOrder() }, lp(MATCH, WRAP)) }
     }
 
@@ -1482,15 +1579,21 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         "expired" -> { info.text = "مهلت این سفارش تمام شد. دوباره ثبت کنید و مبلغ تازه را واریز کنید."; info.setTextColor(P.danger) }
                         else -> {
                             val payable = o.optLong("amount")
-                            info.text = if (payable > 0 && o.optString("method", "card") == "card")
-                                "دقیقاً " + Fmt.money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
-                            else "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود."
-                            if (payable > 0) {
+                            val rial = o.optLong("rial").let { if (it > 0) it else payable * 10L }
+                            val isUnique = o.optBoolean("unique_amount", false) || (rial > 0 && payable > 0 && rial != payable * 10L)
+                            if (rial > 0 && o.optString("method", "card") == "card") {
+                                info.text = "مبلغ قابل واریز: " + Fmt.money(rial) + " ریال" +
+                                    if (isUnique) "\nلطفاً مبلغ را دقیق واریز نمایید" else ""
+                            } else {
+                                info.text = "در انتظار تأیید پرداخت."
+                            }
+                            val copyVal = if (rial > 0) rial else payable
+                            if (copyVal > 0) {
                                 u.gap(box, 10)
                                 if (box.findViewWithTag<View>("copy-amount") == null) {
                                     box.addView(u.secondary("کپی مبلغ") {
                                         (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-                                            .setPrimaryClip(ClipData.newPlainText("amount", payable.toString()))
+                                            .setPrimaryClip(ClipData.newPlainText("amount", copyVal.toString()))
                                         toast("مبلغ کپی شد.")
                                     }.apply { tag = "copy-amount" }, lp(MATCH, WRAP))
                                 }

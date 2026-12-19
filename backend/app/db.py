@@ -27,12 +27,14 @@ DEFAULT_SETTINGS = {
     "panel_name": "ویرانت",
     "app_package": "ir.viravpn.app",
     "backend_public_url": "https://vpn.example.com",   # put into the APK by the offline builder
-    "gateway_url": "http://127.0.0.1:8090",   # gateway on the same server (public: https://nvpanel.silentping.site),
+    "gateway_url": "http://127.0.0.1:8090",   # gateway on the same server
     "gateway_token": "",                                 # NV Panel gateway Bearer token (never sent to app)
     "gateway_orders_token": "",                          # viranet-scoped token for orders only (never sent to app)
     "card_number": "",
     "card_holder": "",
     "card_bank": "",
+    "viracard_unique_amount": "0",                       # "1" enables unique amount allocation
+    "viracard_unique_direction": "subtract",             # "subtract" (default, never raises price) | "add"
     "bot_platform": "telegram",                          # telegram | bale (kept for the older single-bot path)
     "bot_token": "",
     "admin_chat_id": "",
@@ -72,6 +74,10 @@ CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, token TEXT, kind TEXT,
     status TEXT, result TEXT, error TEXT, created REAL, updated REAL, tg_msg TEXT);
 CREATE TABLE IF NOT EXISTS builds(id INTEGER PRIMARY KEY, status TEXT, created REAL, finished REAL,
     apk TEXT, log TEXT);
+CREATE TABLE IF NOT EXISTS coupons(id INTEGER PRIMARY KEY, code TEXT UNIQUE, kind TEXT DEFAULT 'percent',
+    value INTEGER DEFAULT 0, max_uses INTEGER DEFAULT 0, used_count INTEGER DEFAULT 0,
+    expires_at REAL DEFAULT 0, plan_id INTEGER DEFAULT 0, order_kind TEXT DEFAULT '',
+    enabled INTEGER DEFAULT 1, note TEXT DEFAULT '', created REAL);
 """
 
 def conn():
@@ -113,20 +119,30 @@ def migrate():
     if "slot" not in cols:
         q("ALTER TABLE servers ADD COLUMN slot INTEGER")
     ocols = {r["name"] for r in q("PRAGMA table_info(orders)")}
-    if "remote_id" not in ocols:
-        q("ALTER TABLE orders ADD COLUMN remote_id TEXT")
-    if "method" not in ocols:
-        q("ALTER TABLE orders ADD COLUMN method TEXT")
-    if "customer_email" not in ocols:
-        q("ALTER TABLE orders ADD COLUMN customer_email TEXT")
-    if "mailed" not in ocols:
-        q("ALTER TABLE orders ADD COLUMN mailed INTEGER DEFAULT 0")
-    if "completed_at" not in ocols:
-        q("ALTER TABLE orders ADD COLUMN completed_at REAL")
-    if "receipt" not in ocols:
-        q("ALTER TABLE orders ADD COLUMN receipt INTEGER DEFAULT 0")
-    if "client" not in ocols:
-        q("ALTER TABLE orders ADD COLUMN client TEXT")
+    for col, spec in (
+        ("remote_id", "TEXT"),
+        ("method", "TEXT"),
+        ("customer_email", "TEXT"),
+        ("mailed", "INTEGER DEFAULT 0"),
+        ("completed_at", "REAL"),
+        ("receipt", "INTEGER DEFAULT 0"),
+        ("client", "TEXT"),
+        ("expires", "REAL"),
+        ("expected_rial", "INTEGER"),
+        ("unique_amount", "INTEGER DEFAULT 0"),
+        ("unique_direction", "TEXT DEFAULT 'subtract'"),
+        ("base_amount", "INTEGER"),
+        ("discount_toman", "INTEGER DEFAULT 0"),
+        ("coupon_code", "TEXT"),
+    ):
+        if col not in ocols:
+            q(f"ALTER TABLE orders ADD COLUMN {col} {spec}")
+    q("""CREATE TABLE IF NOT EXISTS coupons(
+        id INTEGER PRIMARY KEY, code TEXT UNIQUE, kind TEXT DEFAULT 'percent',
+        value INTEGER DEFAULT 0, max_uses INTEGER DEFAULT 0, used_count INTEGER DEFAULT 0,
+        expires_at REAL DEFAULT 0, plan_id INTEGER DEFAULT 0, order_kind TEXT DEFAULT '',
+        enabled INTEGER DEFAULT 1, note TEXT DEFAULT '', created REAL
+    )""")
 
 def init():
     with _lock:

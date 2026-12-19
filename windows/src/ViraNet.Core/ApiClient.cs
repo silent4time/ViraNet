@@ -43,14 +43,26 @@ public sealed class ApiClient : IDisposable
         await SendAsync(HttpMethod.Get, "api/config", null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
 
     /// <summary>Registers a payment with the viranet backend (same body as Android Api.order).</summary>
-    public async Task<string> OrderAsync(string kind, int planId, string tracking, string last4, string user, string pass,
-        string method, long amount, CancellationToken ct = default)
+    public async Task<string> PreviewCouponAsync(string code, int planId, string kind, long amount = 0, CancellationToken ct = default)
     {
         var body = JsonSerializer.Serialize(new Dictionary<string, object>
         {
-            ["kind"] = kind, ["plan_id"] = planId, ["tracking"] = tracking, ["card_last4"] = last4,
-            ["username"] = user, ["password"] = pass, ["method"] = method, ["amount"] = amount
+            ["code"] = code, ["plan_id"] = planId, ["kind"] = kind, ["amount"] = amount
         });
+        return await SendAsync(HttpMethod.Post, "api/coupon/preview", body, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> OrderAsync(string kind, int planId, string tracking, string last4, string user, string pass,
+        string method, long amount, string couponCode = "", CancellationToken ct = default)
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["kind"] = kind, ["plan_id"] = planId, ["tracking"] = tracking, ["card_last4"] = last4,
+            ["username"] = user, ["password"] = pass, ["method"] = method, ["amount"] = amount,
+            ["client"] = PayClient
+        };
+        if (!string.IsNullOrWhiteSpace(couponCode)) payload["coupon_code"] = couponCode.Trim();
+        var body = JsonSerializer.Serialize(payload);
         return await SendAsync(HttpMethod.Post, "api/orders", body, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
     }
 

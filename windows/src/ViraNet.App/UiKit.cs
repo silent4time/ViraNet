@@ -71,7 +71,7 @@ public static class UiKit
 
     public static TextBlock Text(string text, double size, bool bold = false, Brush? color = null)
     {
-        return new TextBlock
+        var block = new TextBlock
         {
             Text = text,
             FontSize = size,
@@ -82,6 +82,8 @@ public static class UiKit
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             UseLayoutRounding = true
         };
+        if (Font != null) block.FontFamily = Font;
+        return block;
     }
 
     /// <summary>Left-to-right text such as a username, an IP address or a file path.</summary>
@@ -164,6 +166,7 @@ public static class UiKit
             Style = (Style)Application.Current.Resources["VnLink"],
             HorizontalAlignment = HorizontalAlignment.Center
         };
+        if (Font != null) b.FontFamily = Font;
         b.Click += (_, _) => click();
         return b;
     }
@@ -215,6 +218,7 @@ public static class UiKit
             Cursor = Cursors.Hand,
             Style = (Style)Application.Current.Resources["VnButton"]
         };
+        if (Font != null) b.FontFamily = Font;
         return b;
     }
 

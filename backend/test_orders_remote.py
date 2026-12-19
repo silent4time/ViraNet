@@ -15,7 +15,7 @@ os.environ["NV_GATEWAY_TOKEN"] = "login-readonly-token"
 os.environ["NV_GATEWAY_ORDERS_TOKEN"] = "orders-token-value"
 
 from fastapi.testclient import TestClient
-from app import bot, db, gateway, main, orders
+from app import bot, db, gateway, main, orders, viracard
 
 bot.start = lambda: None
 LOGIN = os.environ["NV_GATEWAY_TOKEN"]
@@ -24,6 +24,8 @@ ORDERS = os.environ["NV_GATEWAY_ORDERS_TOKEN"]
 
 class RemoteOrderTests(unittest.TestCase):
     def setUp(self):
+        viracard.ensure_tables()
+        viracard.save_card("6037990011112222", "نمونه", "ملی")
         self.c = TestClient(main.app)
         self.create = mock.patch.object(gateway, "create", side_effect=AssertionError("create")).start()
         self.renew = mock.patch.object(gateway, "renew", side_effect=AssertionError("renew")).start()

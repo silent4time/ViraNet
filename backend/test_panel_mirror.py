@@ -69,7 +69,7 @@ class PanelMirrorTests(unittest.TestCase):
         self.assertIn("/admin/ops?status=needs_review", page.text)
         self.assertIn("nasrollah", page.text)
         self.assertNotIn("must-not-show", page.text)
-        self.assertIn("expire_at", page.text)
+        self.assertIn("side-balance", page.text)
 
     def test_logged_out_session_is_not_painted_as_a_hard_failure(self):
         body = {"ok": True, "balance_toman": 0, "login_blocked": False, "counts": {}, "ops": []}

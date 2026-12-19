@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block c %}
+<div class="head"><div><h1>کدهای تخفیف</h1><p class="sub">مدیریت کد تخفیف برای خرید جدید و تمدید در وب، اندروید و ویندوز</p></div></div>
+
+<section class="card">
+<h2>ساخت یا ویرایش کد تخفیف</h2>
+<form class="grid" method="post" action="/admin/coupons/save">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="cid" value="{{ edit.id if edit else '' }}">
+<label>کد تخفیف (لاتین)<input name="code" dir="ltr" required placeholder="مثلاً VIRANET20" value="{{ edit.code if edit else '' }}"></label>
+<label>نوع تخفیف<select name="kind">
+<option value="percent" {% if not edit or edit.kind == 'percent' %}selected{% endif %}>درصدی (٪)</option>
+<option value="amount" {% if edit and edit.kind == 'amount' %}selected{% endif %}>مبلغی (تومان)</option>
+</select></label>
+<label>مقدار تخفیف<input name="value" type="number" min="1" required value="{{ edit.value if edit else '' }}" placeholder="مثلاً 20 یا 15000"></label>
+<label>سقف تعداد مصرف (۰ = نامحدود)<input name="max_uses" type="number" min="0" value="{{ edit.max_uses if edit else 0 }}"></label>
+<label>انقضا (روز از الان؛ ۰ = بدون انقضا)<input name="expire_days" type="number" min="0" value="0" placeholder="مثلاً 30"></label>
+<label>محدودیت نوع سفارش<select name="order_kind">
+<option value="" {% if not edit or not edit.order_kind %}selected{% endif %}>همه (خرید و تمدید)</option>
+<option value="new" {% if edit and edit.order_kind == 'new' %}selected{% endif %}>فقط خرید جدید</option>
+<option value="renew" {% if edit and edit.order_kind == 'renew' %}selected{% endif %}>فقط تمدید</option>
+</select></label>
+<label>محدودیت پلن<select name="plan_id">
+<option value="0">همه پلن‌ها</option>
+{% for p in plans %}
+<option value="{{ p.id }}" {% if edit and edit.plan_id == p.id %}selected{% endif %}>{{ p.title }}</option>
+{% endfor %}
+</select></label>
+<label>توضیح کوتاه (اختیاری)<input name="note" value="{{ edit.note if edit else '' }}" placeholder="مثلاً کمپین زمستانه"></label>
+<label class="chk"><input type="checkbox" name="enabled" value="1" {% if not edit or edit.enabled %}checked{% endif %}> فعال باشد</label>
+<div class="actions"><button type="submit">{{ 'ذخیره تغییرات' if edit else 'ثبت کد تخفیف' }}</button>{% if edit %}<a class="btn ghost" href="/admin/coupons">انصراف</a>{% endif %}</div>
+</form>
+</section>
+
+<section class="card">
+<h2>فهرست کدهای تخفیف</h2>
+{% if coupons %}
+<div class="tblwrap">
+<table>
+<thead><tr><th>کد</th><th>نوع</th><th>مقدار</th><th>مصرف</th><th>محدودیت</th><th>انقضا</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+<tbody>
+{% for c in coupons %}
+<tr>
+<td><code dir="ltr">{{ c.code }}</code>{% if c.note %}<div class="muted">{{ c.note }}</div>{% endif %}</td>
+<td>{{ 'درصدی' if c.kind == 'percent' else 'مبلغی' }}</td>
+<td>{% if c.kind == 'percent' %}{{ c.value }}٪{% else %}{{ "{:,}".format(c.value) }} تومان{% endif %}</td>
+<td>{{ c.used_count }} / {{ c.max_uses if c.max_uses else 'نامحدود' }}</td>
+<td>{{ 'خرید جدید' if c.order_kind == 'new' else ('تمدید' if c.order_kind == 'renew' else 'همه') }}</td>
+<td>{{ c.expires_fa or 'بدون انقضا' }}</td>
+<td><span class="pill {{ 'done' if c.enabled else 'bad' }}">{{ 'فعال' if c.enabled else 'غیرفعال' }}</span></td>
+<td class="acts">
+<a class="btn tiny ghost" href="/admin/coupons?edit={{ c.id }}">ویرایش</a>
+<form method="post" action="/admin/coupons/{{ c.id }}/toggle" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="tiny ghost">{{ 'غیرفعال' if c.enabled else 'فعال' }}</button></form>
+<form method="post" action="/admin/coupons/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('این کد تخفیف حذف شود؟')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="tiny bad">حذف</button></form>
+</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">هنوز کد تخفیفی ثبت نشده است.</p>
+{% endif %}
+</section>
+{% endblock %}

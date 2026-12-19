@@ -457,11 +457,11 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":707,"version_name":"0.7.7","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":1001,"version_name":"1.0.1","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(707, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("707", "706"), AppVersion.Code));
+        Assert.Equal(1001, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1001", "1000"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
@@ -743,8 +743,8 @@ public class ManagementAndExitTests
     public void Version_code_matches_android()
     {
         // 0.7.6 (code 706), the same version as the Android build.
-        Assert.Equal(706, AppVersion.Code);
-        Assert.Equal("0.7.6", AppVersion.Name);
+        Assert.Equal(1000, AppVersion.Code);
+        Assert.Equal("1.0.0", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
