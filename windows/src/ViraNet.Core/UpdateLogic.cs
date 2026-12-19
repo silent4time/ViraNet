@@ -87,6 +87,42 @@ public static class UpdateLogic
         return Convert.ToHexString(sha.ComputeHash(input)).ToLowerInvariant();
     }
 
+    /// <summary>A cut download of this exact version is still on disk and can be continued.</summary>
+    public static bool HasPartial(string destPath, UpdateInfo info)
+    {
+        var saved = ReadSaved(destPath, info);
+        return saved is { Complete: false, Length: > 0 };
+    }
+
+    /// <summary>The whole file is on disk and its SHA-256 matches. Hashes the file, so call it once per check.</summary>
+    public static bool IsReady(string destPath, UpdateInfo info)
+    {
+        var saved = ReadSaved(destPath, info);
+        if (saved is not { Complete: true, Length: > 0 }) return false;
+        try { return ShaEquals(Sha256File(destPath), info.Sha256); }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    readonly record struct SavedFile(bool Complete, long Length);
+
+    static SavedFile? ReadSaved(string destPath, UpdateInfo info)
+    {
+        var meta = destPath + ".meta";
+        if (!File.Exists(meta) || !File.Exists(destPath)) return null;
+        string text;
+        try { text = File.ReadAllText(meta); }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        var parts = text.Split('\n');
+        if (parts.Length < 3 || !long.TryParse(parts[0], out var code) || code != info.Code) return null;
+        if (!parts[1].Equals(info.Sha256, StringComparison.OrdinalIgnoreCase)) return null;
+        long length;
+        try { length = new FileInfo(destPath).Length; }
+        catch (IOException) { return null; }
+        return new SavedFile(parts[2].Trim() == "1", length);
+    }
+
     public static async Task DownloadAsync(HttpMessageHandler handler, Uri backend, UpdateInfo info, string destPath,
         IProgress<UpdateProgress>? progress, CancellationToken ct)
     {

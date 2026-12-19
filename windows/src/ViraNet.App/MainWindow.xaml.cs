@@ -53,6 +53,8 @@ public partial class MainWindow : Window
     int _generation;
     bool _updateBusy;
     bool _installReady;
+    bool _aboutChecked;
+    string _aboutPhase = "";
     UpdateInfo? _update;
     TextBlock? _downValue, _upValue, _downUnit, _upUnit, _downTotal, _upTotal, _tunnelBlock, _statusLine, _exitBlock, _aboutStatus;
     ProgressBar? _aboutBar;
@@ -1857,25 +1859,20 @@ public partial class MainWindow : Window
         var ver = UiKit.Text(VersionLabel() + " · کد " + Fmt.Fa(AppVersion.Code) + " · ویندوز", 14, false, UiKit.Muted);
         ver.TextAlignment = TextAlignment.Center;
         head.Children.Add(ver);
-        _aboutButton = null;
-        if (_config.HasBackend)
-        {
-            head.Children.Add(UiKit.Gap(12));
-            _aboutButton = UiKit.Primary(_installReady ? "نصب" : "بررسی به‌روزرسانی", () =>
-            {
-                if (_installReady) InstallUpdate();
-                else _ = CheckUpdateAsync(true);
-            });
-            head.Children.Add(_aboutButton);
-        }
         col.Children.Add(UiKit.CardBox(head, 20, 20));
         col.Children.Add(UiKit.Gap(12));
-        _aboutStatus = UiKit.Text(_config.HasBackend ? "برای دیدن نسخهٔ جدید، بررسی را بزنید." :
-            "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5);
+        _aboutButton = null;
+        _aboutStatus = UiKit.Text("", 14.5);
         _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
         var box = new StackPanel();
         box.Children.Add(_aboutStatus);
         box.Children.Add(_aboutBar);
+        if (_config.HasBackend)
+        {
+            box.Children.Add(UiKit.Gap(12));
+            _aboutButton = UiKit.Primary("بررسی به‌روزرسانی", OnAboutUpdateClick);
+            box.Children.Add(_aboutButton);
+        }
         col.Children.Add(UiKit.CardBox(box, 20, 18));
         col.Children.Add(UiKit.Gap(12));
         var actions = new StackPanel();
@@ -1890,6 +1887,7 @@ public partial class MainWindow : Window
             "فونت وزیرمتن (OFL). ناشر: ViraNet.",
             13, false, UiKit.Muted), 20, 18));
         SetScreen(UiKit.Scroller(col));
+        PaintAboutUpdate();
         RefreshClientLinks();
     }
 
@@ -1962,12 +1960,93 @@ public partial class MainWindow : Window
         if (_tunnelBlock != null) _tunnelBlock.Text = on && !string.IsNullOrEmpty(_tunnelIp) ? _tunnelIp : "—";
     }
 
+    string UpdateFilePath() => Path.Combine(AppPaths.LocalData, "updates", "update.bin");
+
+    void OnAboutUpdateClick()
+    {
+        if (_updateBusy) return;
+        if (_installReady) { InstallUpdate(); return; }
+        if (_update != null) { _ = DownloadUpdateAsync(); return; }
+        _ = CheckUpdateAsync(true);
+    }
+
+    /// <summary>Writes the current update state onto the about page. No-op when that page is not open.</summary>
+    void PaintAboutUpdate()
+    {
+        if (_aboutStatus == null && _aboutButton == null) return;
+        if (_aboutPhase == "check")
+        {
+            if (_aboutStatus != null) { _aboutStatus.Foreground = UiKit.Ink; _aboutStatus.Text = "در حال بررسی نسخهٔ جدید…"; }
+            if (_aboutButton != null) { _aboutButton.IsEnabled = false; _aboutButton.Content = "در حال بررسی…"; }
+            return;
+        }
+        if (_aboutPhase == "download")
+        {
+            if (_aboutButton != null) { _aboutButton.IsEnabled = false; _aboutButton.Content = "در حال دریافت…"; }
+            if (_aboutBar != null) _aboutBar.Visibility = Visibility.Visible;
+            return;
+        }
+        if (_installReady && _update != null)
+        {
+            if (_aboutStatus != null)
+            {
+                _aboutStatus.Foreground = UiKit.Ink;
+                _aboutStatus.Text = "فایل نسخهٔ " + Fmt.Fa(_update.Name) + " آماده است. نصب را تأیید کنید.";
+            }
+            if (_aboutBar != null) { _aboutBar.Visibility = Visibility.Collapsed; _aboutBar.Value = 1000; }
+            if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "نصب"; }
+            return;
+        }
+        if (_update != null)
+        {
+            var partial = UpdateLogic.HasPartial(UpdateFilePath(), _update);
+            if (_aboutStatus != null)
+            {
+                _aboutStatus.Foreground = UiKit.Ink;
+                _aboutStatus.Text = partial
+                    ? "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود."
+                    : (string.IsNullOrWhiteSpace(_update.Notes)
+                        ? "نسخهٔ " + Fmt.Fa(_update.Name) + " موجود است."
+                        : _update.Notes);
+            }
+            if (_aboutBar != null) _aboutBar.Visibility = Visibility.Collapsed;
+            if (_aboutButton != null)
+            {
+                _aboutButton.IsEnabled = true;
+                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "به‌روزرسانی";
+            }
+            return;
+        }
+        if (_aboutBar != null) _aboutBar.Visibility = Visibility.Collapsed;
+        if (_aboutStatus != null)
+        {
+            _aboutStatus.Foreground = UiKit.Ink;
+            _aboutStatus.Text = !_config.HasBackend
+                ? "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید."
+                : (_aboutChecked ? "شما آخرین نسخه را دارید." : "برای دیدن نسخهٔ جدید، بررسی را بزنید.");
+        }
+        if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "بررسی به‌روزرسانی"; }
+    }
+
+    void MaybeUpdateBalloon()
+    {
+        if (_update == null || _preview) return;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (UpdateLogic.Snoozed(now, _update.Code, _settings.UpdateSnoozeCode, _settings.UpdateSnoozeUntil)) return;
+        _settings.UpdateSnoozeCode = _update.Code;
+        _settings.UpdateSnoozeUntil = now + UpdateLogic.SnoozeMs;
+        _settings.Save();
+        _tray.Balloon("نسخه جدید " + _update.Name, _installReady
+            ? "فایل آماده است. در بخش درباره، نصب را بزنید."
+            : "در بخش درباره، بررسی به‌روزرسانی را بزنید.");
+    }
+
     async Task CheckUpdateAsync(bool force)
     {
         if (!_config.HasBackend || _updateBusy) return;
         _updateBusy = true;
-        if (_aboutButton != null) { _aboutButton.IsEnabled = false; _aboutButton.Content = "در حال بررسی…"; }
-        if (_aboutStatus != null) _aboutStatus.Text = "در حال بررسی نسخهٔ جدید…";
+        _aboutPhase = "check";
+        PaintAboutUpdate();
         try
         {
             var json = await Task.Run(async () =>
@@ -1976,46 +2055,60 @@ public partial class MainWindow : Window
                 return await api.VersionAsync(background: true).ConfigureAwait(false);
             });
             _update = UpdateLogic.ParseNewer(json, AppVersion.Code);
+            _installReady = false;
+            _aboutChecked = true;
             if (_update == null)
             {
-                if (_aboutStatus != null) _aboutStatus.Text = "شما آخرین نسخه را دارید.";
-                if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "بررسی به‌روزرسانی"; }
+                _aboutPhase = "";
+                PaintAboutUpdate();
                 return;
             }
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (!force && UpdateLogic.Snoozed(now, _update.Code, _settings.UpdateSnoozeCode, _settings.UpdateSnoozeUntil))
+            if (UpdateLogic.IsReady(UpdateFilePath(), _update))
             {
-                _updateBusy = false;
+                _installReady = true;
+                _aboutPhase = "";
+                if (!force) MaybeUpdateBalloon();
+                PaintAboutUpdate();
                 return;
             }
-            _settings.UpdateSnoozeCode = _update.Code;
-            _settings.UpdateSnoozeUntil = now + UpdateLogic.SnoozeMs;
-            _settings.Save();
-            _tray.Balloon("نسخه جدید " + _update.Name, "برای به‌روزرسانی برنامه را باز کنید.");
-            if (_aboutStatus != null && !string.IsNullOrWhiteSpace(_update.Notes))
-                _aboutStatus.Text = _update.Notes;
+            if (!force)
+            {
+                _aboutPhase = "";
+                MaybeUpdateBalloon();
+                PaintAboutUpdate();
+                return;
+            }
             await DownloadUpdateAsync();
         }
         catch (Exception ex)
         {
+            _aboutPhase = "";
             var text = ex is ApiException { Code: 404 } ? UpdateLogic.MsgNotPublished : ex.Message;
             if (_aboutStatus != null) { _aboutStatus.Text = text; _aboutStatus.Foreground = UiKit.Danger; }
             if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "بررسی به‌روزرسانی"; }
         }
-        finally { _updateBusy = false; }
+        finally
+        {
+            _updateBusy = false;
+            if (_aboutPhase == "check") _aboutPhase = "";
+        }
     }
 
     async Task DownloadUpdateAsync()
     {
-        if (_update == null) return;
-        var dest = Path.Combine(AppPaths.LocalData, "updates", "update.bin");
-        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        if (_aboutButton != null) _aboutButton.Content = "در حال دریافت…";
+        if (_update == null || _aboutPhase == "download") return;
+        _updateBusy = true;
+        _aboutPhase = "download";
+        if (_aboutButton != null) { _aboutButton.IsEnabled = false; _aboutButton.Content = "در حال دریافت…"; }
         if (_aboutBar != null) _aboutBar.Visibility = Visibility.Visible;
+        if (_aboutStatus != null) { _aboutStatus.Foreground = UiKit.Ink; _aboutStatus.Text = "در حال دریافت…"; }
+        var dest = UpdateFilePath();
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         var handler = new HttpClientHandler { AllowAutoRedirect = false };
         var progress = new Progress<UpdateProgress>(p =>
         {
             if (_aboutBar == null || _aboutStatus == null) return;
+            _aboutStatus.Foreground = UiKit.Ink;
             if (p.Total > 0)
             {
                 var pct = (int)Math.Clamp(p.Done * 1000L / p.Total, 0, 1000);
@@ -2029,18 +2122,26 @@ public partial class MainWindow : Window
         {
             await UpdateLogic.DownloadAsync(handler, new Uri(_config.BackendUrl.TrimEnd('/') + "/"), _update, dest, progress, CancellationToken.None);
             _installReady = true;
-            if (_aboutStatus != null) _aboutStatus.Text = "فایل نسخهٔ " + Fmt.Fa(_update.Name) + " آماده است. نصب را تأیید کنید.";
-            if (_aboutButton != null)
-            {
-                _aboutButton.IsEnabled = true;
-                _aboutButton.Content = "نصب";
-            }
+            _aboutPhase = "";
+            PaintAboutUpdate();
         }
         catch (Exception ex)
         {
-            if (_aboutStatus != null) { _aboutStatus.Text = ex.Message; _aboutStatus.Foreground = UiKit.Danger; }
-            if (_aboutButton != null) { _aboutButton.IsEnabled = true; _aboutButton.Content = "به‌روزرسانی"; }
+            _aboutPhase = "";
+            var partial = _update != null && UpdateLogic.HasPartial(dest, _update);
+            if (_aboutBar != null) _aboutBar.Visibility = Visibility.Collapsed;
+            if (_aboutStatus != null)
+            {
+                _aboutStatus.Foreground = UiKit.Danger;
+                _aboutStatus.Text = partial ? "دریافت قطع شد. ادامه از همان نقطه انجام می‌شود." : ex.Message;
+            }
+            if (_aboutButton != null)
+            {
+                _aboutButton.IsEnabled = true;
+                _aboutButton.Content = partial ? "ادامهٔ دریافت" : "به‌روزرسانی";
+            }
         }
+        finally { _updateBusy = false; }
     }
 
     void InstallUpdate()
