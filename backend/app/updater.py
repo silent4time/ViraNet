@@ -10,7 +10,7 @@ from . import db, updateguard
 
 # Canonical private repo after the owner's rename. GitHub treats the slug case-insensitively.
 REPO_DEFAULT = "silent4time/ViraNet"
-META_TTL = 6 * 3600
+META_TTL = 60
 ERROR_TTL = 15 * 60
 FORCE_MIN_INTERVAL = 30
 TEMPLATE_ASSET = "viranet-template.apk"
@@ -373,6 +373,25 @@ def _fetch_meta(repo, tok):
             "tag": tag, "assets": assets, "repo": repo}
 
 
+def _release_cached(stored_tag, latest_tag, stored_code, asset_code, file_ok):
+    """True when this GitHub tag is already on disk at the same or a newer code.
+
+    A matching tag with an older stored code must be fetched again. That is what left
+    the apps on 1.0.3 after 1.0.5 was published.
+    """
+    if not file_ok or str(stored_tag or "") != str(latest_tag or ""):
+        return False
+    try:
+        stored = int(stored_code or 0)
+    except (TypeError, ValueError):
+        stored = 0
+    try:
+        asset = int(asset_code or 0)
+    except (TypeError, ValueError):
+        asset = 0
+    return asset <= 0 or stored >= asset
+
+
 def ensure_app_release(dest):
     """Cache the latest full APK from GitHub (never the template) when a token is configured.
 
@@ -382,7 +401,7 @@ def ensure_app_release(dest):
     tok, problem = token_state()
     if problem or not tok:
         return False
-    info = latest(False)
+    info = latest(True)
     if info.get("error") or not info.get("version"):
         raise RuntimeError(info.get("error") or "نسخه‌ای در گیت‌هاب پیدا نشد")
     assets = info.get("assets") or {}
@@ -390,7 +409,14 @@ def ensure_app_release(dest):
     if not name:
         raise RuntimeError("فایل کامل APK در ریلیز گیت‌هاب نیست")
     tag = str(info.get("tag") or info.get("version"))
-    if str(db.get("github_app_tag") or "") == tag and dest.is_file() and not dest.is_symlink():
+    file_ok = dest.is_file() and not dest.is_symlink()
+    try:
+        stored_code = int(db.get("app_version_code") or 0)
+    except (TypeError, ValueError):
+        stored_code = 0
+    named = re.fullmatch(r"viranet-(\d+\.\d+\.\d+)\.apk", name or "")
+    asset_code = version_code_of(named.group(1) if named else str(info.get("version") or ""))
+    if _release_cached(db.get("github_app_tag"), tag, stored_code, asset_code, file_ok):
         return False
     repo = info.get("repo") or _repo()
     url = updateguard.validate_asset_api(assets[name], repo)
@@ -474,7 +500,7 @@ def ensure_windows_release(dest):
     tok, problem = token_state()
     if problem or not tok:
         return False
-    info = latest(False)
+    info = latest(True)
     if info.get("error") or not info.get("version"):
         raise RuntimeError(info.get("error") or "نسخه‌ای در گیت‌هاب پیدا نشد")
     assets = info.get("assets") or {}
@@ -492,12 +518,12 @@ def ensure_windows_release(dest):
     ver = matched.group(1) if matched else str(info.get("version") or "")
     code = version_code_of(ver)
     present = dest.is_file() and not dest.is_symlink()
-    if present and str(db.get("github_win_tag") or "") == tag:
-        return False
     try:
         local_code = int(db.get("win_version_code") or 0)
     except (TypeError, ValueError):
         local_code = 0
+    if _release_cached(db.get("github_win_tag"), tag, local_code, code, present):
+        return False
     # An admin upload can be newer than the GitHub asset. Never replace it with an older file.
     if not windows_should_replace(local_code, code, present):
         return False
