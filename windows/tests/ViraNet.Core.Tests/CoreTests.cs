@@ -457,11 +457,11 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":1001,"version_name":"1.0.1","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":1002,"version_name":"1.0.2","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(1001, info!.Code);
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1001", "1000"), AppVersion.Code));
+        Assert.Equal(1002, info!.Code);
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1002", "1001"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);

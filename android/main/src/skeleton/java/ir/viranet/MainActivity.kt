@@ -828,8 +828,12 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         actions.addView(logoutButton(), lp(0, WRAP, 1f))
         acc.addView(actions, lp(MATCH, WRAP))
         col.addView(acc, lp(MATCH, WRAP))
-        col.addView(u.text(versionLabel(), 12f, false, P.faint).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(16), 0, 0) }, lp(MATCH, WRAP))
-        col.addView(u.link("کپی گزارش اتصال برای پشتیبانی", P.muted, 13f) { copyConnectionLog() }.apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+        col.addView(u.text(versionLabel(), 12f, false, P.faint).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(12), 0, 0) }, lp(MATCH, WRAP))
+        col.addView(u.link("گزارش اتصال", P.muted, 13f) { copyConnectionLog() }.apply {
+            gravity = Gravity.CENTER
+            minHeight = 0
+            setPaddingRelative(dp(8), dp(2), dp(8), dp(16))
+        }, lp(MATCH, WRAP))
 
         val scroll = scroller(col)
         setScreen("home", scroll, null)
@@ -1180,6 +1184,34 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
     private fun loggedIn() = creds != null && Login.isConfirmedSession(cached())
     private fun home() { if (loggedIn()) { account = cached(); showHome() } else showLogin(prefillUser = creds?.user) }
 
+    private val defaultUserPanelUrl = "https://nvlshop.site/shop"
+    private val defaultSupportEmail = "vira.apps.official@gmail.com"
+    private var userPanelUrlValue = defaultUserPanelUrl
+    private var supportEmailValue = defaultSupportEmail
+
+    private fun rememberClientLinks(cfg: JSONObject) {
+        val url = cfg.optString("user_panel_url").trim()
+        if (url.startsWith("https://", true) && url.length <= 300 && !url.any { it.isWhitespace() }) userPanelUrlValue = url
+        val mail = cfg.optString("support_email").trim()
+        if (mail.matches(Regex("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$"))) supportEmailValue = mail
+    }
+
+    private fun refreshClientLinks() {
+        if (!Config.hasBackend) return
+        thread {
+            val cfg = try { Api.config() as? JSONObject } catch (_: Exception) { null } ?: return@thread
+            ui.post { rememberClientLinks(cfg) }
+        }
+    }
+
+    private fun userPanelUrl(): String = userPanelUrlValue.ifBlank { defaultUserPanelUrl }
+
+    private fun supportMailUrl(): String = "mailto:" + supportEmailValue.ifBlank { defaultSupportEmail }
+
+    private fun openExternal(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) { toast("برنامه‌ای برای باز کردن این لینک پیدا نشد.") }
+    }
+
     internal fun showAbout(startUpdate: Boolean = false) = subPage("درباره و به‌روزرسانی", { home() }) { c ->
         Updater.discardInstalled(this)
         val head = u.card(20f, 20).apply { gravity = Gravity.CENTER_HORIZONTAL }
@@ -1194,6 +1226,13 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5f)
         box.addView(st)
         c.addView(box, lp(MATCH, WRAP))
+        u.gap(c, 12)
+        val actions = u.card(20f, 18)
+        actions.addView(u.primary("پشتیبانی") { openExternal(supportMailUrl()) }, lp(MATCH, WRAP))
+        u.gap(actions, 10)
+        actions.addView(u.secondary("صفحه کاربری") { openExternal(userPanelUrl()) }, lp(MATCH, WRAP))
+        c.addView(actions, lp(MATCH, WRAP))
+        refreshClientLinks()
         if (!Config.hasBackend) return@subPage
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             visibility = View.GONE
@@ -1342,6 +1381,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                         return@post
                     }
                     buyForm(c, kind, r as JSONObject)
+                    rememberClientLinks(r)
                 }
             }
         }

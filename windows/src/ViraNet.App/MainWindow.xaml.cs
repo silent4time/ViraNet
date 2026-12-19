@@ -128,7 +128,7 @@ public partial class MainWindow : Window
             ContentRendered += (_, _) =>
             {
                 StartupClock.Mark("first frame shown");
-                if (_mutexOwned) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { Init(); Boot(); StartupClock.Mark("first page built"); StartupClock.Finish(); });
+                if (_mutexOwned) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { Init(); Boot(); StartupClock.Mark("first page built"); StartupClock.Finish(); });
             };
         }
         Closing += OnClosing;
@@ -163,8 +163,9 @@ public partial class MainWindow : Window
             _pass = saved;
             _account = _settings.SessionAccount;
             ShowHome();
-            _ = RecheckAsync();
-            _ = CheckUpdateAsync(false);
+            // The first HttpClient (proxy detection and TLS) can stall the UI thread for many seconds on a
+            // fresh install. Paint the home page first, then do the network work on the thread pool.
+            AfterFirstPaint(() => { _ = RecheckAsync(); _ = CheckUpdateAsync(false); });
             return;
         }
         if (!string.IsNullOrEmpty(_settings.SessionSecret) && saved == null)
@@ -173,13 +174,21 @@ public partial class MainWindow : Window
             ShowLogin(null);
     }
 
+    /// <summary>Runs work after the page just built has been rendered.</summary>
+    void AfterFirstPaint(Action work) => Dispatcher.BeginInvoke(DispatcherPriority.Background, work);
+
     async Task RecheckAsync()
     {
         if (!_config.HasBackend || _user == null || _pass == null) return;
         try
         {
-            using var api = new ApiClient(_config.BackendUrl);
-            var json = await api.LoginAsync(LoginLogic.NormalizeUser(_user), LoginLogic.NormalizePass(_pass));
+            var user = LoginLogic.NormalizeUser(_user);
+            var pass = LoginLogic.NormalizePass(_pass);
+            var json = await Task.Run(async () =>
+            {
+                using var api = new ApiClient(_config.BackendUrl);
+                return await api.LoginAsync(user, pass, background: true).ConfigureAwait(false);
+            });
             _account = json;
             _rejected = null;
             _settings.SessionAccount = json;
@@ -246,10 +255,13 @@ public partial class MainWindow : Window
     /// <summary>Client area in DIPs, used to pick compact vs comfortable metrics.</summary>
     double PaneHeight()
     {
-        if (_paneOverride is double forced) return forced;
-        if (IsLoaded && Root.ActualHeight > 1) return Root.ActualHeight;
-        return Math.Max(400, Height - Chrome);
+        if (_paneOverride is double forced) return Math.Max(300, forced - BottomInset);
+        if (IsLoaded && Root.ActualHeight > 1) return Math.Max(300, Root.ActualHeight - BottomInset);
+        return Math.Max(400, Height - Chrome - BottomInset);
     }
+
+    /// <summary>Empty space kept under the last line so it is not cut off by the window edge.</summary>
+    const double BottomInset = 16;
 
     double PaneWidth() => !_preview && IsLoaded && Root.ActualWidth > 1 ? Root.ActualWidth : ContentWidth;
 
@@ -451,6 +463,8 @@ public partial class MainWindow : Window
                     using var api = new ApiClient(_config.BackendUrl);
                     return await api.ConfigAsync();
                 });
+                using (var parsed = JsonDocument.Parse(cfg))
+                    RememberClientLinks(parsed.RootElement);
             }
             catch (ApiException ex) { error = ex.Message; notConfigured = ex.Code == ApiException.NotConfigured; }
             catch (Exception) { error = ApiException.MsgUnreachable; }
@@ -775,7 +789,7 @@ public partial class MainWindow : Window
         _settings.SessionGroup = GroupOf(_account);
         _settings.Save();
         ShowHome();
-        _ = CheckUpdateAsync(false);
+        AfterFirstPaint(() => _ = CheckUpdateAsync(false));
     }
 
     const string PreviewShopConfig = """{"plans":[{"id":11,"title":"یکماهه نامحدود، تک کاربره","price_toman":500000,"renew_toman":400000,"kind":"both","product_id":"11"},{"id":12,"title":"سه ماهه نامحدود، تک کاربره","price_toman":1350000,"kind":"new","product_id":"12"}],"methods":{"card":true,"bale":false,"bank":false},"cards":[{"number":"6037000000000000","holder":"نمونه","bank":"نمونه"}],"support_text":"پشتیبانی روزانه از ساعت ۸ تا ۲۰"}""";
@@ -1355,12 +1369,24 @@ public partial class MainWindow : Window
             accBox.Children.Add(actions);
             col.Children.Add(UiKit.CardBox(accBox, u.CardRadius, u.CardPad));
 
-            // Version and the connection log on one line: the home screen never scrolls.
-            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, u.Gap, 0, 0) };
+            // Version and the connection log. The home screen never scrolls, so this line must fit
+            // inside the window with a gap above the bottom edge. The shared link is 40 DIP tall;
+            // that extra height is what cut the words off.
+            var foot = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(12, Math.Max(4, u.Gap - 2), 12, BottomInset)
+            };
             var ver = UiKit.Text(VersionLabel() + "  ·  ", u.Small, false, UiKit.Faint);
             ver.VerticalAlignment = VerticalAlignment.Center;
+            ver.TextWrapping = TextWrapping.NoWrap;
             foot.Children.Add(ver);
-            foot.Children.Add(UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5));
+            var logLink = UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5);
+            logLink.MinHeight = 0;
+            logLink.Padding = new Thickness(8, 2, 8, 2);
+            logLink.VerticalAlignment = VerticalAlignment.Center;
+            foot.Children.Add(logLink);
             col.Children.Add(foot);
 
             if (NeedsSqueeze(col)) { ShowHome(); return; }
@@ -1772,6 +1798,53 @@ public partial class MainWindow : Window
         _settings.Save();
     }
 
+    const string DefaultUserPanelUrl = "https://nvlshop.site/shop";
+    const string DefaultSupportEmail = "vira.apps.official@gmail.com";
+    string _userPanelUrl = DefaultUserPanelUrl;
+    string _supportEmail = DefaultSupportEmail;
+
+    static bool IsPanelUrl(string url) =>
+        url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && url.Length <= 300 && !url.Any(char.IsWhiteSpace);
+
+    static bool IsSupportEmail(string email) =>
+        System.Text.RegularExpressions.Regex.IsMatch(email, @"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$");
+
+    void RememberClientLinks(JsonElement root)
+    {
+        var url = JsonOpt.Str(root, "user_panel_url").Trim();
+        var mail = JsonOpt.Str(root, "support_email").Trim();
+        if (IsPanelUrl(url)) _userPanelUrl = url;
+        if (IsSupportEmail(mail)) _supportEmail = mail;
+    }
+
+    void RefreshClientLinks()
+    {
+        if (_preview || !_config.HasBackend) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var api = new ApiClient(_config.BackendUrl);
+                var json = await api.ConfigAsync().ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement.Clone();
+                Dispatcher.BeginInvoke(() => RememberClientLinks(root));
+            }
+            catch (Exception) { }
+        });
+    }
+
+    string UserPanelUrl() => string.IsNullOrWhiteSpace(_userPanelUrl) ? DefaultUserPanelUrl : _userPanelUrl;
+
+    string SupportMailUrl() => "mailto:" + (string.IsNullOrWhiteSpace(_supportEmail) ? DefaultSupportEmail : _supportEmail);
+
+    void OpenExternalUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { }
+    }
+
     void ShowAbout()
     {
         var col = SubPage("درباره و به‌روزرسانی", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
@@ -1807,12 +1880,19 @@ public partial class MainWindow : Window
         box.Children.Add(_aboutBar);
         col.Children.Add(UiKit.CardBox(box, 20, 18));
         col.Children.Add(UiKit.Gap(12));
+        var actions = new StackPanel();
+        actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl(SupportMailUrl())));
+        actions.Children.Add(UiKit.Gap(10));
+        actions.Children.Add(UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy));
+        col.Children.Add(UiKit.CardBox(actions, 20, 18));
+        col.Children.Add(UiKit.Gap(12));
         col.Children.Add(UiKit.CardBox(UiKit.Text(
             "موتور تونل OpenVPN ۲.۶ است، از همان خانوادهٔ ics-openvpn که برنامهٔ اندروید روی آن ساخته شده (پروانهٔ GPLv2).\n" +
             "تقسیم برنامه‌ها با WinDivert ۲.۲ (LGPL-3.0) و اجازهٔ مدیر انجام می‌شود.\n" +
             "فونت وزیرمتن (OFL). ناشر: ViraNet.",
             13, false, UiKit.Muted), 20, 18));
         SetScreen(UiKit.Scroller(col));
+        RefreshClientLinks();
     }
 
     void ConfirmLogout()
@@ -1892,8 +1972,11 @@ public partial class MainWindow : Window
         if (_aboutStatus != null) _aboutStatus.Text = "در حال بررسی نسخهٔ جدید…";
         try
         {
-            using var api = new ApiClient(_config.BackendUrl);
-            var json = await api.VersionAsync();
+            var json = await Task.Run(async () =>
+            {
+                using var api = new ApiClient(_config.BackendUrl);
+                return await api.VersionAsync(background: true).ConfigureAwait(false);
+            });
             _update = UpdateLogic.ParseNewer(json, AppVersion.Code);
             if (_update == null)
             {
