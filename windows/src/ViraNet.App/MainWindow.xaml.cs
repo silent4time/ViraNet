@@ -90,7 +90,6 @@ public partial class MainWindow : Window
             }
         }
         InitializeComponent();
-        if (!preview) WindowCorners.Attach(this);
         // Fixed size like a phone screen. On a short work area the window is shorter and the layout
         // picks tighter fonts and gaps (no Viewbox — scaling the tree made the text fuzzy).
         if (!preview)
@@ -129,7 +128,7 @@ public partial class MainWindow : Window
             ContentRendered += (_, _) =>
             {
                 StartupClock.Mark("first frame shown");
-                if (_mutexOwned) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => { Init(); Boot(); StartupClock.Mark("first page built"); StartupClock.Finish(); });
+                if (_mutexOwned) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => { Init(); Boot(); StartupClock.Mark("first page built"); StartupClock.Finish(); });
             };
         }
         Closing += OnClosing;
@@ -164,10 +163,8 @@ public partial class MainWindow : Window
             _pass = saved;
             _account = _settings.SessionAccount;
             ShowHome();
-            // Sync the subscription and look for updates only after the home page has been painted, and off the
-            // UI thread: creating the first HttpClient (proxy detection, TLS) can stall for many seconds on a
-            // fresh install, and doing it here kept the placeholder on screen until it finished.
-            AfterFirstPaint(() => { _ = RecheckAsync(); _ = CheckUpdateAsync(false); });
+            _ = RecheckAsync();
+            _ = CheckUpdateAsync(false);
             return;
         }
         if (!string.IsNullOrEmpty(_settings.SessionSecret) && saved == null)
@@ -176,22 +173,13 @@ public partial class MainWindow : Window
             ShowLogin(null);
     }
 
-    /// <summary>Runs [work] at background priority, i.e. after the page just built has been rendered.</summary>
-    void AfterFirstPaint(Action work) => Dispatcher.BeginInvoke(DispatcherPriority.Background, work);
-
     async Task RecheckAsync()
     {
         if (!_config.HasBackend || _user == null || _pass == null) return;
         try
         {
-            var user = LoginLogic.NormalizeUser(_user);
-            var pass = LoginLogic.NormalizePass(_pass);
-            // HttpClient creation and the request setup run on the thread pool, never on the UI thread.
-            var json = await Task.Run(async () =>
-            {
-                using var api = new ApiClient(_config.BackendUrl);
-                return await api.LoginAsync(user, pass, background: true).ConfigureAwait(false);
-            });
+            using var api = new ApiClient(_config.BackendUrl);
+            var json = await api.LoginAsync(LoginLogic.NormalizeUser(_user), LoginLogic.NormalizePass(_pass));
             _account = json;
             _rejected = null;
             _settings.SessionAccount = json;
@@ -258,18 +246,10 @@ public partial class MainWindow : Window
     /// <summary>Client area in DIPs, used to pick compact vs comfortable metrics.</summary>
     double PaneHeight()
     {
-        // Pages sit above the copyright footer added by SetScreen, so the footer height is not page space.
-        // Counting it made the home page (which never scrolls) lay out too tall, and its last line
-        // "version / connection log" was cut off at the bottom on real screens.
-        if (_paneOverride is double forced) return Math.Max(300, forced - FooterHeight);
-        if (IsLoaded && Root.ActualHeight > 1) return Math.Max(300, Root.ActualHeight - FooterHeight);
-        return Math.Max(400, Height - Chrome - FooterHeight);
+        if (_paneOverride is double forced) return forced;
+        if (IsLoaded && Root.ActualHeight > 1) return Root.ActualHeight;
+        return Math.Max(400, Height - Chrome);
     }
-
-    double FooterHeight => _footer is { ActualHeight: > 1 } f ? f.ActualHeight : FooterEstimate;
-
-    /// <summary>Copyright line 11.5 pt (~20 DIP) plus its margins 4 + 10.</summary>
-    const double FooterEstimate = 34;
 
     double PaneWidth() => !_preview && IsLoaded && Root.ActualWidth > 1 ? Root.ActualWidth : ContentWidth;
 
@@ -307,31 +287,6 @@ public partial class MainWindow : Window
         };
     }
 
-    /// <summary>Footer shown under every page: copyright line in Vazirmatn.</summary>
-    internal const string CopyrightText = "© ویرانت — طراحی و توسعه توسط ویرانت";
-
-    TextBlock? _footer;
-
-    TextBlock CopyrightFooter()
-    {
-        var t = UiKit.Text(CopyrightText, 11.5, false, UiKit.Faint);
-        if (UiKit.Font != null) t.FontFamily = UiKit.Font;
-        t.TextAlignment = TextAlignment.Center;
-        t.HorizontalAlignment = HorizontalAlignment.Center;
-        t.Margin = new Thickness(12, 4, 12, 10);
-        _footer = t;
-        return t;
-    }
-
-    /// <summary>True while [page] is the page on screen (pages sit inside the footer shell added by SetScreen).</summary>
-    bool OnScreen(UIElement page)
-    {
-        if (Root.Children.Contains(page)) return true;
-        foreach (var child in Root.Children)
-            if (child is Panel panel && panel.Children.Contains(page)) return true;
-        return false;
-    }
-
     void SetScreen(UIElement content)
     {
         _refit = null;
@@ -341,12 +296,7 @@ public partial class MainWindow : Window
             fe.SnapsToDevicePixels = true;
         }
         Root.Children.Clear();
-        var shell = new DockPanel { LastChildFill = true, Background = UiKit.Paper };
-        var foot = CopyrightFooter();
-        DockPanel.SetDock(foot, Dock.Bottom);
-        shell.Children.Add(foot);
-        shell.Children.Add(content);
-        Root.Children.Add(shell);
+        Root.Children.Add(content);
     }
 
     /// <summary>Header bar of the inner pages (about, tunnel apps): back arrow and title.</summary>
@@ -368,7 +318,7 @@ public partial class MainWindow : Window
         return col;
     }
 
-    string VersionLabel() => "نسخه " + Fmt.Fa(AppVersion.Name);
+    string VersionLabel() => "نسخهٔ " + Fmt.Fa(AppVersion.Name);
 
     // ---------------------------------------------------------------- Purchase and renewal (same flow as Android)
 
@@ -505,7 +455,7 @@ public partial class MainWindow : Window
             catch (ApiException ex) { error = ex.Message; notConfigured = ex.Code == ApiException.NotConfigured; }
             catch (Exception) { error = ApiException.MsgUnreachable; }
         }
-        if (!OnScreen(page)) return;
+        if (!Root.Children.Contains(page)) return;
         col.Children.Remove(wait);
         if (cfg == null)
         {
@@ -522,9 +472,7 @@ public partial class MainWindow : Window
         try
         {
             using var doc = JsonDocument.Parse(cfg);
-            var root = doc.RootElement.Clone();
-            RememberClientLinks(root);
-            BuyForm(col, kind, root);
+            BuyForm(col, kind, doc.RootElement.Clone());
         }
         catch (JsonException)
         {
@@ -559,75 +507,11 @@ public partial class MainWindow : Window
             plansCol.Children.Add(none);
         }
         var plan = Choices<int>(plansCol, items, items.Count == 1 ? items[0].Item1 : null);
-        string appliedCoupon = "";
-        long couponFinal = 0;
-        if (items.Count > 0)
+        if (cardOn && items.Count > 0)
         {
-            var (cBox, cInput) = SimpleField("کد تخفیف (اختیاری)");
-            var cMsg = UiKit.Text("", 13.5, false, UiKit.Muted);
-            cMsg.Visibility = Visibility.Collapsed;
-            Button cBtn = null!;
-            cBtn = UiKit.Primary("اعمال", async () =>
-            {
-                var code = cInput.Text.Trim();
-                if (code.Length == 0 || plan() is not int pid) { appliedCoupon = ""; couponFinal = 0; cMsg.Visibility = Visibility.Collapsed; return; }
-                var basePrice = prices.TryGetValue(pid, out var bp) ? bp : 0L;
-                cBtn.IsEnabled = false;
-                try
-                {
-                    var reply = await Task.Run(async () =>
-                    {
-                        using var api = new ApiClient(_config.BackendUrl);
-                        return await api.PreviewCouponAsync(code, pid, kind, basePrice);
-                    });
-                    using var doc = JsonDocument.Parse(reply);
-                    var r = doc.RootElement;
-                    if (r.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True)
-                    {
-                        appliedCoupon = JsonOpt.Str(r, "code");
-                        var disc = JsonOpt.Long(r, "discount_toman");
-                        couponFinal = JsonOpt.Long(r, "final_toman");
-                        cMsg.Text = "مبلغ پایه: " + Fmt.Money(basePrice) + " تومان · تخفیف: " + Fmt.Money(disc) + " تومان · مبلغ نهایی: " + Fmt.Money(couponFinal) + " تومان";
-                        cMsg.Foreground = UiKit.Teal;
-                        cMsg.Visibility = Visibility.Visible;
-                    }
-                    else
-                    {
-                        appliedCoupon = ""; couponFinal = 0;
-                        cMsg.Text = JsonOpt.Str(r, "error");
-                        if (cMsg.Text.Length == 0) cMsg.Text = "کد تخفیف معتبر نیست.";
-                        cMsg.Foreground = UiKit.Danger;
-                        cMsg.Visibility = Visibility.Visible;
-                    }
-                }
-                catch
-                {
-                    appliedCoupon = ""; couponFinal = 0;
-                    cMsg.Text = "بررسی کد تخفیف ناموفق بود.";
-                    cMsg.Foreground = UiKit.Danger;
-                    cMsg.Visibility = Visibility.Visible;
-                }
-                finally { cBtn.IsEnabled = true; }
-            });
-            // Label on its own line; the field and a real themed «اعمال» button side by side, same height.
-            var cField = (Border)cBox.Children[cBox.Children.Count - 1];
-            cBox.Children.Remove(cField);
-            var cRow = new Grid();
-            cRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            cRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            cField.MinHeight = 52;
-            cRow.Children.Add(cField);
-            cBtn.MinWidth = 92;
-            cBtn.MinHeight = 52;
-            cBtn.Margin = new Thickness(8, 0, 0, 0);
-            cBtn.VerticalAlignment = VerticalAlignment.Stretch;
-            System.Windows.Automation.AutomationProperties.SetName(cBtn, "اعمال کد تخفیف");
-            Grid.SetColumn(cBtn, 1);
-            cRow.Children.Add(cBtn);
-            cBox.Children.Add(cRow);
-            plansCol.Children.Add(UiKit.Gap(10));
-            plansCol.Children.Add(cBox);
-            plansCol.Children.Add(cMsg);
+            var note = UiKit.Text("مبلغ کارت‌به‌کارت چند تومان با این قیمت فرق دارد. بعد از ثبت، فقط همان عدد را واریز کنید.", 13.5, false, UiKit.Muted);
+            note.Margin = new Thickness(0, 10, 0, 0);
+            plansCol.Children.Add(note);
         }
         c.Children.Add(UiKit.CardBox(plansCol, 20, 16));
         c.Children.Add(UiKit.Gap(12));
@@ -703,7 +587,7 @@ public partial class MainWindow : Window
                 reply = await Task.Run(async () =>
                 {
                     using var api = new ApiClient(_config.BackendUrl);
-                    return await api.OrderAsync(kind, planId, tr, l4, u, pw, how, couponFinal > 0 ? couponFinal : amount, appliedCoupon);
+                    return await api.OrderAsync(kind, planId, tr, l4, u, pw, how, amount);
                 });
             }
             catch (ApiException ex) { problem = ex.Message; }
@@ -767,7 +651,7 @@ public partial class MainWindow : Window
 
         async void Poll()
         {
-            if (!OnScreen(page)) return;
+            if (!Root.Children.Contains(page)) return;
             string? reply = null, problem = null;
             if (_preview) reply = PreviewOrder;
             else
@@ -783,7 +667,7 @@ public partial class MainWindow : Window
                 catch (ApiException ex) { problem = ex.Message; }
                 catch (Exception) { problem = ApiException.MsgUnreachable; }
             }
-            if (!OnScreen(page)) return;
+            if (!Root.Children.Contains(page)) return;
             JsonElement o = default;
             if (reply != null)
             {
@@ -831,26 +715,15 @@ public partial class MainWindow : Window
                     break;
                 default:
                     var payable = JsonOpt.Long(o, "amount");
-                    var rial = JsonOpt.Long(o, "rial");
-                    if (rial <= 0 && payable > 0) rial = payable * 10;
-                    var isUnique = (o.TryGetProperty("unique_amount", out var ua) && ua.ValueKind == JsonValueKind.True)
-                        || (rial > 0 && payable > 0 && rial != payable * 10);
                     var how = JsonOpt.Str(o, "method");
-                    if (rial > 0 && (how.Length == 0 || how == "card"))
-                    {
-                        info.Text = "مبلغ قابل واریز: " + Fmt.Money(rial) + " ریال";
-                        if (isUnique) info.Text += "\nلطفاً مبلغ را دقیق واریز نمایید";
-                    }
-                    else
-                    {
-                        info.Text = "در انتظار تأیید پرداخت.";
-                    }
-                    var copyVal = rial > 0 ? rial : payable;
-                    if (copyVal > 0 && copyAmount == null)
+                    info.Text = payable > 0 && (how.Length == 0 || how == "card")
+                        ? "دقیقاً " + Fmt.Money(payable) + " تومان واریز کنید.\nرقم رند را واریز نکنید. بعد از رسیدن پیامک، نتیجه همین‌جا می‌آید."
+                        : "بعد از تأیید پرداخت، نتیجه همین‌جا نشان داده می‌شود.";
+                    if (payable > 0 && copyAmount == null)
                     {
                         actions.Children.Add(UiKit.Gap(10));
                         Button b = null!;
-                        b = UiKit.Secondary("کپی مبلغ", () => CopyWithFeedback(b, copyVal.ToString(System.Globalization.CultureInfo.InvariantCulture), "مبلغ کپی شد"));
+                        b = UiKit.Secondary("کپی مبلغ", () => CopyWithFeedback(b, payable.ToString(System.Globalization.CultureInfo.InvariantCulture), "مبلغ کپی شد"));
                         copyAmount = b;
                         actions.Children.Add(b);
                     }
@@ -902,7 +775,7 @@ public partial class MainWindow : Window
         _settings.SessionGroup = GroupOf(_account);
         _settings.Save();
         ShowHome();
-        AfterFirstPaint(() => _ = CheckUpdateAsync(false));
+        _ = CheckUpdateAsync(false);
     }
 
     const string PreviewShopConfig = """{"plans":[{"id":11,"title":"یکماهه نامحدود، تک کاربره","price_toman":500000,"renew_toman":400000,"kind":"both","product_id":"11"},{"id":12,"title":"سه ماهه نامحدود، تک کاربره","price_toman":1350000,"kind":"new","product_id":"12"}],"methods":{"card":true,"bale":false,"bank":false},"cards":[{"number":"6037000000000000","holder":"نمونه","bank":"نمونه"}],"support_text":"پشتیبانی روزانه از ساعت ۸ تا ۲۰"}""";
@@ -1483,17 +1356,11 @@ public partial class MainWindow : Window
             col.Children.Add(UiKit.CardBox(accBox, u.CardRadius, u.CardPad));
 
             // Version and the connection log on one line: the home screen never scrolls.
-            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, Math.Max(4, u.Gap - 2), 0, 2) };
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, u.Gap, 0, 0) };
             var ver = UiKit.Text(VersionLabel() + "  ·  ", u.Small, false, UiKit.Faint);
             ver.VerticalAlignment = VerticalAlignment.Center;
             foot.Children.Add(ver);
-            var logLink = UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5);
-            // The shared link style is 40 DIP tall (touch target); in this one-line footer that extra height
-            // pushed the line into the copyright footer. Keep it to the text height plus a little padding.
-            logLink.MinHeight = 0;
-            logLink.Padding = new Thickness(8, 2, 8, 2);
-            logLink.VerticalAlignment = VerticalAlignment.Center;
-            foot.Children.Add(logLink);
+            foot.Children.Add(UiKit.Link("گزارش اتصال", ShowLog, UiKit.Muted, 12.5));
             col.Children.Add(foot);
 
             if (NeedsSqueeze(col)) { ShowHome(); return; }
@@ -1905,56 +1772,9 @@ public partial class MainWindow : Window
         _settings.Save();
     }
 
-    const string DefaultUserPanelUrl = "https://nvlshop.site/shop";
-    const string DefaultSupportEmail = "vira.apps.official@gmail.com";
-    string _userPanelUrl = DefaultUserPanelUrl;
-    string _supportEmail = DefaultSupportEmail;
-
-    void OpenExternalUrl(string url)
-    {
-        if (string.IsNullOrWhiteSpace(url)) return;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch { }
-    }
-
-    static bool IsPanelUrl(string url) =>
-        url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && url.Length <= 300 && !url.Any(char.IsWhiteSpace);
-
-    static bool IsSupportEmail(string email) =>
-        System.Text.RegularExpressions.Regex.IsMatch(email, @"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$");
-
-    void RememberClientLinks(JsonElement root)
-    {
-        var url = JsonOpt.Str(root, "user_panel_url").Trim();
-        var mail = JsonOpt.Str(root, "support_email").Trim();
-        if (IsPanelUrl(url)) _userPanelUrl = url;
-        if (IsSupportEmail(mail)) _supportEmail = mail;
-    }
-
-    void RefreshClientLinks()
-    {
-        if (_preview || !_config.HasBackend) return;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                using var api = new ApiClient(_config.BackendUrl);
-                var json = await api.ConfigAsync();
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement.Clone();
-                Dispatcher.BeginInvoke(() => RememberClientLinks(root));
-            }
-            catch (Exception) { }
-        });
-    }
-
-    string UserPanelUrl() => string.IsNullOrWhiteSpace(_userPanelUrl) ? DefaultUserPanelUrl : _userPanelUrl;
-
-    string SupportMailUrl() => "mailto:" + (string.IsNullOrWhiteSpace(_supportEmail) ? DefaultSupportEmail : _supportEmail);
-
     void ShowAbout()
     {
-        var col = SubPage("درباره", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
+        var col = SubPage("درباره و به‌روزرسانی", () => { if (_user != null) ShowHome(); else ShowLogin(null); });
         var head = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
         var mark = UiKit.Mark(64);
         mark.HorizontalAlignment = HorizontalAlignment.Center;
@@ -1963,57 +1783,36 @@ public partial class MainWindow : Window
         var brand = UiKit.Text("viranet", 22, true, UiKit.Navy);
         brand.TextAlignment = TextAlignment.Center;
         head.Children.Add(brand);
-        var ver = UiKit.Text(VersionLabel(), 14, false, UiKit.Muted);
+        var ver = UiKit.Text(VersionLabel() + " · کد " + Fmt.Fa(AppVersion.Code) + " · ویندوز", 14, false, UiKit.Muted);
         ver.TextAlignment = TextAlignment.Center;
         head.Children.Add(ver);
         _aboutButton = null;
-        _aboutStatus = UiKit.Text("", 13.5, false, UiKit.Muted);
-        _aboutStatus.TextAlignment = TextAlignment.Center;
-        _aboutStatus.Visibility = Visibility.Collapsed;
-        _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
-        head.Children.Add(_aboutStatus);
-        head.Children.Add(_aboutBar);
+        if (_config.HasBackend)
+        {
+            head.Children.Add(UiKit.Gap(12));
+            _aboutButton = UiKit.Primary(_installReady ? "نصب" : "بررسی به‌روزرسانی", () =>
+            {
+                if (_installReady) InstallUpdate();
+                else _ = CheckUpdateAsync(true);
+            });
+            head.Children.Add(_aboutButton);
+        }
         col.Children.Add(UiKit.CardBox(head, 20, 20));
         col.Children.Add(UiKit.Gap(12));
-
-        var actions = new StackPanel();
-        actions.Children.Add(UiKit.Primary("پشتیبانی", () => OpenExternalUrl(SupportMailUrl())));
-        actions.Children.Add(UiKit.Gap(10));
-        var panelBtn = UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy);
-        actions.Children.Add(panelBtn);
-        col.Children.Add(UiKit.CardBox(actions, 20, 18));
-        SetScreen(UiKit.Scroller(col));
-        RefreshClientLinks();
-    }
-
-    void ShowUpdateDialog()
-    {
-        if (_update == null) return;
-        var overlay = new Grid { Background = UiKit.Alpha(110, UiKit.NavyDeep.Color) };
+        _aboutStatus = UiKit.Text(_config.HasBackend ? "برای دیدن نسخهٔ جدید، بررسی را بزنید." :
+            "بررسی خودکار نسخهٔ جدید در این نسخه فعال نیست. نسخه‌های تازه را از پشتیبانی viranet دریافت کنید.", 14.5);
+        _aboutBar = new ProgressBar { Height = 8, Maximum = 1000, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
         var box = new StackPanel();
-        var title = UiKit.Text("نسخه جدید ویرانت آماده است!", 17, true, UiKit.Ink);
-        title.TextAlignment = TextAlignment.Center;
-        box.Children.Add(title);
-        box.Children.Add(UiKit.Gap(16));
-        var updateBtn = UiKit.Primary("به‌روزرسانی", () =>
-        {
-            Root.Children.Remove(overlay);
-            ShowAbout();
-            if (_aboutStatus != null) { _aboutStatus.Visibility = Visibility.Visible; _aboutStatus.Text = "در حال دریافت نسخه جدید…"; }
-            _ = DownloadUpdateAsync();
-        });
-        box.Children.Add(updateBtn);
-        box.Children.Add(UiKit.Gap(8));
-        var laterBtn = UiKit.Secondary("بعداً", () => Root.Children.Remove(overlay), UiKit.Navy);
-        laterBtn.IsCancel = true;
-        box.Children.Add(laterBtn);
-        var card = UiKit.CardBox(box, 22, 20);
-        card.Margin = new Thickness(26);
-        card.VerticalAlignment = VerticalAlignment.Center;
-        overlay.Children.Add(card);
-        overlay.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource == overlay) Root.Children.Remove(overlay); };
-        Root.Children.Add(overlay);
-        updateBtn.Focus();
+        box.Children.Add(_aboutStatus);
+        box.Children.Add(_aboutBar);
+        col.Children.Add(UiKit.CardBox(box, 20, 18));
+        col.Children.Add(UiKit.Gap(12));
+        col.Children.Add(UiKit.CardBox(UiKit.Text(
+            "موتور تونل OpenVPN ۲.۶ است، از همان خانوادهٔ ics-openvpn که برنامهٔ اندروید روی آن ساخته شده (پروانهٔ GPLv2).\n" +
+            "تقسیم برنامه‌ها با WinDivert ۲.۲ (LGPL-3.0) و اجازهٔ مدیر انجام می‌شود.\n" +
+            "فونت وزیرمتن (OFL). ناشر: ViraNet.",
+            13, false, UiKit.Muted), 20, 18));
+        SetScreen(UiKit.Scroller(col));
     }
 
     void ConfirmLogout()
@@ -2093,11 +1892,8 @@ public partial class MainWindow : Window
         if (_aboutStatus != null) _aboutStatus.Text = "در حال بررسی نسخهٔ جدید…";
         try
         {
-            var json = await Task.Run(async () =>
-            {
-                using var api = new ApiClient(_config.BackendUrl);
-                return await api.VersionAsync(background: true).ConfigureAwait(false);
-            });
+            using var api = new ApiClient(_config.BackendUrl);
+            var json = await api.VersionAsync();
             _update = UpdateLogic.ParseNewer(json, AppVersion.Code);
             if (_update == null)
             {
@@ -2114,13 +1910,9 @@ public partial class MainWindow : Window
             _settings.UpdateSnoozeCode = _update.Code;
             _settings.UpdateSnoozeUntil = now + UpdateLogic.SnoozeMs;
             _settings.Save();
-            _tray.Balloon("نسخه جدید ویرانت آماده است!", "نسخه " + Fmt.Fa(_update.Name));
-            if (!force)
-            {
-                Dispatcher.Invoke(ShowUpdateDialog);
-                return;
-            }
-            if (_aboutStatus != null) { _aboutStatus.Visibility = Visibility.Visible; _aboutStatus.Text = "در حال دریافت نسخه جدید…"; }
+            _tray.Balloon("نسخه جدید " + _update.Name, "برای به‌روزرسانی برنامه را باز کنید.");
+            if (_aboutStatus != null && !string.IsNullOrWhiteSpace(_update.Notes))
+                _aboutStatus.Text = _update.Notes;
             await DownloadUpdateAsync();
         }
         catch (Exception ex)
@@ -2686,8 +2478,6 @@ public partial class MainWindow : Window
         ShowHome();
         ConfirmLogout();
         Snap(Path.Combine(folder, "7-logout.png"));
-        ShowBuy(Shop.New);
-        Snap(Path.Combine(folder, "8-buy.png"));
         ShowBuy(Shop.Renew);
         Snap(Path.Combine(folder, "8-renew.png"));
         ShowOrder();
