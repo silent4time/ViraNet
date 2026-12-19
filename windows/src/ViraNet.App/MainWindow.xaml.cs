@@ -57,8 +57,10 @@ public partial class MainWindow : Window
     string _aboutPhase = "";
     UpdateInfo? _update;
     TextBlock? _downValue, _upValue, _downUnit, _upUnit, _downTotal, _upTotal, _tunnelBlock, _statusLine, _exitBlock, _aboutStatus, _aboutNotesBody;
-    Border? _aboutTrack, _aboutFill;
+    Border? _aboutTrack;
+    ColumnDefinition? _aboutDoneCol, _aboutRestCol;
     double _aboutFraction = -1;
+    DispatcherTimer? _aboutPulse;
     Button? _aboutButton;
     FrameworkElement? _aboutNotesWrap;
     ComboBox? _serverMenu;
@@ -1865,27 +1867,28 @@ public partial class MainWindow : Window
         col.Children.Add(UiKit.Gap(12));
         _aboutButton = null;
         _aboutStatus = UiKit.Text("", 14.5);
+        StopAboutPulse();
         _aboutFraction = -1;
-        _aboutFill = new Border
-        {
-            Height = 8,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Background = UiKit.Teal,
-            CornerRadius = new CornerRadius(4),
-            Width = 0
-        };
+        _aboutDoneCol = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
+        _aboutRestCol = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
+        var meter = new Grid { FlowDirection = FlowDirection.LeftToRight, SnapsToDevicePixels = true };
+        meter.ColumnDefinitions.Add(_aboutDoneCol);
+        meter.ColumnDefinitions.Add(_aboutRestCol);
+        var fill = new Border { Background = UiKit.Teal };
+        Grid.SetColumn(fill, 0);
+        meter.Children.Add(fill);
         _aboutTrack = new Border
         {
             Height = 8,
             Margin = new Thickness(0, 12, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = UiKit.Line,
             CornerRadius = new CornerRadius(4),
             Visibility = Visibility.Collapsed,
             ClipToBounds = true,
-            FlowDirection = FlowDirection.LeftToRight,
-            Child = _aboutFill
+            SnapsToDevicePixels = true,
+            Child = meter
         };
-        _aboutTrack.SizeChanged += (_, _) => ApplyAboutFraction();
         var box = new StackPanel();
         box.Children.Add(_aboutStatus);
         box.Children.Add(_aboutTrack);
@@ -1911,7 +1914,16 @@ public partial class MainWindow : Window
         actions.Children.Add(UiKit.Gap(10));
         actions.Children.Add(UiKit.Secondary("صفحه کاربری", () => OpenExternalUrl(UserPanelUrl()), UiKit.Navy));
         col.Children.Add(UiKit.CardBox(actions, 20, 18));
-        SetScreen(UiKit.Scroller(col));
+        var scroller = UiKit.Scroller(col);
+        if (scroller.Content is UIElement page)
+        {
+            scroller.Content = null;
+            var wrap = new Grid();
+            wrap.SetBinding(FrameworkElement.WidthProperty, new System.Windows.Data.Binding(nameof(ScrollViewer.ViewportWidth)) { Source = scroller });
+            wrap.Children.Add(page);
+            scroller.Content = wrap;
+        }
+        SetScreen(scroller);
         PaintAboutUpdate();
         RefreshClientLinks();
         LoadAboutNotes();
@@ -2151,24 +2163,32 @@ public partial class MainWindow : Window
         }
     }
 
+    void StopAboutPulse()
+    {
+        _aboutPulse?.Stop();
+        _aboutPulse = null;
+    }
+
     void ApplyAboutFraction()
     {
-        if (_aboutTrack == null || _aboutFill == null) return;
+        if (_aboutTrack == null || _aboutDoneCol == null || _aboutRestCol == null) return;
         if (_aboutFraction < 0)
         {
             _aboutTrack.Visibility = Visibility.Collapsed;
             return;
         }
         _aboutTrack.Visibility = Visibility.Visible;
-        var width = _aboutTrack.ActualWidth;
-        if (double.IsNaN(width) || width < 1) return;
-        _aboutFill.Width = Math.Max(0, width * Math.Clamp(_aboutFraction, 0, 1));
+        var done = Math.Clamp(_aboutFraction, 0, 1);
+        _aboutDoneCol.Width = new GridLength(Math.Max(done, 0.0001), GridUnitType.Star);
+        _aboutRestCol.Width = new GridLength(Math.Max(1 - done, 0.0001), GridUnitType.Star);
     }
 
     void HideAboutProgress()
     {
+        StopAboutPulse();
         _aboutFraction = -1;
-        if (_aboutFill != null) _aboutFill.Width = 0;
+        if (_aboutDoneCol != null) _aboutDoneCol.Width = new GridLength(0, GridUnitType.Star);
+        if (_aboutRestCol != null) _aboutRestCol.Width = new GridLength(1, GridUnitType.Star);
         if (_aboutTrack != null) _aboutTrack.Visibility = Visibility.Collapsed;
     }
 
@@ -2176,15 +2196,34 @@ public partial class MainWindow : Window
     {
         if (_aboutTrack == null) return;
         if (total > 0)
+        {
+            StopAboutPulse();
             _aboutFraction = Math.Clamp(done / (double)total, 0, 1);
-        else
-            _aboutFraction = Math.Clamp(done / (double)(80L * 1024 * 1024), 0.04, 0.92);
+            ApplyAboutFraction();
+            if (_aboutStatus == null) return;
+            _aboutStatus.Foreground = UiKit.Ink;
+            _aboutStatus.Text = "در حال دریافت… " + Fmt.Fa((int)Math.Round(_aboutFraction * 100)) + "٪";
+            return;
+        }
+        if (_aboutPulse == null)
+        {
+            var step = 1;
+            _aboutFraction = 0.08;
+            _aboutPulse = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            _aboutPulse.Tick += (_, _) =>
+            {
+                if (_aboutTrack == null) { StopAboutPulse(); return; }
+                _aboutFraction += 0.02 * step;
+                if (_aboutFraction >= 0.92) step = -1;
+                if (_aboutFraction <= 0.08) step = 1;
+                ApplyAboutFraction();
+            };
+            _aboutPulse.Start();
+        }
         ApplyAboutFraction();
         if (_aboutStatus == null) return;
         _aboutStatus.Foreground = UiKit.Ink;
-        _aboutStatus.Text = total > 0
-            ? "در حال دریافت… " + Fmt.Fa((int)Math.Round(_aboutFraction * 100)) + "٪"
-            : "در حال دریافت… " + Fmt.Total(Math.Max(0, done));
+        _aboutStatus.Text = done > 0 ? "در حال دریافت… " + Fmt.Total(done) : "در حال دریافت…";
     }
 
     async Task DownloadUpdateAsync()
@@ -2194,7 +2233,6 @@ public partial class MainWindow : Window
         _aboutPhase = "download";
         if (_aboutButton != null) { _aboutButton.IsEnabled = false; _aboutButton.Content = "در حال دریافت…"; }
         ShowDownloadProgress(0, -1);
-        if (_aboutStatus != null) { _aboutStatus.Foreground = UiKit.Ink; _aboutStatus.Text = "در حال دریافت…"; }
         var dest = UpdateFilePath();
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         var handler = new HttpClientHandler { AllowAutoRedirect = false };

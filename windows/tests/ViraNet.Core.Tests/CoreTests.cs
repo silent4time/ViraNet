@@ -457,13 +457,13 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":1008,"version_name":"1.0.8","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        var json = """{"version_code":1009,"version_name":"1.0.9","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(1008, info!.Code);
+        Assert.Equal(1009, info!.Code);
         Assert.Equal("تازه", UpdateLogic.ReleaseNotes(json));
         Assert.Equal("", UpdateLogic.ReleaseNotes(json.Replace("تازه", "   ")));
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1008", "1007"), AppVersion.Code));
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1009", "1008"), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
@@ -767,9 +767,9 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // 1.0.7 (code 1007), the same version as the Android build.
-        Assert.Equal(1007, AppVersion.Code);
-        Assert.Equal("1.0.7", AppVersion.Name);
+        // Windows client 1.0.8 (code 1008).
+        Assert.Equal(1008, AppVersion.Code);
+        Assert.Equal("1.0.8", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
