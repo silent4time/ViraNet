@@ -349,21 +349,6 @@ jobs:
           "Setup: viranet-$ver-windows.exe, $((Get-Item $setup).Length) bytes, sha256 $h" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           if (Test-Path windows/artifacts/screens) { Copy-Item windows/artifacts/screens/*.png windows/artifacts/out/ }
 
-      # Review pack: the real WPF screenshots of feat/v1.0.0 are attached to the v1.0.0 pre-release,
-      # because the Actions artifact storage quota is full. Removed again after the review.
-      - name: Attach UI screenshots to the v1.0.0 pre-release (feat/v1.0.0 review only)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/v1.0.0' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if (Test-Path windows/artifacts/screens) {
-            $zip = "windows-preview-screens.zip"
-            Compress-Archive -Path windows/artifacts/screens/* -DestinationPath $zip -Force
-            gh release upload v1.0.0 $zip --clobber --repo "${{ github.repository }}"
-          }
-
       - name: Upload the setup
         id: upload
         continue-on-error: true
