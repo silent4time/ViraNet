@@ -137,6 +137,30 @@ def announce_paid(o):
     db.q("UPDATE orders SET paid_notified=0 WHERE id=?", (o["id"],))
     return False
 
+def catch_up_paid(now=None):
+    """If the SMS already finished an order and the bot never said so, say it once.
+
+    History older than three hours is marked quietly on the first pass, so a restart
+    does not repeat every past renewal.
+    """
+    if not endpoints():
+        return
+    now = time.time() if now is None else now
+    if str(db.get("paid_notice_ready") or "") != "1":
+        db.q(
+            "UPDATE orders SET paid_notified=1 WHERE status='done' AND COALESCE(paid_notified,0)=0 "
+            "AND COALESCE(completed_at, updated, 0)<?",
+            (now - 3 * 3600,),
+        )
+        db.put("paid_notice_ready", "1")
+    rows = db.q(
+        "SELECT * FROM orders WHERE status='done' AND COALESCE(paid_notified,0)=0 "
+        "AND COALESCE(completed_at, updated, 0)>=? ORDER BY id DESC LIMIT 10",
+        (now - 3 * 3600,),
+    )
+    for o in rows:
+        announce_paid(o)
+
 def sweep_deadlines(now=None):
     """When the SMS window closes and the order is still open, ask the admin once."""
     now = time.time() if now is None else now
@@ -326,6 +350,7 @@ def loop():
         if now - last_orders > 30:
             try:
                 sweep_deadlines(now)
+                catch_up_paid(now)
             except Exception:
                 log.exception("order notices failed")
             last_orders = now

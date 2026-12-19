@@ -283,14 +283,28 @@ class PaymentNoticeTests(unittest.TestCase):
         self.assertIn("منتظر پیامک واریز هستیم.", notes[0]["text"])
         self.assertIsNone(notes[0]["markup"])
 
-    def test_sweep_does_not_replay_an_old_confirmation(self):
-        self.assertFalse(hasattr(bot, "deliver_paid_notices"))
-        made = orders.create("renew", 1, "sara", "", "2222", amount=90000)
+    def test_a_recent_missed_confirmation_is_sent_once_and_old_ones_stay_quiet(self):
+        db.put("paid_notice_ready", "")
+        db.q("UPDATE orders SET paid_notified=1 WHERE status='done'")
+        recent = orders.create("renew", 1, "sara", "", "2222", amount=90000)
+        old = orders.create("renew", 1, "old", "", "2222", amount=90000)
         db.q(
             "UPDATE orders SET status='done', paid_notified=0, completed_at=?, result=? WHERE id=?",
-            (time.time() - 3600, json.dumps({"expire_at_jalali": "1405/05/05"}), made["id"]),
+            (time.time() - 3600, json.dumps({"expire_at_jalali": "1405/05/05"}), recent["id"]),
         )
-        bot.sweep_deadlines()
+        db.q(
+            "UPDATE orders SET status='done', paid_notified=0, completed_at=? WHERE id=?",
+            (time.time() - 5 * 3600, old["id"]),
+        )
+        bot.catch_up_paid()
+        paid = self._paid()
+        self.assertEqual([item["chat"] for item in paid], ["111"])
+        self.assertIn("تمدید اکانت sara", paid[0]["text"])
+        self.assertNotIn("تمدید اکانت old", paid[0]["text"])
+        self.assertEqual(db.q("SELECT paid_notified FROM orders WHERE id=?", (recent["id"],), one=True)["paid_notified"], 1)
+        self.assertEqual(db.q("SELECT paid_notified FROM orders WHERE id=?", (old["id"],), one=True)["paid_notified"], 1)
+        self.sent.clear()
+        bot.catch_up_paid()
         self.assertEqual(self._paid(), [])
 
     def test_sms_window_asks_once_and_does_not_expire(self):

@@ -1,7 +1,8 @@
-import json, os, time, secrets
+import json, logging, os, time, secrets
 from . import db, gateway, mailer, mail_template, profiles, coupons, viracard
 
 MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
+log = logging.getLogger("orders")
 
 def enabled():
     """On when the admin switch is saved. If it was never saved, the server env still decides."""
@@ -170,7 +171,7 @@ def _set(oid, **kw):
         if fresh:
             bot.announce_paid(fresh)
     except Exception:
-        pass
+        log.exception("paid notice failed for %s", oid)
 
 def approve(oid):
     if not enabled():
