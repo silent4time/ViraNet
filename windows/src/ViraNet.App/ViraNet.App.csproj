@@ -11,10 +11,10 @@
     <AssemblyName>ViraNet</AssemblyName>
     <RootNamespace>ViraNet.Desktop</RootNamespace>
     <!-- VERSIONINFO of ViraNet.exe. Keep in step with ViraNet.Core/AppVersion.cs and windows/installer/viranet.iss. -->
-    <Version>1.0.13</Version>
-    <AssemblyVersion>1.0.13.0</AssemblyVersion>
-    <FileVersion>1.0.13.0</FileVersion>
-    <InformationalVersion>1.0.13</InformationalVersion>
+    <Version>1.0.14</Version>
+    <AssemblyVersion>1.0.14.0</AssemblyVersion>
+    <FileVersion>1.0.14.0</FileVersion>
+    <InformationalVersion>1.0.14</InformationalVersion>
     <Product>ViraNet</Product>
     <Company>ViraNet</Company>
     <Authors>ViraNet</Authors>

@@ -215,7 +215,11 @@ def register(app):
             if mode in ("unique", "fixed"):
                 db.put("viracard_unique_amount", "1" if mode == "unique" else "0")
                 db.put("viracard_unique_direction", "subtract")
-            return JSONResponse({"ok": True, "event": "ping", "features": ["inquiry"]})
+            applied = str(db.get("viracard_unique_amount") or "0")
+            return JSONResponse({
+                "ok": True, "event": "ping", "features": ["inquiry"],
+                "amount_mode": "unique" if applied == "1" else "fixed",
+            })
 
         if event != "payment":
             return JSONResponse({"ok": False, "error": "event"}, status_code=400)

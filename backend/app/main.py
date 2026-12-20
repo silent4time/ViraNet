@@ -2018,7 +2018,8 @@ def cards_page(req: Request):
                   token_set=bool(str(db.get("viracard_token") or "").strip()),
                   fresh_token=shown,
                   dest_json=dest_json, dest_svg=dest_svg,
-                  sms=_sms_panel(req))
+                  sms=_sms_panel(req),
+                  unique_on=str(db.get("viracard_unique_amount") or "").strip().lower() in ("1", "true", "yes", "on"))
 
 def _viracard_hook_url(req):
     base = str(db.get("backend_public_url") or "").strip().rstrip("/")
@@ -2133,6 +2134,15 @@ async def cards_sms(req: Request):
     if secret:
         db.put("sms_api_key", secret[:200])
     return redir("/admin/cards", "تنظیم پنل پیامکی ذخیره شد")
+
+@app.post("/admin/cards/unique")
+async def cards_unique(req: Request):
+    need(req)
+    form = await req.form()
+    on = form.get("unique_amount") == "1"
+    db.put("viracard_unique_amount", "1" if on else "0")
+    db.put("viracard_unique_direction", "subtract")
+    return redir("/admin/cards", "مبلغ یکتا روشن شد" if on else "مبلغ یکتا خاموش شد")
 
 @app.post("/admin/cards/add")
 async def cards_add(req: Request):
