@@ -2,6 +2,7 @@
 
 Implements the ViraPay 2.5.3+ contract:
 - POST /api/viracard/hook (ping returns {"ok": true, "event": "ping", "features": ["inquiry"]})
+  A signed ping with amount_mode "unique" or "fixed" sets viracard_unique_amount. Direction stays subtract.
 - POST /api/viracard/inquiry (strictly read-only, returns {"ok": true, "match": "yes"|"no"|"ambiguous"} or 503 busy)
 - Automatic settlement on matched bank deposit without requiring receipt upload.
 """
@@ -207,6 +208,13 @@ def register(app):
 
         event = data.get("event") or ""
         if event == "ping":
+            # ViraPay tells the shop whether invoices should use a unique tail.
+            # Only a signed ping may change the flag. Direction stays subtract
+            # so the customer never pays more than the product price.
+            mode = str(data.get("amount_mode") or "").strip().lower()
+            if mode in ("unique", "fixed"):
+                db.put("viracard_unique_amount", "1" if mode == "unique" else "0")
+                db.put("viracard_unique_direction", "subtract")
             return JSONResponse({"ok": True, "event": "ping", "features": ["inquiry"]})
 
         if event != "payment":

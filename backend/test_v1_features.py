@@ -75,6 +75,27 @@ class V1FeatureTests(unittest.TestCase):
         self.assertTrue(body["ok"])
         self.assertEqual(body["features"], ["inquiry"])
 
+    def test_virapay_ping_syncs_unique_amount_and_keeps_subtract(self):
+        raw = json.dumps({"event": "ping", "source": "virapay", "amount_mode": "unique"})
+        r = self.c.post("/api/viracard/hook", content=raw, headers=_sign(self.token, raw, "ping-unique"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(db.get("viracard_unique_amount"), "1")
+        self.assertEqual(db.get("viracard_unique_direction"), "subtract")
+        order = self.c.post("/api/orders", json={"kind": "new", "plan_id": 1, "client": "viranet-web"})
+        self.assertEqual(order.status_code, 200, order.text)
+        body = order.json()
+        self.assertTrue(body["unique_amount"])
+        self.assertLess(body["rial"], 150000 * 10)
+        self.assertGreater(body["rial"], 150000 * 10 - 1000)
+
+        raw_fixed = json.dumps({"event": "ping", "amount_mode": "fixed"})
+        r2 = self.c.post("/api/viracard/hook", content=raw_fixed, headers=_sign(self.token, raw_fixed, "ping-fixed"))
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(db.get("viracard_unique_amount"), "0")
+        order2 = self.c.post("/api/orders", json={"kind": "new", "plan_id": 1, "client": "viranet-web"})
+        self.assertEqual(order2.status_code, 200, order2.text)
+        self.assertEqual(order2.json()["rial"], 150000 * 10)
+
     def test_unique_direction_subtract_never_raises_price(self):
         db.put("viracard_unique_amount", "1")
         db.put("viracard_unique_direction", "subtract")
