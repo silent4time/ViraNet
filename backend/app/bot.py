@@ -311,6 +311,32 @@ def check_low_balance():
     except Exception as e:
         log.warning("low balance check failed: %s", e)
 
+_RECHARGE_MIN = 1_000  # تومان؛ افزایش کمتر از این را شارژ حساب نمی‌کنیم
+
+def check_recharge():
+    """اگر موجودی نسبت به دفعهٔ قبل بالا رفته باشد، مبلغ شارژ و موجودی جدید را می‌فرستد."""
+    try:
+        amount = wallet_toman()
+        if amount is None:
+            return
+        raw = db.get("bot_last_balance")
+        try:
+            previous = int(raw) if raw not in (None, "") else None
+        except (TypeError, ValueError):
+            previous = None
+        db.put("bot_last_balance", amount)
+        if previous is None:
+            return
+        added = amount - previous
+        if added < _RECHARGE_MIN:
+            return
+        send(f"✅ موجودی شارژ شد\n\nمبلغ شارژ: {fmt(added)} تومان\nموجودی جدید: {fmt(amount)} تومان")
+        if amount >= LOW_BALANCE_THRESHOLD:
+            global _last_low_alert
+            _last_low_alert = 0.0
+    except Exception as e:
+        log.warning("recharge check failed: %s", e)
+
 def _handle(ep, cb):
     data = cb.get("data", "")
     msg = cb.get("message") or {}
@@ -358,9 +384,10 @@ def loop():
         if not eps:
             time.sleep(10)
             continue
-        # چک موجودی هر ۱۰ دقیقه
+        # چک موجودی هر ۱۰ دقیقه: کمبود و شارژ
         if time.time() - last_balance_check > 600:
             check_low_balance()
+            check_recharge()
             last_balance_check = time.time()
         progressed = False
         for ep in eps:
