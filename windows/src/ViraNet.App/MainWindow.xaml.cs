@@ -959,6 +959,48 @@ public partial class MainWindow : Window
         if (!_preview) _settings.Save();
     }
 
+    static int? DaysUntilJalali(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var ascii = raw.Trim();
+        ascii = ascii.Replace('۰','0').Replace('۱','1').Replace('۲','2').Replace('۳','3').Replace('۴','4')
+            .Replace('۵','5').Replace('۶','6').Replace('۷','7').Replace('۸','8').Replace('۹','9');
+        var m = System.Text.RegularExpressions.Regex.Match(ascii, @"(\d{4})\D+(\d{1,2})\D+(\d{1,2})");
+        if (!m.Success) return null;
+        int y = int.Parse(m.Groups[1].Value), mo = int.Parse(m.Groups[2].Value), d = int.Parse(m.Groups[3].Value);
+        DateTime end;
+        if (y is >= 1300 and <= 1499)
+        {
+            int jy = y - 979, jm = mo - 1, jd = d - 1;
+            int jdn = 365 * jy + jy / 33 * 8 + ((jy % 33) + 3) / 4;
+            for (int i = 0; i < jm; i++) jdn += i < 6 ? 31 : 30;
+            jdn += jd;
+            int g = jdn + 79;
+            int gy = 1600 + 400 * (g / 146097); g %= 146097;
+            bool leap = true;
+            if (g >= 36525) { g--; gy += 100 * (g / 36524); g %= 36524; if (g >= 365) g++; else leap = false; }
+            gy += 4 * (g / 1461); g %= 1461;
+            if (g >= 366) { leap = false; g--; gy += g / 365; g %= 365; }
+            int gd = g + 1;
+            int[] md = { 0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+            int gm = 1;
+            while (gm <= 12 && gd > md[gm]) { gd -= md[gm]; gm++; }
+            end = new DateTime(gy, gm, gd);
+        }
+        else end = new DateTime(y, mo, d);
+        DateTime today;
+        try
+        {
+            var tz = TimeZoneInfo.FindSystemTimeZoneById("Iran Standard Time");
+            today = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, tz).Date;
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            today = DateTime.Now.Date;
+        }
+        return (end.Date - today).Days;
+    }
+
     static string OverlayExpire(string json, string exp)
     {
         try
@@ -967,7 +1009,9 @@ public partial class MainWindow : Window
             var got = node["expire_at_jalali"] is JsonValue v && v.TryGetValue<string>(out var s) ? (s ?? "").Trim() : "";
             if (got == exp) return json;
             node["expire_at_jalali"] = exp;
-            node.Remove("remaining_days");
+            var days = DaysUntilJalali(exp);
+            if (days is int n) node["remaining_days"] = n;
+            else node.Remove("remaining_days");
             return node.ToJsonString();
         }
         catch (JsonException) { return json; }

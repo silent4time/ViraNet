@@ -1639,12 +1639,51 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
      * The invoice may already know the new expiry before the login memory does.
      * Paint that date now and drop the old «روز مانده» so ۷۷ روز next to a new date cannot linger.
      */
+    private fun daysFromJalali(raw: String): Int? {
+        val ascii = raw.trim()
+            .map { ch -> "۰۱۲۳۴۵۶۷۸۹".indexOf(ch).let { if (it >= 0) '0' + it else ch } }
+            .joinToString("")
+            .map { ch -> "٠١٢٣٤٥٦٧٨٩".indexOf(ch).let { if (it >= 0) '0' + it else ch } }
+            .joinToString("")
+        val m = Regex("(\\d{4})\\D+(\\d{1,2})\\D+(\\d{1,2})").find(ascii) ?: return null
+        val y = m.groupValues[1].toInt(); val mo = m.groupValues[2].toInt(); val d = m.groupValues[3].toInt()
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Tehran"))
+        if (y in 1300..1499) {
+            var jy = y - 979; val jm = mo - 1; val jd = d - 1
+            var jdn = 365 * jy + jy / 33 * 8 + ((jy % 33) + 3) / 4
+            for (i in 0 until jm) jdn += if (i < 6) 31 else 30
+            jdn += jd
+            var g = jdn + 79
+            var gy = 1600 + 400 * (g / 146097); g %= 146097
+            var leap = true
+            if (g >= 36525) { g--; gy += 100 * (g / 36524); g %= 36524; if (g >= 365) g++ else leap = false }
+            gy += 4 * (g / 1461); g %= 1461
+            if (g >= 366) { leap = false; g--; gy += g / 365; g %= 365 }
+            var gd = g + 1
+            val md = intArrayOf(0, 31, if (leap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+            var gm = 1
+            while (gm <= 12 && gd > md[gm]) { gd -= md[gm]; gm++ }
+            cal.set(gy, gm - 1, gd, 0, 0, 0)
+        } else cal.set(y, mo - 1, d, 0, 0, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val end = cal.timeInMillis
+        val now = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Tehran"))
+        now.set(java.util.Calendar.HOUR_OF_DAY, 0); now.set(java.util.Calendar.MINUTE, 0)
+        now.set(java.util.Calendar.SECOND, 0); now.set(java.util.Calendar.MILLISECOND, 0)
+        return ((end - now.timeInMillis) / 86400000L).toInt()
+    }
+
+    private fun paintExpire(acc: JSONObject, exp: String) {
+        acc.put("expire_at_jalali", exp)
+        val days = daysFromJalali(exp)
+        if (days == null) acc.remove("remaining_days") else acc.put("remaining_days", days)
+    }
+
     private fun patchRenewed(o: JSONObject) {
         val exp = o.optString("expire_at_jalali").trim()
         if (exp.isEmpty() || !prefs.contains("cache")) return
         val acc = cached()
-        acc.put("expire_at_jalali", exp)
-        acc.remove("remaining_days")
+        paintExpire(acc, exp)
         val raw = acc.toString()
         prefs.edit().putString("cache", raw).putString("last_account", raw).apply()
         account = acc
@@ -1665,8 +1704,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 if (r != null) {
                     val exp = o.optString("expire_at_jalali").trim()
                     if (exp.isNotEmpty() && r.optString("expire_at_jalali").trim() != exp) {
-                        r.put("expire_at_jalali", exp)
-                        r.remove("remaining_days")
+                        paintExpire(r, exp)
                     }
                     Servers.accountGroup(r)?.let { g -> if (g != c.group) remember(c.user, c.pass, r) }
                     val raw = r.toString()

@@ -1989,14 +1989,46 @@ async def api_offer_delete(req: Request):
         return _api_fail(err, 502)
     return {"ok": True}
 
-_USER_FIELDS = ("service_id", "username", "product", "status", "expired", "expire_at", "created_at", "email")
+_USER_FIELDS = ("service_id", "username", "product", "status", "expired", "expire_at",
+               "remaining_days", "created_at", "email")
+
+def _remaining_from_expire(expire_at, remaining_days=None):
+    """Prefer panel remaining_days; otherwise count whole days until expire_at."""
+    if remaining_days is not None and remaining_days != "":
+        try:
+            return int(round(float(remaining_days)))
+        except (TypeError, ValueError):
+            pass
+    raw = str(expire_at or "").strip()
+    if not raw:
+        return None
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import jdatetime
+        head = raw[:4]
+        if head.isdigit() and 1300 <= int(head) <= 1499:
+            parts = [x for x in re.split(r"\D+", raw) if x]
+            y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+            end = jdatetime.date(y, m, d).togregorian()
+        else:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(ZoneInfo("Asia/Tehran"))
+            end = dt.date()
+        today = datetime.now(ZoneInfo("Asia/Tehran")).date()
+        return (end - today).days
+    except Exception:
+        return None
 
 def _public_users(rows):
     out = []
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        out.append({k: row.get(k) for k in _USER_FIELDS})
+        item = {k: row.get(k) for k in _USER_FIELDS}
+        item["remaining_days"] = _remaining_from_expire(row.get("expire_at"), row.get("remaining_days"))
+        out.append(item)
     return out
 
 @app.get("/admin/cards", response_class=HTMLResponse)
