@@ -7,8 +7,8 @@ namespace ViraNet;
 /// </summary>
 public static class AppVersion
 {
-    public const string Name = "1.0.14";
-    public const long Code = 1014;
+    public const string Name = "1.0.15";
+    public const long Code = 1015;
 
     /// <summary>Same numbering as the Android app and the backend: 0.7.0 → 700, 0.6.11 → 611.</summary>
     public static long CodeOf(string? version)

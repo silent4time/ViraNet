@@ -767,9 +767,9 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // Windows client 1.0.14 (code 1014).
-        Assert.Equal(1014, AppVersion.Code);
-        Assert.Equal("1.0.14", AppVersion.Name);
+        // Windows client 1.0.15 (code 1015).
+        Assert.Equal(1015, AppVersion.Code);
+        Assert.Equal("1.0.15", AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));

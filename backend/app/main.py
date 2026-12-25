@@ -787,6 +787,36 @@ def _shop_public_order(o):
             view["pay_bank"] = match["bank"]
     return view
 
+def _shop_sync_account_from_orders(req, order_views):
+    """A finished renewal must show the new expiry in the panel right away.
+
+    The logged-in account is cached in the session at login time only, so
+    without this the panel kept the pre-renewal expiry/remaining_days until
+    the user logged out and back in -- i.e. it waited for a fresh login the
+    same way the native apps used to wait for a fresh VPN connection.
+    """
+    if not order_views:
+        return
+    accounts = _shop_accounts(req)
+    if not accounts:
+        return
+    by_user = {a.get("username", "").lower(): a for a in accounts if a.get("username")}
+    changed = False
+    for view in order_views:
+        if view.get("kind") != "renew" or view.get("status") != "done":
+            continue
+        acc = by_user.get(str(view.get("username") or "").lower())
+        if not acc:
+            continue
+        exp = str(view.get("expire_at_jalali") or "").strip()
+        if exp and acc.get("expire_at_jalali") != exp:
+            acc["expire_at_jalali"] = exp
+            acc["expired"] = False
+            acc["remaining_days"] = _remaining_from_expire(exp)
+            changed = True
+    if changed:
+        req.session["shop_accounts"] = accounts
+
 def _shop_live_orders(req):
     views = []
     keep = []
@@ -810,6 +840,7 @@ def _shop_live_orders(req):
         views.append(_shop_public_order(o))
     if keep != _shop_order_keys(req):
         req.session["shop_orders"] = keep
+    _shop_sync_account_from_orders(req, views)
     active_statuses = {"pending", "processing", "review", "paid", "failed"}
     if any(v.get("status") in active_statuses for v in views):
         views = [v for v in views if v.get("status") in active_statuses]
