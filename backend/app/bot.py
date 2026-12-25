@@ -97,10 +97,11 @@ def notify_paid(o):
         lines.append(f"اعتبار تا: {until}")
     return announce("\n".join(lines))
 
-def notify_rejected(o):
+def notify_rejected(o, reason=""):
     if not o:
         return False
-    return announce("سفارش رد شد\n\n" + "\n".join(_facts(o)))
+    head = reason.strip() or "سفارش رد شد"
+    return announce(head + "\n\n" + "\n".join(_facts(o)))
 
 def ask_admin(o):
     """After the SMS window, ask the admin to confirm or reject this deposit."""
@@ -169,7 +170,7 @@ def sweep_deadlines(now=None):
         db.q(
             "UPDATE orders SET deadline_alerted=1 WHERE COALESCE(deadline_alerted,0)=0 "
             "AND status NOT IN ('done') AND COALESCE(expires,0)>0 AND expires<?",
-            (now - 3 * 3600,),
+            (now - 7 * 24 * 3600,),
         )
         db.put("deadline_sweep_ready", "1")
     rows = db.q(

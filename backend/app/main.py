@@ -1217,6 +1217,10 @@ async def shop_cancel_order(req: Request):
     if row.get("status") != "pending":
         return JSONResponse({"ok": False, "error": "\u0627\u06cc\u0646 \u0641\u0627\u06a9\u062a\u0648\u0631 \u062f\u06cc\u06af\u0631 \u0642\u0627\u0628\u0644 \u0644\u063a\u0648 \u0646\u06cc\u0633\u062a."}, status_code=409)
     orders.reject(oid)
+    try:
+        bot.notify_rejected(row, "سفارش توسط مشتری لغو شد")
+    except Exception:
+        pass
     return {"ok": True, "orders": _shop_live_orders(req)}
 
 
@@ -2443,7 +2447,15 @@ def _jalali(ts):
 @app.post("/admin/orders/{oid}/{act}")
 def order_act(req: Request, oid: int, act: str):
     need(req)
-    m = orders.approve(oid) if act == "approve" else orders.reject(oid)
+    if act == "approve":
+        m = orders.approve(oid)
+    else:
+        m = orders.reject(oid)
+        try:
+            row = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+            bot.notify_rejected(row, "سفارش از پنل رد شد")
+        except Exception:
+            pass
     return redir("/admin", str(m))
 
 def _png_icon_ok(data: bytes) -> bool:
