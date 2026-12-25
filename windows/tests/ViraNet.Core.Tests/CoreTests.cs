@@ -457,13 +457,16 @@ public class UpdateAndApiTests
     [Fact]
     public void Newer_windows_payload_is_accepted_and_snoozed()
     {
-        var json = """{"version_code":1015,"version_name":"1.0.15","notes":"تازه","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest-windows.exe","platform":"windows"}""";
+        // Relative to AppVersion.Code on purpose: a hardcoded absolute "newer" code
+        // breaks every time the app's own version catches up to it.
+        var newerCode = AppVersion.Code + 1;
+        var json = "{\"version_code\":" + newerCode + ",\"version_name\":\"1.0.99\",\"notes\":\"تازه\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"url\":\"/download/latest-windows.exe\",\"platform\":\"windows\"}";
         var info = UpdateLogic.ParseNewer(json, AppVersion.Code);
         Assert.NotNull(info);
-        Assert.Equal(1015, info!.Code);
+        Assert.Equal(newerCode, info!.Code);
         Assert.Equal("تازه", UpdateLogic.ReleaseNotes(json));
         Assert.Equal("", UpdateLogic.ReleaseNotes(json.Replace("تازه", "   ")));
-        Assert.Null(UpdateLogic.ParseNewer(json.Replace("1015", "1014"), AppVersion.Code));
+        Assert.Null(UpdateLogic.ParseNewer(json.Replace(newerCode.ToString(), AppVersion.Code.ToString()), AppVersion.Code));
         var android = """{"version_code":700,"version_name":"0.7.0","notes":"","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"/download/latest.apk"}""";
         var ex = Assert.Throws<InvalidDataException>(() => UpdateLogic.ParseNewer(android, 0));
         Assert.Equal(UpdateLogic.MsgNotPublished, ex.Message);
