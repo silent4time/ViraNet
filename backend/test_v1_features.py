@@ -333,7 +333,7 @@ class PaymentNoticeTests(unittest.TestCase):
         old = orders.create("renew", 1, "old", "", "2222", amount=1000)
         recent = orders.create("renew", 1, "new", "", "2222", amount=1000)
         rejected = orders.create("new", 1, "", "", "2222", amount=1000)
-        orders._set(old["id"], expires=time.time() - 5 * 3600)
+        orders._set(old["id"], expires=time.time() - 8 * 24 * 3600)
         orders._set(recent["id"], expires=time.time() - 60)
         orders._set(rejected["id"], status="rejected", error="دستی", expires=time.time() - 30)
         bot.sweep_deadlines()
