@@ -6,8 +6,8 @@
     <RootNamespace>ViraNet</RootNamespace>
     <AssemblyName>ViraNet.Core</AssemblyName>
     <Description>Shared viranet logic for the Windows client. No secrets and no Windows-only APIs.</Description>
-    <Version>1.0.20</Version>
-    <FileVersion>1.0.20.0</FileVersion>
+    <Version>1.0.21</Version>
+    <FileVersion>1.0.21.0</FileVersion>
     <Product>ViraNet</Product>
     <Company>ViraNet</Company>
     <Authors>ViraNet</Authors>
