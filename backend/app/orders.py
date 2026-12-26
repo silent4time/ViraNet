@@ -13,7 +13,10 @@ def enabled():
 
 STATUS_FA = {"pending": "در انتظار تایید پرداخت", "processing": "در حال ساخت اکانت",
              "done": "انجام شد", "rejected": "رد شد", "failed": "خطا", "review": "در انتظار بررسی مدیر",
-             "expired": "مهلت پرداخت تمام شد"}
+             "expired": "مهلت پرداخت تمام شد", "cancelled": "لغو شد"}
+
+PAY_SECONDS = 1800
+GRACE_SECONDS = 300
 
 def _unique_settings(unique_amount=None, unique_direction=None):
     if unique_amount is None:
@@ -55,7 +58,7 @@ def create(kind, plan_id, username, tracking, card_last4, method="card", amount=
     alloc = viracard.allocate_amount(final_toman * 10, _open_rials(), unique=use_unique, direction=direction)
     expected_rial = int(alloc["expected"]) if alloc.get("ok") else final_toman * 10
     now = time.time()
-    expires = now + 1800
+    expires = now + PAY_SECONDS
     oid = db.q(
         "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
         "status,created,updated,method,client,expires,expected_rial,unique_amount,unique_direction,"
@@ -106,7 +109,7 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
     alloc = viracard.allocate_amount(resolved_toman * 10, _open_rials(), unique=use_unique, direction=direction)
     expected_rial = int(alloc["expected"]) if alloc.get("ok") else resolved_toman * 10
     now = time.time()
-    expires = now + 1800
+    expires = now + PAY_SECONDS
     oid = db.q(
         "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
         "status,created,updated,remote_id,method,client,expires,expected_rial,unique_amount,unique_direction,"
@@ -134,7 +137,7 @@ def _forget_login(username):
 
 def refresh(o):
     """Pull the nvpanel result so the app sees a paid order without a second click."""
-    if not o or not o.get("remote_id") or o.get("status") in ("done", "rejected"):
+    if not o or not o.get("remote_id") or o.get("status") in ("done", "rejected", "cancelled"):
         return o
     body = gateway.order_remote(o["remote_id"])
     if not body.get("ok"):
@@ -342,6 +345,40 @@ def send_account_info(username, password, product_id, product_title, email):
 def reject(oid):
     _set(oid, status="rejected"); return "❌ رد شد"
 
+def time_left(o, now=None):
+    """Seconds left to pay and then to send a receipt. Empty once neither timer applies."""
+    expires = float(o.get("expires") or 0)
+    if o.get("status") != "pending" or o.get("receipt") or expires <= 0:
+        return {}
+    now = time.time() if now is None else now
+    return {"pay_left": max(0, int(expires - now)),
+            "grace_left": max(0, int(expires + GRACE_SECONDS - max(now, expires)))}
+
+def auto_cancel(o, now=None):
+    """Cancel an unpaid order without a receipt after the grace time. Returns the fresh row."""
+    now = time.time() if now is None else now
+    if not o or o.get("status") != "pending" or o.get("receipt"):
+        return o
+    expires = float(o.get("expires") or 0)
+    if expires <= 0 or now < expires + GRACE_SECONDS:
+        return o
+    if now - float(o.get("receipt_started") or 0) < 120:
+        return o
+    db.q(
+        "UPDATE orders SET status='cancelled', updated=?, deadline_alerted=1 "
+        "WHERE id=? AND status='pending' AND COALESCE(receipt,0)=0",
+        (now, o["id"]))
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True) or o
+    changed = fresh.get("status") == "cancelled" and fresh.get("updated") == now
+    # Old invoices left over from before this rule are closed without a message.
+    if changed and now - expires < 24 * 3600:
+        try:
+            from . import bot
+            bot.notify_rejected(fresh, "سفارش به دلیل پایان مهلت واریز و ارسال رسید، خودکار لغو شد")
+        except Exception:
+            log.warning("auto-cancel notice failed", exc_info=True)
+    return fresh
+
 def _shown_expire(result):
     """Jalali date the apps can print. A Gregorian expire_at is converted; a blank stays blank."""
     jalali = str((result or {}).get("expire_at_jalali") or "").strip()
@@ -393,6 +430,7 @@ def public(o):
         "holder": str(card_info.get("holder") or ""),
         "bank": str(card_info.get("bank") or ""),
         "expires": expires,
+        **time_left(o),
         "status_url": f"/api/orders/{oid}?token={token}" if oid and token else "",
         "unique_amount": unique_flag,
         "unique_direction": direction,

@@ -65,5 +65,17 @@ object Api {
             .put("method", method).put("amount", amount).put("client", CLIENT).apply {
                 if (couponCode.isNotBlank()) put("coupon_code", couponCode.trim())
             })
+    fun sendReceipt(id: Int, token: String, photo: ByteArray) {
+        if (!Config.hasBackend) throw ApiError(ApiError.MSG_NOT_CONFIGURED, ApiError.NOT_CONFIGURED)
+        val (code, txt) = try {
+            val c = URL(base + "/api/orders/$id/receipt?token=" + java.net.URLEncoder.encode(token, "UTF-8")).openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.connectTimeout = CONNECT_TIMEOUT_MS; c.readTimeout = 60_000; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/octet-stream")
+            c.outputStream.use { it.write(photo) }
+            val code = c.responseCode
+            code to ((if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText() ?: "")
+        } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
+        if (code >= 400) throw ApiError(try { JSONObject(txt).optString("detail") } catch (e: Exception) { "" }.ifBlank { "خطای سرور ($code)" }, code)
+    }
     fun orderStatus(id: Int, token: String) = req("GET", "/api/orders/$id?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
 }

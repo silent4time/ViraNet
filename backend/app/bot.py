@@ -165,6 +165,16 @@ def catch_up_paid(now=None):
 def sweep_deadlines(now=None):
     """When the SMS window closes and the order is still open, ask the admin once."""
     now = time.time() if now is None else now
+    from . import orders, viracard_routes
+    for o in db.q("SELECT * FROM orders WHERE status='pending' AND COALESCE(receipt,0)=0 "
+                  "AND COALESCE(expires,0)>0 AND expires<=?", (now - orders.GRACE_SECONDS,)):
+        try:
+            # A saved deposit or a paid remote order wins over cancellation.
+            viracard_routes.settle_saved_payment(o)
+            o = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True)
+            orders.auto_cancel(orders.refresh(o), now)
+        except Exception:
+            log.warning("auto-cancel failed for order %s", o.get("id"), exc_info=True)
     if str(db.get("deadline_sweep_ready") or "") != "1":
         # Do not ask about every old unpaid invoice on the first run.
         db.q(

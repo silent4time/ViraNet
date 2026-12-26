@@ -556,7 +556,7 @@
     api("/shop/orders/cancel", { id: id }).then(function (j) {
       busy = false;
       if (!j.ok) { say(j.error || "فاکتور لغو نشد", true); draw(); return; }
-      data.orders = j.orders || [];
+      data.orders = stamp(j.orders);
       screen = homeScreen();
       say("فاکتور لغو شد.", false, true);
       draw();
@@ -589,6 +589,7 @@
     if ((order.status === "review" || order.status === "processing") && order.receipt) return "رسید ارسال شد. سفارش در حال تکمیل است.";
     if (order.status === "review" || order.status === "processing" || order.status === "paid") return "واریز ثبت شد. سفارش در حال تکمیل است.";
     if (order.status === "pending" && order.receipt) return "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند.";
+    if (order.status === "pending" && order.pay_left === 0) return "مهلت واریز تمام شد.";
     if (order.status === "pending") return "مبلغ زیر را به شماره کارت واریز کنید.";
     return "";
   }
@@ -598,6 +599,39 @@
     if (order.status === "processing" || order.status === "review" || order.status === "paid") return 2;
     if (order.status === "pending") return 1;
     return 0;
+  }
+
+  function stamp(list) {
+    (list || []).forEach(function (o) {
+      if (typeof o.pay_left !== "number") return;
+      o.pay_end = Date.now() + o.pay_left * 1000;
+      o.cancel_end = o.pay_end + o.grace_left * 1000;
+    });
+    return list || [];
+  }
+
+  function addTimer(item, order) {
+    if (!order.cancel_end) return;
+    if (order.status !== "pending" || order.receipt) return;
+    var box = el("<div class='paytimer'><span></span><b dir='ltr'></b></div>");
+    var label = box.querySelector("span");
+    var clock = box.querySelector("b");
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    function tick() {
+      var grace = Date.now() >= order.pay_end;
+      // The card is hidden once the pay time ends, so redraw the invoice then.
+      if (grace && order.pay_left !== 0 && box.isConnected) { order.pay_left = 0; draw(); return false; }
+      var left = Math.max(0, Math.ceil(((grace ? order.cancel_end : order.pay_end) - Date.now()) / 1000));
+      label.textContent = grace
+        ? (left ? "اگر واریز انجام داده‌اید، رسید را بفرستید تا به مدیر اطلاع داده شود" : "مهلت تمام شد. سفارش لغو می‌شود")
+        : "زمان باقیمانده برای واریز و تکمیل سفارش";
+      clock.textContent = pad(Math.floor(left / 60)) + ":" + pad(left % 60);
+      box.classList.toggle("late", grace);
+      return left > 0 || !grace;
+    }
+    tick();
+    var id = setInterval(function () { if (!box.isConnected || !tick()) clearInterval(id); }, 1000);
+    item.appendChild(box);
   }
 
   function drawBill() {
@@ -653,7 +687,7 @@
         item.appendChild(el("<p class='exact-pay-note'>لطفاً مبلغ را دقیق واریز نمایید</p>"));
       }
       var payNumber = order.pay_number || "";
-      if ((order.status === "pending" || order.status === "processing" || order.status === "review") && payNumber) {
+      if ((order.status === "pending" || order.status === "processing" || order.status === "review") && payNumber && !(order.pay_left === 0)) {
         var pay = el("<div class='bankcard'><span>کارت ویراکارت</span><code></code><button type='button' class='tiny'>کپی شماره کارت</button></div>");
         var digits = String(payNumber).replace(/\D/g, "");
         var code = pay.querySelector("code");
@@ -667,9 +701,10 @@
           whoLine.textContent = who;
           item.appendChild(whoLine);
         }
-      } else if (order.status === "pending") {
+      } else if (order.status === "pending" && order.pay_left !== 0) {
         item.appendChild(el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>"));
       }
+      addTimer(item, order);
       if (order.status === "done" && (order.username || order.password || order.expire_at_jalali)) {
         var creds = el("<div class='creds'></div>");
         [["نام کاربری", order.username], ["رمز عبور", order.password], ["انقضا", order.expire_at_jalali]].forEach(function (pair) {
@@ -754,7 +789,7 @@
         (orders || data.orders || []).forEach(function (o) {
           if (String(o.id) === String(id)) o.receipt = true;
         });
-        if (orders) data.orders = orders;
+        if (orders) data.orders = stamp(orders);
         button.disabled = true;
         button.textContent = "ارسال موفق بود";
         draw();
@@ -864,7 +899,7 @@
       cart = [];
       couponDraft = "";
       couponApplied = null;
-      data.orders = j.orders || [];
+      data.orders = stamp(j.orders);
       screen = "bill";
       draw();
       say("فاکتور صادر شد. مبلغ را به کارت ویراکارت همین صفحه واریز کنید.");
@@ -940,6 +975,7 @@
   function load(next) {
     return fetch("/shop/data", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       data = j;
+      stamp(data.orders);
       if (next) screen = next;
       else if (!booted) screen = account() ? "panel" : "home";
       booted = true;
@@ -965,10 +1001,12 @@
     var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0); }).join(",");
     fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j.ok || screen !== "bill") return;
-      data.orders = j.orders || [];
+      data.orders = stamp(j.orders);
       if (busy) return;
       var after = data.orders.map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0); }).join(",");
       if (after === before) return;
+      var ids = data.orders.map(function (o) { return o.id + ":"; });
+      if (before && before.split(",").some(function (b) { return !ids.some(function (i) { return b.indexOf(i) === 0; }); })) say("سفارش بسته شد. اگر مبلغی واریز کرده‌اید با پشتیبانی تماس بگیرید.", true);
       if (data.orders.some(function (o) { return o.status === "done"; })) {
         say("پرداخت تأیید شد.", false, true);
         load(screen);

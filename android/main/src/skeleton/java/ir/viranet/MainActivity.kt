@@ -1046,6 +1046,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
 
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == REQ_RECEIPT) { if (res == RESULT_OK) data?.data?.let { uploadReceipt(it) }; return }
         if (req != REQ_VPN) return
         if (phase != Phase.CONNECTING) { pending = null; return }
         if (res == RESULT_OK) beginTunnel() else { pending = null; fail(Fail.PERMISSION) }
@@ -1590,9 +1591,11 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         val receipt = o.optBoolean("receipt")
         return when {
             status == "done" -> "سفارش شما کامل شد."
+            status == "cancelled" -> "سفارش لغو شد. اگر مبلغی واریز کرده‌اید با پشتیبانی تماس بگیرید."
             (status == "review" || status == "processing") && receipt -> "رسید ارسال شد. سفارش در حال تکمیل است."
             status == "review" || status == "processing" || status == "paid" -> "واریز ثبت شد. سفارش در حال تکمیل است."
             status == "pending" && receipt -> "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند."
+            status == "pending" && o.has("pay_left") && o.optLong("pay_left") == 0L -> "مهلت واریز تمام شد."
             status == "pending" -> "مبلغ زیر را به شماره کارت واریز کنید."
             else -> ""
         }
@@ -1716,6 +1719,52 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         }
     }
 
+    private val REQ_RECEIPT = 7301
+    private var receiptNote = ""
+
+    private fun uploadReceipt(uri: android.net.Uri) {
+        val id = prefs.getInt("order_id", 0)
+        val tok = prefs.getString("order_token", "") ?: ""
+        receiptNote = "در حال ارسال رسید…"
+        thread {
+            val note = try {
+                val bytes = contentResolver.openInputStream(uri)!!.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(65536)
+                    while (out.size() <= 4_000_000) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+                    out.toByteArray()
+                }
+                Api.sendReceipt(id, tok, bytes)
+                "رسید ارسال شد و به مدیر اطلاع داده می‌شود."
+            } catch (e: Exception) { e.message ?: "ارسال رسید ناموفق بود." }
+            ui.post { receiptNote = note; Toast.makeText(this, note, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun addPayTimer(box: LinearLayout, o: JSONObject) {
+        if (!o.has("pay_left")) return
+        val start = android.os.SystemClock.elapsedRealtime()
+        val payEnd = start + o.optLong("pay_left") * 1000
+        val cancelEnd = payEnd + o.optLong("grace_left") * 1000
+        val label = u.text("", 14f, true, P.ink).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(12), 0, 0) }
+        val clock = u.text("", 30f, true, P.teal).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
+        box.addView(label, lp(MATCH, WRAP))
+        box.addView(clock, lp(MATCH, WRAP))
+        fun tick() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val grace = now >= payEnd
+            val left = (((if (grace) cancelEnd else payEnd) - now + 999) / 1000).coerceAtLeast(0)
+            label.text = if (!grace) "زمان باقیمانده برای واریز و تکمیل سفارش"
+                else "اگر واریز انجام داده‌اید، رسید را بفرستید تا به مدیر اطلاع داده شود"
+            clock.text = Fmt.fa(String.format(java.util.Locale.US, "%02d:%02d", left / 60, left % 60))
+            if (grace) clock.setTextColor(P.amber)
+        }
+        tick()
+        ui.postDelayed(object : Runnable {
+            override fun run() { if (clock.isAttachedToWindow) { tick(); ui.postDelayed(this, 1000) } }
+        }, 1000)
+    }
+
     private fun paintBill(host: LinearLayout, o: JSONObject) {
         val status = o.optString("status")
         val box = u.card(20f, 18)
@@ -1784,7 +1833,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 })
             }
         }
-        val showCard = status == "pending" || status == "processing" || status == "review"
+        val showCard = (status == "pending" || status == "processing" || status == "review") && !(o.has("pay_left") && o.optLong("pay_left") == 0L)
         val number = o.optString("card")
         if (showCard && number.isNotBlank()) {
             u.gap(box, 12)
@@ -1811,10 +1860,19 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             box.addView(pay)
             val who = listOf(o.optString("bank"), o.optString("holder")).filter { it.isNotBlank() }.joinToString(" — ")
             if (who.isNotEmpty()) box.addView(u.text(who, 13.5f, false, P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
-        } else if (status == "pending") {
+        } else if (status == "pending" && !(o.has("pay_left") && o.optLong("pay_left") == 0L)) {
             box.addView(u.text("شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.", 14f, false, P.muted).apply {
                 setPaddingRelative(0, dp(10), 0, 0)
             })
+        }
+        addPayTimer(box, o)
+        if (status == "pending" && !o.optBoolean("receipt")) {
+            u.gap(box, 12)
+            box.addView(u.primary("ارسال عکس رسید") {
+                val pick = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+                try { startActivityForResult(pick, REQ_RECEIPT) } catch (e: Exception) { Toast.makeText(this, "برنامه‌ای برای انتخاب عکس پیدا نشد.", Toast.LENGTH_LONG).show() }
+            }, lp(MATCH, WRAP))
+            if (receiptNote.isNotEmpty()) box.addView(u.text(receiptNote, 13f, false, P.muted))
         }
         if (status == "done") {
             patchRenewed(o)

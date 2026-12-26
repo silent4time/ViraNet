@@ -717,9 +717,11 @@ public partial class MainWindow : Window
         var status = JsonOpt.Str(o, "status");
         var receipt = JsonOpt.Bool(o, "receipt");
         if (status == "done") return "سفارش شما کامل شد.";
+        if (status == "cancelled") return "سفارش لغو شد. اگر مبلغی واریز کرده‌اید با پشتیبانی تماس بگیرید.";
         if ((status == "review" || status == "processing") && receipt) return "رسید ارسال شد. سفارش در حال تکمیل است.";
         if (status is "review" or "processing" or "paid") return "واریز ثبت شد. سفارش در حال تکمیل است.";
         if (status == "pending" && receipt) return "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند.";
+        if (status == "pending" && o.TryGetProperty("pay_left", out _) && JsonOpt.Long(o, "pay_left") == 0) return "مهلت واریز تمام شد.";
         if (status == "pending") return "مبلغ زیر را به شماره کارت واریز کنید.";
         return "";
     }
@@ -766,6 +768,58 @@ public partial class MainWindow : Window
             row.Children.Add(col);
         }
         return row;
+    }
+
+    string _receiptNote = "";
+
+    async void PickReceipt()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Images|*.jpg;*.jpeg;*.png;*.webp" };
+        if (dialog.ShowDialog() != true) return;
+        var id = _settings.OrderId ?? 0;
+        var tok = _settings.OrderToken ?? "";
+        _receiptNote = "در حال ارسال رسید…";
+        try
+        {
+            if (new System.IO.FileInfo(dialog.FileName).Length > 4_000_000)
+                throw new ApiException("حداکثر حجم عکس رسید ۴ مگابایت است.");
+            var bytes = await System.IO.File.ReadAllBytesAsync(dialog.FileName);
+            using var api = new ApiClient(_config.BackendUrl);
+            await api.SendReceiptAsync(id, tok, bytes);
+            _receiptNote = "رسید ارسال شد و به مدیر اطلاع داده می‌شود.";
+        }
+        catch (Exception ex) { _receiptNote = ex.Message; }
+        MessageBox.Show(this, _receiptNote);
+    }
+
+    void AddPayTimer(StackPanel box, JsonElement o)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var pay = JsonOpt.Long(o, "pay_left");
+        var total = pay + JsonOpt.Long(o, "grace_left");
+        var label = UiKit.Text("", 14, true, UiKit.Ink);
+        label.TextAlignment = TextAlignment.Center;
+        label.Margin = new Thickness(0, 12, 0, 0);
+        var clock = UiKit.Text("", 30, true, UiKit.Teal);
+        clock.TextAlignment = TextAlignment.Center;
+        box.Children.Add(label);
+        box.Children.Add(clock);
+        void Tick()
+        {
+            var passed = (long)watch.Elapsed.TotalSeconds;
+            var grace = passed >= pay;
+            var left = Math.Max(0, (grace ? total : pay) - passed);
+            label.Text = grace
+                ? "اگر واریز انجام داده‌اید، رسید را بفرستید تا به مدیر اطلاع داده شود"
+                : "زمان باقیمانده برای واریز و تکمیل سفارش";
+            clock.Text = Fmt.Fa($"{left / 60:00}:{left % 60:00}");
+            if (grace) clock.Foreground = UiKit.Amber;
+        }
+        Tick();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) => Tick();
+        clock.Unloaded += (_, _) => timer.Stop();
+        timer.Start();
     }
 
     void PaintBill(StackPanel host, JsonElement o)
@@ -854,7 +908,9 @@ public partial class MainWindow : Window
             }
         }
 
-        var showCard = status is "pending" or "processing" or "review";
+        var hasTimer = o.TryGetProperty("pay_left", out _);
+        var payOver = hasTimer && JsonOpt.Long(o, "pay_left") == 0;
+        var showCard = status is "pending" or "processing" or "review" && !payOver;
         var number = JsonOpt.Str(o, "card");
         if (showCard && number.Trim().Length > 0)
         {
@@ -892,11 +948,19 @@ public partial class MainWindow : Window
                 box.Children.Add(whoLine);
             }
         }
-        else if (status == "pending")
+        else if (status == "pending" && !payOver)
         {
             var missing = UiKit.Text("شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.", 14, false, UiKit.Muted);
             missing.Margin = new Thickness(0, 10, 0, 0);
             box.Children.Add(missing);
+        }
+
+        if (hasTimer) AddPayTimer(box, o);
+        if (status == "pending" && !JsonOpt.Bool(o, "receipt"))
+        {
+            box.Children.Add(UiKit.Gap(12));
+            box.Children.Add(UiKit.Primary("ارسال عکس رسید", PickReceipt));
+            if (_receiptNote.Length > 0) box.Children.Add(UiKit.Text(_receiptNote, 13, false, UiKit.Muted));
         }
 
         if (status == "done")

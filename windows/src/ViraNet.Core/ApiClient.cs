@@ -72,6 +72,27 @@ public sealed class ApiClient : IDisposable
     public async Task<string> OrderStatusAsync(int id, string token, CancellationToken ct = default) =>
         await SendAsync(HttpMethod.Get, "api/orders/" + id + "?token=" + Uri.EscapeDataString(token), null, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
 
+    public async Task SendReceiptAsync(int id, string token, byte[] photo)
+    {
+        try
+        {
+            using var body = new ByteArrayContent(photo);
+            using var resp = await _http.PostAsync(new Uri(_base, "api/orders/" + id + "/receipt?token=" + Uri.EscapeDataString(token)), body).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode) return;
+            var detail = "خطای سرور (" + (int)resp.StatusCode + ")";
+            try
+            {
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+                var d = JsonOpt.Str(doc.RootElement, "detail");
+                if (!string.IsNullOrWhiteSpace(d)) detail = d;
+            }
+            catch (JsonException) { }
+            throw new ApiException(detail, (int)resp.StatusCode);
+        }
+        catch (HttpRequestException) { throw new ApiException(ApiException.MsgUnreachable); }
+        catch (OperationCanceledException) { throw new ApiException(ApiException.MsgUnreachable); }
+    }
+
     async Task<string> SendAsync(HttpMethod method, string path, string? json, TimeSpan read, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);

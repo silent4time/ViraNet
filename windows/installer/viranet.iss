@@ -2,12 +2,12 @@
 ; the self-contained .NET app, OpenVPN 2.6 + wintun, WinDivert, the Vazirmatn font (embedded in the app),
 ; config.json and the server packs. Built by .github/workflows/windows.yml.
 ;
-;   iscc /DAppVersion=1.0.18 /DSourceDir=..\artifacts\publish /DOutputDir=..\artifacts [/DSign] viranet.iss
+;   iscc /DAppVersion=1.0.19 /DSourceDir=..\artifacts\publish /DOutputDir=..\artifacts [/DSign] viranet.iss
 ;
 ; With /DSign, ISCC must also get /Svnsign=... (the sign command); setup and uninstaller are then signed.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.18"
+  #define AppVersion "1.0.19"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\artifacts\publish"

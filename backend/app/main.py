@@ -464,10 +464,35 @@ def api_order_status(oid: int, token: str):
         o = orders.refresh(o)
     except Exception:
         pass
+    o = orders.auto_cancel(o)
     view = orders.public(o)
     if o.get("status") == "done":
         orders._forget_login(view.get("username") or o.get("username"))
     return view
+
+@app.post("/api/orders/{oid}/receipt")
+async def api_order_receipt(oid: int, token: str, req: Request):
+    """Receipt photo from the Android and Windows apps; the body is the image itself."""
+    o = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+    if not o or not hmac.compare_digest(str(o.get("token") or "").encode(), token.encode()):
+        raise HTTPException(404, "سفارش پیدا نشد")
+    o = orders.auto_cancel(o)
+    if o.get("status") not in ("pending", "review", "processing"):
+        raise HTTPException(409, "برای این فاکتور دیگر نمی‌شود رسید فرستاد.")
+    if o.get("receipt") or _receipt_job.get(oid) == "sending":
+        return {"ok": True}
+    if not bot.endpoints():
+        raise HTTPException(503, "ربات مدیر هنوز در اتصال تنظیم نشده است.")
+    blob = bytearray()
+    async for chunk in req.stream():
+        blob += chunk
+        if len(blob) > 4_000_000:
+            raise HTTPException(400, "حداکثر حجم عکس رسید ۴ مگابایت است.")
+    mime = _receipt_kind(bytes(blob))
+    if not mime:
+        raise HTTPException(400, "فقط عکس JPG، PNG یا WEBP قبول می‌شود.")
+    _start_receipt(oid, o, bytes(blob), mime)
+    return {"ok": True}
 
 # ---------------------------------------------------------------- customer shop
 # A browser page for the account holder. It never sets the admin session, never calls
@@ -834,6 +859,7 @@ def _shop_live_orders(req):
             o = orders.refresh(o)
         except Exception:
             pass
+        o = orders.auto_cancel(o)
         if o.get("status") in ("rejected", "expired", "cancelled"):
             continue
         keep.append(item)
@@ -1237,6 +1263,12 @@ def _receipt_kind(blob: bytes):
 _receipt_job = {}
 _receipt_note = {}
 
+def _start_receipt(oid, row, blob, mime):
+    # Holds off auto-cancel while the photo is on its way to the admin.
+    db.q("UPDATE orders SET receipt_started=? WHERE id=?", (time.time(), oid))
+    _receipt_job[oid] = "sending"
+    threading.Thread(target=_deliver_receipt, args=(oid, row, blob, mime), daemon=True).start()
+
 def _receipt_saved(oid):
     row = db.q("SELECT receipt FROM orders WHERE id=?", (oid,), one=True)
     return bool(row and row["receipt"])
@@ -1290,7 +1322,7 @@ async def shop_receipt(req: Request):
     if not mime:
         return JSONResponse({"ok": False, "error": "فقط عکس JPG، PNG یا WEBP قبول می‌شود."}, status_code=400)
 
-    threading.Thread(target=_deliver_receipt, args=(oid, row, blob, mime), daemon=True).start()
+    _start_receipt(oid, row, blob, mime)
     return {"ok": True, "waiting": True, "orders": _shop_live_orders(req)}
 
 @app.get("/shop/orders/receipt-status")

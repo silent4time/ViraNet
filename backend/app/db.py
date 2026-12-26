@@ -138,6 +138,7 @@ def migrate():
         ("coupon_code", "TEXT"),
         ("paid_notified", "INTEGER DEFAULT 0"),
         ("deadline_alerted", "INTEGER DEFAULT 0"),
+        ("receipt_started", "REAL DEFAULT 0"),
     ):
         if col not in ocols:
             q(f"ALTER TABLE orders ADD COLUMN {col} {spec}")
