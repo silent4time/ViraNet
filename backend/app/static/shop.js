@@ -542,7 +542,7 @@
   function askCancel(id) {
     var old = document.getElementById("confirm");
     if (old) old.remove();
-    var box = el("<div id='confirm' class='modal' role='dialog' aria-modal='true' aria-label='تأیید لغو فاکتور'><div class='ask'><p>این فاکتور لغو شود؟</p><div class='row'><button type='button' class='pri'>تأیید لغو</button><button type='button' class='ghost'>انصراف</button></div></div></div>");
+    var box = el("<div id='confirm' class='modal' role='dialog' aria-modal='true' aria-label='تأیید لغو سفارش'><div class='ask'><p>این سفارش لغو شود؟</p><div class='row'><button type='button' class='pri'>تأیید لغو</button><button type='button' class='ghost'>انصراف</button></div></div></div>");
     box.querySelector(".pri").addEventListener("click", function () { box.remove(); cancelOrder(id); });
     box.querySelector(".ghost").addEventListener("click", function () { box.remove(); });
     box.addEventListener("click", function (e) { if (e.target === box) box.remove(); });
@@ -555,10 +555,10 @@
     busy = true;
     api("/shop/orders/cancel", { id: id }).then(function (j) {
       busy = false;
-      if (!j.ok) { say(j.error || "فاکتور لغو نشد", true); draw(); return; }
+      if (!j.ok) { say(j.error || "سفارش لغو نشد", true); draw(); return; }
       data.orders = stamp(j.orders);
       screen = homeScreen();
-      say("فاکتور لغو شد.", false, true);
+      say("سفارش لغو شد.", false, true);
       draw();
     }).catch(function () { busy = false; say("ارتباط برقرار نشد", true); draw(); });
   }
@@ -567,9 +567,13 @@
     if (!pending() || !box) return;
     var open = (data.orders || []).filter(function (o) { return o.status === "pending" || o.status === "processing" || o.status === "paid"; })[0];
     var link = el("<div class='banner pay' role='status'><span>یک فاکتور باز دارید</span><div class='banner-actions'><button type='button' class='pri'>مشاهده فاکتور</button></div></div>");
+    if (open && open.status === "pending" && !open.receipt) {
+      link.querySelector("span").textContent = "شما یک سفارش پرداخت نشده دارید";
+      link.querySelector(".pri").textContent = "تکمیل سفارش";
+    }
     link.querySelector(".pri").addEventListener("click", function () { go("bill"); });
     if (open && open.status === "pending") {
-      var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
+      var stop = el("<button type='button' class='ghost'>لغو سفارش</button>");
       stop.addEventListener("click", function () { askCancel(open.id); });
       link.querySelector(".banner-actions").appendChild(stop);
     }
@@ -694,13 +698,13 @@
         code.dir = "ltr";
         code.textContent = digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
         pay.querySelector("button").addEventListener("click", function () { copy(digits, pay.querySelector("button")); });
-        item.appendChild(pay);
         var who = [order.pay_bank || data.card_bank, order.pay_holder || data.card_holder].filter(Boolean).join(" — ");
         if (who) {
-          var whoLine = el("<p class='muted'></p>");
+          var whoLine = el("<span class='cardwho'></span>");
           whoLine.textContent = who;
-          item.appendChild(whoLine);
+          pay.insertBefore(whoLine, pay.querySelector("button"));
         }
+        item.appendChild(pay);
       } else if (order.status === "pending" && order.pay_left !== 0) {
         item.appendChild(el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>"));
       }
@@ -757,7 +761,7 @@
         item.appendChild(shot);
       }
       if (order.status === "pending") {
-        var stop = el("<button type='button' class='ghost'>لغو فاکتور</button>");
+        var stop = el("<button type='button' class='ghost'>لغو سفارش</button>");
         stop.addEventListener("click", function () { askCancel(order.id); });
         item.appendChild(stop);
       }

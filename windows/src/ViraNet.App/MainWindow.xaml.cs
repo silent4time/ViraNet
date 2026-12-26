@@ -630,10 +630,58 @@ public partial class MainWindow : Window
         }
         if (_settings.OrderId != null)
         {
-            c.Children.Add(UiKit.Gap(8));
-            c.Children.Add(UiKit.Link("پیگیری آخرین سفارش", ShowOrder, UiKit.Navy));
+            c.Children.Add(UiKit.Gap(12));
+            AddOpenOrder(c);
         }
         c.Children.Add(CopyrightLine());
+    }
+
+    /// <summary>An unpaid order gets its own card; one still being checked keeps the tracking link.</summary>
+    async void AddOpenOrder(Panel c)
+    {
+        var host = new StackPanel();
+        c.Children.Add(host);
+        var id = _settings.OrderId ?? 0;
+        var tok = _settings.OrderToken ?? "";
+        var status = "";
+        var receipt = false;
+        try
+        {
+            using var api = new ApiClient(_config.BackendUrl);
+            using var d = JsonDocument.Parse(await api.OrderStatusAsync(id, tok));
+            status = JsonOpt.Str(d.RootElement, "status");
+            receipt = JsonOpt.Bool(d.RootElement, "receipt");
+        }
+        catch (Exception) { }
+        if (status == "pending" && !receipt)
+        {
+            var box = new StackPanel();
+            var note = UiKit.Text("شما یک سفارش پرداخت نشده دارید", 15, true, UiKit.Amber);
+            note.TextAlignment = TextAlignment.Center;
+            box.Children.Add(note);
+            box.Children.Add(UiKit.Gap(10));
+            box.Children.Add(UiKit.Primary("تکمیل سفارش", ShowOrder));
+            host.Children.Add(UiKit.CardBox(box, 20, 16));
+        }
+        else if (status is not ("done" or "rejected" or "expired" or "cancelled"))
+            host.Children.Add(UiKit.Link("پیگیری آخرین سفارش", ShowOrder, UiKit.Navy));
+    }
+
+    async void CancelOrder()
+    {
+        if (MessageBox.Show(this, "این سفارش لغو شود؟ اگر مبلغ را واریز کرده‌اید لغو نکنید.", "ViraNet",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        try
+        {
+            using var api = new ApiClient(_config.BackendUrl);
+            await api.CancelOrderAsync(_settings.OrderId ?? 0, _settings.OrderToken ?? "");
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message); return; }
+        _settings.OrderId = null;
+        _settings.OrderToken = null;
+        _settings.Save();
+        MessageBox.Show(this, "سفارش لغو شد.");
+        BackFromShop();
     }
 
     void ShowOrder()
@@ -927,6 +975,13 @@ public partial class MainWindow : Window
             copyCard = UiKit.Secondary("کپی شماره کارت", () => CopyWithFeedback(copyCard, cardDigits, "شماره کارت کپی شد"), Brushes.White, 14, 40);
             copyCard.Background = new SolidColorBrush(Color.FromArgb(0x29, 0xFF, 0xFF, 0xFF));
             copyCard.BorderBrush = Brushes.Transparent;
+            var who = string.Join(" — ", new[] { JsonOpt.Str(o, "bank"), JsonOpt.Str(o, "holder") }.Where(s => s.Trim().Length > 0));
+            if (who.Length > 0)
+            {
+                var whoLine = UiKit.Text(who, 14, true, Brushes.White);
+                whoLine.Margin = new Thickness(0, 0, 0, 10);
+                pay.Children.Add(whoLine);
+            }
             pay.Children.Add(copyCard);
             box.Children.Add(new Border
             {
@@ -940,13 +995,6 @@ public partial class MainWindow : Window
                     new Point(1, 1)),
                 Child = pay
             });
-            var who = string.Join(" — ", new[] { JsonOpt.Str(o, "bank"), JsonOpt.Str(o, "holder") }.Where(s => s.Trim().Length > 0));
-            if (who.Length > 0)
-            {
-                var whoLine = UiKit.Text(who, 13.5, false, UiKit.Muted);
-                whoLine.Margin = new Thickness(0, 6, 0, 0);
-                box.Children.Add(whoLine);
-            }
         }
         else if (status == "pending" && !payOver)
         {
@@ -961,6 +1009,8 @@ public partial class MainWindow : Window
             box.Children.Add(UiKit.Gap(12));
             box.Children.Add(UiKit.Primary("ارسال عکس رسید", PickReceipt));
             if (_receiptNote.Length > 0) box.Children.Add(UiKit.Text(_receiptNote, 13, false, UiKit.Muted));
+            box.Children.Add(UiKit.Gap(8));
+            box.Children.Add(UiKit.Secondary("لغو سفارش", CancelOrder, UiKit.Danger));
         }
 
         if (status == "done")

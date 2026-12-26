@@ -316,3 +316,4 @@ body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:100%;max-wi
 .paytimer{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:10px;text-align:center}
 .paytimer b{font-size:2rem;font-variant-numeric:tabular-nums}
 .paytimer.late{color:#b45309}
+.bankcard .cardwho{font-size:.92rem;font-weight:700;opacity:1}

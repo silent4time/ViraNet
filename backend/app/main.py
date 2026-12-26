@@ -470,6 +470,28 @@ def api_order_status(oid: int, token: str):
         orders._forget_login(view.get("username") or o.get("username"))
     return view
 
+@app.post("/api/orders/{oid}/cancel")
+def api_order_cancel(oid: int, token: str):
+    """The customer cancels an unpaid order from the Android or Windows app."""
+    o = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
+    if not o or not hmac.compare_digest(str(o.get("token") or "").encode(), token.encode()):
+        raise HTTPException(404, "سفارش پیدا نشد")
+    try:
+        # A deposit that already arrived wins over cancelling.
+        from . import viracard_routes
+        viracard_routes.settle_saved_payment(o)
+        o = orders.refresh(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+    except Exception:
+        log.warning("payment check before cancel failed", exc_info=True)
+    if o.get("status") != "pending" or o.get("receipt") or _receipt_job.get(oid) == "sending":
+        raise HTTPException(409, "این سفارش دیگر قابل لغو نیست.")
+    orders._set(oid, status="cancelled")
+    try:
+        bot.notify_rejected(o, "سفارش توسط مشتری لغو شد")
+    except Exception:
+        pass
+    return {"ok": True}
+
 @app.post("/api/orders/{oid}/receipt")
 async def api_order_receipt(oid: int, token: str, req: Request):
     """Receipt photo from the Android and Windows apps; the body is the image itself."""

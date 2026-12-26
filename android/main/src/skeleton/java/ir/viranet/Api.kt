@@ -77,5 +77,6 @@ object Api {
         } catch (e: Exception) { throw ApiError(ApiError.MSG_UNREACHABLE) }
         if (code >= 400) throw ApiError(try { JSONObject(txt).optString("detail") } catch (e: Exception) { "" }.ifBlank { "خطای سرور ($code)" }, code)
     }
+    fun cancelOrder(id: Int, token: String) = req("POST", "/api/orders/$id/cancel?token=" + java.net.URLEncoder.encode(token, "UTF-8"), JSONObject(), 30_000)
     fun orderStatus(id: Int, token: String) = req("GET", "/api/orders/$id?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
 }

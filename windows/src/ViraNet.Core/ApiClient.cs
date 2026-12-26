@@ -93,6 +93,9 @@ public sealed class ApiClient : IDisposable
         catch (OperationCanceledException) { throw new ApiException(ApiException.MsgUnreachable); }
     }
 
+    public async Task CancelOrderAsync(int id, string token, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Post, "api/orders/" + id + "/cancel?token=" + Uri.EscapeDataString(token), "{}", TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+
     async Task<string> SendAsync(HttpMethod method, string path, string? json, TimeSpan read, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);

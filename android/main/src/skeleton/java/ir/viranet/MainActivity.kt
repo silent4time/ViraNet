@@ -1564,7 +1564,47 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
         form.addView(err); u.gap(form, 8); form.addView(send, lp(MATCH, WRAP))
         c.addView(form, lp(MATCH, WRAP))
         if (cfg.optString("support_text").isNotBlank()) { u.gap(c, 12); c.addView(u.text(cfg.optString("support_text"), 14f, false, P.muted)) }
-        if (prefs.contains("order_id")) { u.gap(c, 8); c.addView(u.link("پیگیری آخرین سفارش", P.navy) { showOrder() }, lp(MATCH, WRAP)) }
+        if (prefs.contains("order_id")) { u.gap(c, 12); addOpenOrder(c) }
+    }
+
+    /** An unpaid order gets its own card; one still being checked keeps the tracking link. */
+    private fun addOpenOrder(c: LinearLayout) {
+        val host = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        c.addView(host, lp(MATCH, WRAP))
+        val id = prefs.getInt("order_id", 0)
+        val tok = prefs.getString("order_token", "") ?: ""
+        thread {
+            val o = try { Api.orderStatus(id, tok) } catch (e: Exception) { null }
+            ui.post {
+                val status = o?.optString("status")
+                if (status == "pending" && o?.optBoolean("receipt") == false) {
+                    val card = u.card(20f, 16)
+                    card.addView(u.text("شما یک سفارش پرداخت نشده دارید", 15f, true, P.amber).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
+                    u.gap(card, 10)
+                    card.addView(u.primary("تکمیل سفارش") { showOrder() }, lp(MATCH, WRAP))
+                    host.addView(card, lp(MATCH, WRAP))
+                } else if (status !in listOf("done", "rejected", "expired", "cancelled")) {
+                    host.addView(u.link("پیگیری آخرین سفارش", P.navy) { showOrder() }, lp(MATCH, WRAP))
+                }
+            }
+        }
+    }
+
+    private fun confirmCancel() {
+        android.app.AlertDialog.Builder(this)
+            .setMessage("این سفارش لغو شود؟ اگر مبلغ را واریز کرده‌اید لغو نکنید.")
+            .setNegativeButton("خیر", null)
+            .setPositiveButton("لغو سفارش") { _, _ ->
+                val id = prefs.getInt("order_id", 0)
+                val tok = prefs.getString("order_token", "") ?: ""
+                thread {
+                    val error = try { Api.cancelOrder(id, tok); null } catch (e: Exception) { e.message ?: ApiError.MSG_UNREACHABLE }
+                    ui.post {
+                        Toast.makeText(this, error ?: "سفارش لغو شد.", Toast.LENGTH_LONG).show()
+                        if (error == null) { prefs.edit().remove("order_id").apply(); home() }
+                    }
+                }
+            }.show()
     }
 
     private fun billStep(status: String) = when (status) {
@@ -1851,6 +1891,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 setPaddingRelative(0, dp(6), 0, dp(8))
             })
             val digits = number.filter { it.isDigit() }.ifEmpty { number.trim() }
+            val who = listOf(o.optString("bank"), o.optString("holder")).filter { it.isNotBlank() }.joinToString(" — ")
+            if (who.isNotEmpty()) pay.addView(u.text(who, 14f, true, Color.WHITE).apply { setPaddingRelative(0, 0, 0, dp(10)) })
             pay.addView(u.text("کپی شماره کارت", 14f, true, Color.WHITE).apply {
                 gravity = Gravity.CENTER
                 minHeight = dp(40)
@@ -1858,8 +1900,6 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 setOnClickListener { copyText("card", digits, "شماره کارت کپی شد.") }
             })
             box.addView(pay)
-            val who = listOf(o.optString("bank"), o.optString("holder")).filter { it.isNotBlank() }.joinToString(" — ")
-            if (who.isNotEmpty()) box.addView(u.text(who, 13.5f, false, P.muted).apply { setPaddingRelative(0, dp(6), 0, 0) })
         } else if (status == "pending" && !(o.has("pay_left") && o.optLong("pay_left") == 0L)) {
             box.addView(u.text("شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.", 14f, false, P.muted).apply {
                 setPaddingRelative(0, dp(10), 0, 0)
@@ -1873,6 +1913,8 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 try { startActivityForResult(pick, REQ_RECEIPT) } catch (e: Exception) { Toast.makeText(this, "برنامه‌ای برای انتخاب عکس پیدا نشد.", Toast.LENGTH_LONG).show() }
             }, lp(MATCH, WRAP))
             if (receiptNote.isNotEmpty()) box.addView(u.text(receiptNote, 13f, false, P.muted))
+            u.gap(box, 8)
+            box.addView(u.secondary("لغو سفارش", P.danger) { confirmCancel() }, lp(MATCH, WRAP))
         }
         if (status == "done") {
             patchRenewed(o)

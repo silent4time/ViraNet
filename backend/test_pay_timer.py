@@ -60,6 +60,15 @@ class PayTimerTests(unittest.TestCase):
         r = TestClient(main.app).post(f"/api/orders/{oid}/receipt?token=t", content=b"\x89PNG\r\n\x1a\nx")
         self.assertEqual(r.status_code, 409)
 
+    def test_customer_cancel(self):
+        client = TestClient(main.app)
+        oid = self.order(60)
+        self.assertEqual(client.post(f"/api/orders/{oid}/cancel?token=x").status_code, 404)
+        self.assertEqual(client.post(f"/api/orders/{oid}/cancel?token=t").status_code, 200)
+        self.assertEqual(self.get(oid)["status"], "cancelled")
+        paid = self.order(60, receipt=1)
+        self.assertEqual(client.post(f"/api/orders/{paid}/cancel?token=t").status_code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()
