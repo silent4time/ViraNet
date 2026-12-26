@@ -364,17 +364,19 @@ def _handle(ep, cb):
         fresh = db.q("SELECT status FROM orders WHERE id=?", (int(oid),), one=True) or {}
         done = fresh.get("status") == "done"
     else:
-        res = orders.reject(int(oid))
+        rejected = orders.reject(int(oid))
+        res = "سفارش رد شد" if rejected else "این سفارش قبلاً بسته شده است"
         done = False
     row = db.q("SELECT * FROM orders WHERE id=?", (int(oid),), one=True)
     call_ep(ep, "answerCallbackQuery", callback_query_id=cb["id"],
-            text=("سفارش تأیید شد" if done else "سفارش رد شد" if act != "ok" else str(res))[:180])
+            text=("سفارش تأیید شد" if done else str(res))[:180])
     cid = (msg.get("chat") or {}).get("id")
     mid = msg.get("message_id")
     # The ask, buttons included, is removed. The result is a new message.
     call_ep(ep, "deleteMessage", chat_id=cid, message_id=mid)
     if act != "ok":
-        notify_rejected(row or {"id": int(oid), "kind": "", "plan_title": "", "amount": 0})
+        if rejected:
+            notify_rejected(row or {"id": int(oid), "kind": "", "plan_title": "", "amount": 0})
     elif not done:
         call_ep(ep, "sendMessage", chat_id=cid, text=("تأیید سفارش انجام نشد\n\n" + str(res))[:4000])
 

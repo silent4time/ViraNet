@@ -102,7 +102,7 @@
 <td>{% if o.status not in ['done','rejected','expired'] %}
 <div class="acts">
 <form method="post" action="/admin/orders/{{ o.id }}/approve"><button>تأیید</button></form>
-<form method="post" action="/admin/orders/{{ o.id }}/reject"><button class="r">رد</button></form>
+{% if o.status not in ['done','rejected','cancelled','expired'] %}<form method="post" action="/admin/orders/{{ o.id }}/reject"><button class="r">رد</button></form>{% endif %}
 </div>
 {% else %}—{% endif %}</td></tr>{% else %}<tr><td colspan="8">هنوز سفارشی نیست.</td></tr>{% endfor %}
 </tbody></table></div>

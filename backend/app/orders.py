@@ -1,4 +1,4 @@
-import json, logging, os, time, secrets
+import json, logging, os, threading, time, secrets
 from . import db, gateway, mailer, mail_template, profiles, coupons, viracard
 
 MSG_DISABLED = "خرید و تمدید از داخل برنامه هنوز فعال نشده است. برای خرید یا تمدید با پشتیبانی viranet تماس بگیرید."
@@ -342,8 +342,21 @@ def send_account_info(username, password, product_id, product_title, email):
                     "content_type": f["content_type"]} for f in files]
     return mailer.send(to, "اطلاعات اکانت ویرانت", "\n".join(lines), html=html, attachments=attachments)
 
+
+CLOSED = ("done", "rejected", "cancelled", "expired")
+_reject_lock = threading.Lock()
+
 def reject(oid):
-    _set(oid, status="rejected"); return "❌ رد شد"
+    """Reject an open order. True only for the call that closed it, so one notice is sent."""
+    now = time.time()
+    with _reject_lock:
+        marks = ",".join("?" * len(CLOSED))
+        row = db.q("SELECT 1 FROM orders WHERE id=? AND status NOT IN (%s)" % marks, (oid, *CLOSED), one=True)
+        if not row:
+            return False
+        db.q("UPDATE orders SET status='rejected', updated=? WHERE id=? AND status NOT IN (%s)" % marks,
+             (now, oid, *CLOSED))
+    return True
 
 def time_left(o, now=None):
     """Seconds left to pay and then to send a receipt. Empty once neither timer applies."""

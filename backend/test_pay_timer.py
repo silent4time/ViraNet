@@ -69,6 +69,12 @@ class PayTimerTests(unittest.TestCase):
         paid = self.order(60, receipt=1)
         self.assertEqual(client.post(f"/api/orders/{paid}/cancel?token=t").status_code, 409)
 
+    def test_reject_only_once(self):
+        oid = self.order(60)
+        self.assertTrue(main.orders.reject(oid))
+        self.assertFalse(main.orders.reject(oid))
+        self.assertEqual(self.get(oid)["status"], "rejected")
+
 
 if __name__ == "__main__":
     unittest.main()

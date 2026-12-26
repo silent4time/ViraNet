@@ -1264,7 +1264,8 @@ async def shop_cancel_order(req: Request):
         return JSONResponse({"ok": False, "error": "\u0641\u0627\u06a9\u062a\u0648\u0631 \u067e\u06cc\u062f\u0627 \u0646\u0634\u062f."}, status_code=404)
     if row.get("status") != "pending":
         return JSONResponse({"ok": False, "error": "\u0627\u06cc\u0646 \u0641\u0627\u06a9\u062a\u0648\u0631 \u062f\u06cc\u06af\u0631 \u0642\u0627\u0628\u0644 \u0644\u063a\u0648 \u0646\u06cc\u0633\u062a."}, status_code=409)
-    orders.reject(oid)
+    if not orders.reject(oid):
+        return {"ok": True, "orders": _shop_live_orders(req)}
     try:
         bot.notify_rejected(row, "سفارش توسط مشتری لغو شد")
     except Exception:
@@ -2504,7 +2505,9 @@ def order_act(req: Request, oid: int, act: str):
     if act == "approve":
         m = orders.approve(oid)
     else:
-        m = orders.reject(oid)
+        if not orders.reject(oid):
+            return redir("/admin", "این سفارش قبلاً بسته شده است")
+        m = "❌ رد شد"
         try:
             row = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
             bot.notify_rejected(row, "سفارش از پنل رد شد")
