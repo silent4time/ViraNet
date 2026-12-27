@@ -1636,7 +1636,7 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
             status == "review" || status == "processing" || status == "paid" -> "واریز ثبت شد. سفارش در حال تکمیل است."
             status == "pending" && receipt -> "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند."
             status == "pending" && o.has("pay_left") && o.optLong("pay_left") == 0L -> "مهلت واریز تمام شد."
-            status == "pending" -> "مبلغ زیر را به شماره کارت واریز کنید."
+            status == "pending" -> "مبلغ دقیق فاکتور را به یکی از شماره‌های واریز زیر منتقل کنید."
             else -> ""
         }
     }
@@ -1899,6 +1899,23 @@ class MainActivity : Activity(), VpnStatus.StateListener, VpnStatus.ByteCountLis
                 background = u.fill(0x29FFFFFF, 12f)
                 setOnClickListener { copyText("card", digits, "شماره کارت کپی شد.") }
             })
+            listOf("شماره حساب" to o.optString("account_number", ""),
+                "شماره شبا" to o.optString("iban", "")).forEach { (label, raw) ->
+                if (raw.isNotBlank() && raw != "null") {
+                    u.gap(pay, 12)
+                    pay.addView(u.text(label, 13f, false, Color.WHITE).apply { alpha = 0.85f })
+                    pay.addView(u.text(raw, 16f, true, Color.WHITE).apply {
+                        textDirection = View.TEXT_DIRECTION_LTR
+                        setPaddingRelative(0, dp(6), 0, dp(8))
+                    }, lp(MATCH, WRAP))
+                    pay.addView(u.text("کپی $label", 14f, true, Color.WHITE).apply {
+                        gravity = Gravity.CENTER
+                        minHeight = dp(40)
+                        background = u.fill(0x29FFFFFF, 12f)
+                        setOnClickListener { copyText(label, raw, "$label کپی شد.") }
+                    })
+                }
+            }
             box.addView(pay)
         } else if (status == "pending" && !(o.has("pay_left") && o.optLong("pay_left") == 0L)) {
             box.addView(u.text("شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.", 14f, false, P.muted).apply {

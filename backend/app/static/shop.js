@@ -594,7 +594,7 @@
     if (order.status === "review" || order.status === "processing" || order.status === "paid") return "واریز ثبت شد. سفارش در حال تکمیل است.";
     if (order.status === "pending" && order.receipt) return "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند.";
     if (order.status === "pending" && order.pay_left === 0) return "مهلت واریز تمام شد.";
-    if (order.status === "pending") return "مبلغ زیر را به شماره کارت واریز کنید.";
+    if (order.status === "pending") return "مبلغ دقیق فاکتور را به یکی از شماره‌های واریز زیر منتقل کنید.";
     return "";
   }
 
@@ -698,12 +698,23 @@
         code.dir = "ltr";
         code.textContent = digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim();
         pay.querySelector("button").addEventListener("click", function () { copy(digits, pay.querySelector("button")); });
-        var who = [order.pay_bank || data.card_bank, order.pay_holder || data.card_holder].filter(Boolean).join(" — ");
+        var who = [order.pay_bank, order.pay_holder].filter(Boolean).join(" — ");
         if (who) {
           var whoLine = el("<span class='cardwho'></span>");
           whoLine.textContent = who;
           pay.insertBefore(whoLine, pay.querySelector("button"));
         }
+        [["شماره حساب", order.account_number], ["شماره شبا", order.iban]].forEach(function (pair) {
+          if (!pair[1]) return;
+          var raw = String(pair[1]);
+          var transfer = el("<div class='bank-transfer'><span></span><code dir='ltr'></code><button type='button' class='tiny'></button></div>");
+          transfer.querySelector("span").textContent = pair[0];
+          transfer.querySelector("code").textContent = raw;
+          var copyButton = transfer.querySelector("button");
+          copyButton.textContent = "کپی " + pair[0];
+          copyButton.addEventListener("click", function () { copy(raw, copyButton); });
+          pay.appendChild(transfer);
+        });
         item.appendChild(pay);
       } else if (order.status === "pending" && order.pay_left !== 0) {
         item.appendChild(el("<p class='muted'>شماره کارت این فاکتور دیگر فعال نیست. برای واریز با پشتیبانی تماس بگیرید.</p>"));
@@ -1002,12 +1013,12 @@
   load();
   setInterval(function () {
     if (!data || screen !== "bill" || !pending()) return;
-    var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0); }).join(",");
+    var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0) + ":" + [o.pay_number, o.pay_holder, o.pay_bank, o.account_number, o.iban].join("|"); }).join(",");
     fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j.ok || screen !== "bill") return;
       data.orders = stamp(j.orders);
       if (busy) return;
-      var after = data.orders.map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0); }).join(",");
+      var after = data.orders.map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0) + ":" + [o.pay_number, o.pay_holder, o.pay_bank, o.account_number, o.iban].join("|"); }).join(",");
       if (after === before) return;
       var ids = data.orders.map(function (o) { return o.id + ":"; });
       if (before && before.split(",").some(function (b) { return !ids.some(function (i) { return b.indexOf(i) === 0; }); })) say("سفارش بسته شد. اگر مبلغی واریز کرده‌اید با پشتیبانی تماس بگیرید.", true);

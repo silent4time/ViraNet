@@ -317,3 +317,6 @@ body[data-screen="buy"] .panel,body[data-screen="bill"] .panel{width:100%;max-wi
 .paytimer b{font-size:2rem;font-variant-numeric:tabular-nums}
 .paytimer.late{color:#b45309}
 .bankcard .cardwho{font-size:.92rem;font-weight:700;opacity:1}
+
+.bankcard .bank-transfer{display:flex;flex-direction:column;align-items:flex-start;gap:8px;width:100%;min-width:0;border-top:1px solid rgba(255,255,255,.25);padding-top:12px;margin-top:4px}
+.bankcard .bank-transfer code{font-size:1.05rem;letter-spacing:.01em;overflow-wrap:anywhere;word-break:break-word}

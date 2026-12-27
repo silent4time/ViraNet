@@ -486,6 +486,10 @@ def public(o):
         "receipt": bool(o.get("receipt")),
         "client": o.get("client") or "",
     }
+    if o.get("status") in ("pending", "processing", "review") and card_info and o.get("card_last4") and out.get("pay_left") != 0:
+        out.update(viracard.payment_details(card_info))
+    else:
+        out.update({"account_number": "", "iban": ""})
     if o.get("status") == "pending" and (o.get("method") or "card") == "card" and o.get("amount"):
         out["status_fa"] = "در انتظار واریز"
     if o.get("remote_id"):
