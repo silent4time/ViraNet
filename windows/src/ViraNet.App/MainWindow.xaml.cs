@@ -770,7 +770,7 @@ public partial class MainWindow : Window
         if (status is "review" or "processing" or "paid") return "واریز ثبت شد. سفارش در حال تکمیل است.";
         if (status == "pending" && receipt) return "رسید ارسال شد. سفارش تا دیده شدن واریز منتظر می‌ماند.";
         if (status == "pending" && o.TryGetProperty("pay_left", out _) && JsonOpt.Long(o, "pay_left") == 0) return "مهلت واریز تمام شد.";
-        if (status == "pending") return "مبلغ زیر را به شماره کارت واریز کنید.";
+        if (status == "pending") return "مبلغ دقیق فاکتور را به یکی از شماره‌های واریز زیر منتقل کنید.";
         return "";
     }
 
@@ -983,6 +983,27 @@ public partial class MainWindow : Window
                 pay.Children.Add(whoLine);
             }
             pay.Children.Add(copyCard);
+            foreach (var (label, value) in new[] {
+                ("شماره حساب", JsonOpt.Str(o, "account_number")), ("شماره شبا", JsonOpt.Str(o, "iban"))
+            })
+            {
+                if (string.IsNullOrWhiteSpace(value)) continue;
+                var detailLabel = UiKit.Text(label, 13, false, Brushes.White);
+                detailLabel.Opacity = 0.85;
+                detailLabel.Margin = new Thickness(0, 12, 0, 0);
+                pay.Children.Add(detailLabel);
+                var detail = UiKit.Ltr(value, 16, true, Brushes.White);
+                detail.TextWrapping = TextWrapping.Wrap;
+                detail.TextTrimming = TextTrimming.None;
+                detail.Margin = new Thickness(0, 6, 0, 8);
+                pay.Children.Add(detail);
+                Button copyDetail = null!;
+                copyDetail = UiKit.Secondary("کپی " + label, () => CopyWithFeedback(copyDetail, value, label + " کپی شد"),
+                    Brushes.White, 14, 40);
+                copyDetail.Background = new SolidColorBrush(Color.FromArgb(0x29, 0xFF, 0xFF, 0xFF));
+                copyDetail.BorderBrush = Brushes.Transparent;
+                pay.Children.Add(copyDetail);
+            }
             box.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(18),

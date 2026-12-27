@@ -256,7 +256,12 @@ def customer_cards():
             "bank": str(c.get("bank") or ""),
             "last4": number[-4:],
         })
-    return out
+    # Invoices are still keyed by card suffix; two enabled cards with the
+    # same suffix are ambiguous, so neither can be offered to a new buyer.
+    counts = {}
+    for card in out:
+        counts[card["last4"]] = counts.get(card["last4"], 0) + 1
+    return [card for card in out if counts[card["last4"]] == 1]
 
 
 def pay_last4(amount, preferred=""):
@@ -823,16 +828,10 @@ def _shop_public_order(o):
     if o.get("kind") != "new":
         view.pop("password", None)
     view.pop("pay_ref", None)
-    if o.get("status") == "pending":
-        last4 = "".join(ch for ch in str(o.get("card_last4") or "") if ch.isdigit())[-4:]
-        match = next((c for c in customer_cards() if c["last4"] == last4), None) if last4 else None
-        if not match:
-            cards = customer_cards()
-            match = cards[0] if cards and not last4 else None
-        if match:
-            view["pay_number"] = match["number"]
-            view["pay_holder"] = match["holder"]
-            view["pay_bank"] = match["bank"]
+    if o.get("status") == "pending" and view.get("card"):
+        view["pay_number"] = view["card"]
+        view["pay_holder"] = view["holder"]
+        view["pay_bank"] = view["bank"]
     return view
 
 def _shop_sync_account_from_orders(req, order_views):
@@ -2287,7 +2286,9 @@ async def cards_add(req: Request):
             number=str(form.get("number") or ""),
             holder=str(form.get("holder") or "")[:80],
             bank=str(form.get("bank") or "")[:80],
-            account=str(form.get("account") or "")[:40],
+            account=form.get("account"),
+            account_number=form.get("account_number"),
+            iban=form.get("iban"),
             sms_sender=str(form.get("sms_sender") or "")[:40],
             sms_sample=str(form.get("sms_sample") or "")[:500],
         )
@@ -2296,6 +2297,18 @@ async def cards_add(req: Request):
     except Exception:
         return redir("/admin/cards", "کارت ذخیره نشد")
     return redir("/admin/cards", "کارت اضافه شد")
+
+@app.post("/admin/cards/{cid}/details")
+async def cards_details(cid: int, req: Request):
+    need(req)
+    from . import viracard
+    form = await req.form()
+    try:
+        viracard.update_payment_details(cid, form.get("account_number"), form.get("iban"))
+    except ValueError as e:
+        return redir("/admin/cards", str(e))
+    return redir("/admin/cards", "شماره حساب و شبا ذخیره شد")
+
 
 @app.post("/admin/cards/local")
 async def cards_local(req: Request):

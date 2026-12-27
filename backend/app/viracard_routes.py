@@ -307,7 +307,9 @@ def register(app):
                 number=body.get("number", ""),
                 holder=body.get("holder", ""),
                 bank=body.get("bank", ""),
-                account=body.get("account", ""),
+                account=body.get("account"),
+                account_number=body.get("account_number"),
+                iban=body.get("iban"),
                 sms_sender=body.get("sms_sender", ""),
                 sms_sample=body.get("sms_sample", ""),
             )

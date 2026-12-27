@@ -95,9 +95,8 @@ def card_by_last4(last4: str) -> dict | None:
     want = _last4(last4)
     cards = [c for c in list_cards() if c.get("enabled")]
     if want:
-        for c in cards:
-            if _last4(c.get("number")) == want:
-                return c
+        matches = [c for c in cards if _last4(c.get("number")) == want]
+        return matches[0] if len(matches) == 1 else None
     if cards:
         return cards[0]
     num = _digits(db.get("card_number") or "")
@@ -108,6 +107,47 @@ def card_by_last4(last4: str) -> dict | None:
             "bank": str(db.get("card_bank") or ""),
         }
     return None
+
+
+# Optional merchant transfer identifiers. Keep digit strings, including
+# leading zeroes; do not use these fields for reconciliation or matching.
+_TRANSFER_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def normalize_account(value: str, *, allow_legacy_suffix: bool = False) -> str:
+    if not isinstance(value, str):
+        raise ValueError("شماره حساب باید متن باشد.")
+    clean = re.sub(r"[\s-]+", "", value.translate(_TRANSFER_DIGITS))
+    minimum = 1 if allow_legacy_suffix else 5
+    if clean and not re.fullmatch(r"[0-9]{%d,40}" % minimum, clean):
+        raise ValueError("شماره حساب کامل را وارد کنید (۵ تا ۴۰ رقم).")
+    return clean
+
+
+def normalize_iban(value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("شماره شبا باید متن باشد.")
+    clean = re.sub(r"[\s-]+", "", value.translate(_TRANSFER_DIGITS)).upper()
+    if clean:
+        if re.fullmatch(r"[0-9]{24}", clean):
+            clean = "IR" + clean
+        if not re.fullmatch(r"IR[0-9]{24}", clean):
+            raise ValueError("شماره شبا باید با IR شروع شود و ۲۴ رقم داشته باشد.")
+        if not (2 <= int(clean[2:4]) <= 98) or int(clean[4:] + "1827" + clean[2:4]) % 97 != 1:
+            raise ValueError("شماره شبا معتبر نیست (رقم کنترل اشتباه است).")
+    return clean
+
+
+def payment_details(card: dict) -> dict:
+    """Canonical optional invoice fields; invalid legacy values stay hidden."""
+    out = {}
+    for key, field, normalize in (("account_number", "account", normalize_account),
+                                  ("iban", "iban", normalize_iban)):
+        try:
+            out[key] = normalize(card.get(field) or "")
+        except ValueError:
+            out[key] = ""
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -274,11 +314,22 @@ def ensure_tables():
         holder TEXT,
         bank TEXT,
         account TEXT,
+        iban TEXT DEFAULT '',
         sms_sender TEXT,
         sms_sample TEXT,
         enabled INTEGER DEFAULT 1,
         created REAL
     )""")
+    # Old databases already have account; only add the optional IBAN column.
+    if "iban" not in {r["name"] for r in db.q("PRAGMA table_info(viracard_cards)")}:
+        c = db.conn()
+        try:
+            with c:
+                c.execute("BEGIN IMMEDIATE")
+                if "iban" not in {r["name"] for r in c.execute("PRAGMA table_info(viracard_cards)")}:
+                    c.execute("ALTER TABLE viracard_cards ADD COLUMN iban TEXT DEFAULT ''")
+        finally:
+            c.close()
     db.q("""CREATE TABLE IF NOT EXISTS viracard_events(
         id INTEGER PRIMARY KEY,
         event_id TEXT UNIQUE,
@@ -378,23 +429,59 @@ def unmatched_deposits(limit: int = 50) -> list[dict]:
 
 def list_cards():
     ensure_tables()
-    return db.q("SELECT * FROM viracard_cards ORDER BY id")
+    rows = db.q("SELECT * FROM viracard_cards ORDER BY id")
+    for row in rows:
+        row["account_number"] = str(row.get("account") or "")
+        row["iban"] = str(row.get("iban") or "")
+    return rows
 
 
-def save_card(number: str, holder: str = "", bank: str = "", account: str = "",
-              sms_sender: str = "", sms_sample: str = "", enabled: int = 1):
+def save_card(number: str, holder: str = "", bank: str = "", account: str | None = None,
+              sms_sender: str = "", sms_sample: str = "", enabled: int = 1,
+              *, account_number: str | None = None, iban: str | None = None):
     ensure_tables()
     number = _digits(number)
     if len(number) < 16:
         raise ValueError("شماره کارت نامعتبر")
-    now = time.time()
-    existing = db.q("SELECT id FROM viracard_cards WHERE number=?", (number,), one=True)
-    if existing:
-        db.q("UPDATE viracard_cards SET holder=?, bank=?, account=?, sms_sender=?, sms_sample=?, enabled=? WHERE id=?",
-             (holder, bank, account, sms_sender, sms_sample, enabled, existing["id"]))
-        return existing["id"]
-    return db.q("INSERT INTO viracard_cards(number,holder,bank,account,sms_sender,sms_sample,enabled,created) VALUES(?,?,?,?,?,?,?,?)",
-                (number, holder, bank, account, sms_sender, sms_sample, enabled, now))
+    # Existing callers may pass the old account argument; an omitted field
+    # preserves existing details, while an explicit empty string clears it.
+    incoming = account_number if account_number is not None else account
+    new_account = normalize_account(incoming, allow_legacy_suffix=account_number is None) if incoming is not None else None
+    new_iban = normalize_iban(iban) if iban is not None else None
+    c = db.conn()
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            existing = c.execute("SELECT id,account,iban FROM viracard_cards WHERE number=?", (number,)).fetchone()
+            if existing:
+                c.execute("UPDATE viracard_cards SET holder=?, bank=?, account=?, iban=?, sms_sender=?, sms_sample=?, enabled=? WHERE id=?",
+                          (holder, bank, existing["account"] if new_account is None else new_account,
+                           existing["iban"] if new_iban is None else new_iban,
+                           sms_sender, sms_sample, enabled, existing["id"]))
+                return existing["id"]
+            return c.execute("INSERT INTO viracard_cards(number,holder,bank,account,iban,sms_sender,sms_sample,enabled,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                             (number, holder, bank, new_account or "", new_iban or "", sms_sender, sms_sample, enabled, time.time())).lastrowid
+    finally:
+        c.close()
+
+
+def update_payment_details(cid: int, account_number: str | None, iban: str | None) -> None:
+    """Edit only the chosen card's optional identifiers; omitted fields are preserved."""
+    ensure_tables()
+    c = db.conn()
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            current = c.execute("SELECT account,iban FROM viracard_cards WHERE id=?", (cid,)).fetchone()
+            if not current:
+                raise ValueError("کارت پیدا نشد.")
+            old = str(current["account"] or "")
+            # Preserve an untouched legacy value even if it is a masked suffix.
+            account = old if account_number is None or account_number == old else normalize_account(account_number)
+            sheba = current["iban"] if iban is None else normalize_iban(iban)
+            c.execute("UPDATE viracard_cards SET account=?,iban=? WHERE id=?", (account,sheba,cid))
+    finally:
+        c.close()
 
 
 def delete_card(cid: int):

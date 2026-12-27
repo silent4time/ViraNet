@@ -26,6 +26,14 @@
 <article class="card">
 <strong class="pan" dir="ltr">{% for i in range(0, c.number|length, 4) %}{{ c.number[i:i+4] }} {% endfor %}</strong> — {{ c.holder or '' }}{% if c.bank %} ({{ c.bank }}){% endif %}
 {% if not c.enabled %}<span class="pill bad">خاموش</span>{% endif %}
+<form method="post" action="/admin/cards/{{ c.id }}/details" class="fields">
+<div class="money">
+<label>شماره حساب (اختیاری)<input name="account_number" dir="ltr" inputmode="numeric" value="{{ c.account_number }}"></label>
+<label>شماره شبا (اختیاری)<input name="iban" dir="ltr" autocapitalize="characters" value="{{ c.iban }}" placeholder="IR + ۲۴ رقم"></label>
+</div>
+<p class="hint">این شماره‌ها روی همان کارت در فاکتور مشتری نمایش داده می‌شوند؛ خالی بگذارید اگر نمی‌خواهید نمایش داده شوند.</p>
+<div class="actions"><button type="submit">ذخیره شماره حساب و شبا</button></div>
+</form>
 </article>
 {% endfor %}
 {% else %}
@@ -38,6 +46,10 @@
 <label>شماره کارت<input name="number" dir="ltr" inputmode="numeric" required></label>
 <label>صاحب<input name="holder"></label>
 <label>بانک{{ bank_select('', 'name="bank"') }}</label>
+</div>
+<div class="money">
+<label>شماره حساب (اختیاری)<input name="account_number" dir="ltr" inputmode="numeric"></label>
+<label>شماره شبا (اختیاری)<input name="iban" dir="ltr" autocapitalize="characters" placeholder="IR + ۲۴ رقم"></label>
 </div>
 <div class="actions"><button type="submit">افزودن کارت</button></div>
 </form>
