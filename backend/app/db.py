@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS plans(id INTEGER PRIMARY KEY, title TEXT, price_toman
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, token TEXT, kind TEXT, plan_id INTEGER,
     plan_title TEXT, amount INTEGER, product TEXT, username TEXT, tracking TEXT, card_last4 TEXT,
     status TEXT, result TEXT, error TEXT, created REAL, updated REAL, tg_msg TEXT);
+CREATE TABLE IF NOT EXISTS bot_notices(
+    order_id INTEGER NOT NULL, event TEXT NOT NULL, recipient TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'claimed', created REAL NOT NULL,
+    PRIMARY KEY(order_id,event,recipient));
 CREATE TABLE IF NOT EXISTS builds(id INTEGER PRIMARY KEY, status TEXT, created REAL, finished REAL,
     apk TEXT, log TEXT);
 CREATE TABLE IF NOT EXISTS coupons(id INTEGER PRIMARY KEY, code TEXT UNIQUE, kind TEXT DEFAULT 'percent',
@@ -96,6 +100,16 @@ def q(sql, args=(), one=False):
             if sql.lstrip().upper().startswith("INSERT"):
                 return cur.lastrowid
             return (rows[0] if rows else None) if one else rows
+        finally:
+            c.close()
+
+def change(sql, args=()):
+    """Return affected rows for atomic compare-and-set operations, across workers."""
+    with _lock:
+        c = conn()
+        try:
+            with c:
+                return c.execute(sql, args).rowcount
         finally:
             c.close()
 

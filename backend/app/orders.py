@@ -55,11 +55,18 @@ def create(kind, plan_id, username, tracking, card_last4, method="card", amount=
     base_toman = int(amount) if amount not in (None, "", 0, "0") else int(p["price_toman"] or 0)
     final_toman, disc_toman, norm_code = _apply_coupon(coupon_code, base_toman, p["id"], kind)
     use_unique, direction = _unique_settings(unique_amount, unique_direction)
-    alloc = viracard.allocate_amount(final_toman * 10, _open_rials(), unique=use_unique, direction=direction)
-    expected_rial = int(alloc["expected"]) if alloc.get("ok") else final_toman * 10
     now = time.time()
     expires = now + PAY_SECONDS
-    oid = db.q(
+    c = db.conn()
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            used = [viracard.order_expected_rial(dict(r)) for r in c.execute("SELECT amount,expected_rial FROM orders WHERE status IN ('pending','review','processing')")]
+            alloc = viracard.allocate_amount(final_toman * 10, used, unique=use_unique, direction=direction)
+            if not alloc.get("ok") and use_unique:
+                raise ValueError("صدور مبلغ یکتا ممکن نیست؛ دوباره تلاش کنید.")
+            expected_rial = int(alloc["expected"]) if alloc.get("ok") else 0
+            oid = c.execute(
         "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
         "status,created,updated,method,client,expires,expected_rial,unique_amount,unique_direction,"
         "base_amount,discount_toman,coupon_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -67,7 +74,9 @@ def create(kind, plan_id, username, tracking, card_last4, method="card", amount=
          username or "", tracking or "", card_last4 or "", "pending", now, now, method or "card",
          (client or "")[:40], expires, expected_rial, 1 if alloc.get("unique_amount") else 0,
          alloc.get("unique_direction") or direction, base_toman, disc_toman, norm_code),
-    )
+            ).lastrowid
+    finally:
+        c.close()
     if norm_code:
         coupons.consume(norm_code)
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
@@ -106,11 +115,21 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
     if not base_toman:
         base_toman = resolved_toman
     use_unique, direction = _unique_settings(unique_amount, unique_direction)
-    alloc = viracard.allocate_amount(resolved_toman * 10, _open_rials(), unique=use_unique, direction=direction)
-    expected_rial = int(alloc["expected"]) if alloc.get("ok") else resolved_toman * 10
     now = time.time()
     expires = now + PAY_SECONDS
-    oid = db.q(
+    c = db.conn()
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            existing = c.execute("SELECT * FROM orders WHERE remote_id=?", (remote_id,)).fetchone() if remote_id else None
+            if existing:
+                return dict(existing)
+            used = [viracard.order_expected_rial(dict(r)) for r in c.execute("SELECT amount,expected_rial FROM orders WHERE status IN ('pending','review','processing')")]
+            alloc = viracard.allocate_amount(resolved_toman * 10, used, unique=use_unique, direction=direction)
+            if not alloc.get("ok") and use_unique:
+                raise ValueError("صدور مبلغ یکتا ممکن نیست؛ دوباره تلاش کنید.")
+            expected_rial = int(alloc["expected"]) if alloc.get("ok") else 0
+            oid = c.execute(
         "INSERT INTO orders(token,kind,plan_id,plan_title,amount,product,username,tracking,card_last4,"
         "status,created,updated,remote_id,method,client,expires,expected_rial,unique_amount,unique_direction,"
         "base_amount,discount_toman,coupon_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -120,7 +139,9 @@ def _create_remote(kind, plan_id, username, tracking, card_last4, method, amount
          body.get("status") or "pending", now, now, remote_id, method or "card",
          (client or "")[:40], expires, expected_rial, 1 if alloc.get("unique_amount") else 0,
          alloc.get("unique_direction") or direction, base_toman, disc_toman, norm_code),
-    )
+            ).lastrowid
+    finally:
+        c.close()
     if norm_code:
         coupons.consume(norm_code)
     return db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
@@ -213,15 +234,26 @@ def claim_saved_deposit(deposit_id, order_id):
     viracard.ensure_tables()
     deposit_id = int(deposit_id)
     order_id = int(order_id)
-    db.q(
-        "UPDATE viracard_deposits SET consumed=1, order_id=?, result='matched' "
-        "WHERE id=? AND (COALESCE(consumed,0)=0 OR order_id=?)",
-        (order_id, deposit_id, order_id),
-    )
-    row = db.q("SELECT consumed, order_id FROM viracard_deposits WHERE id=?", (deposit_id,), one=True)
-    if not row:
-        return False
-    return int(row.get("consumed") or 0) == 1 and int(row.get("order_id") or 0) == order_id
+    c = db.conn()
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            dep = c.execute("SELECT consumed,order_id,result FROM viracard_deposits WHERE id=?", (deposit_id,)).fetchone()
+            order = c.execute("SELECT status FROM orders WHERE id=?", (order_id,)).fetchone()
+            if not dep or not order or dep["consumed"] or dep["result"] == "collision":
+                return False
+            if order["status"] not in ("pending", "review"):
+                return False
+            # The same invoice cannot consume two different deposits even when
+            # separate webhook workers simultaneously see the order as open.
+            if c.execute("SELECT 1 FROM viracard_deposits WHERE order_id=? AND consumed=1", (order_id,)).fetchone():
+                return False
+            c.execute("UPDATE viracard_deposits SET consumed=1,order_id=?,result='matched' WHERE id=?", (order_id, deposit_id))
+            c.execute("UPDATE orders SET status='processing',updated=? WHERE id=?", (time.time(), order_id))
+            return True
+    finally:
+        c.close()
+
 
 def remember_email(oid, email):
     _set(oid, customer_email=email)
@@ -344,19 +376,21 @@ def send_account_info(username, password, product_id, product_title, email):
 
 
 CLOSED = ("done", "rejected", "cancelled", "expired")
-_reject_lock = threading.Lock()
-
 def reject(oid):
-    """Reject an open order. True only for the call that closed it, so one notice is sent."""
+    """Only the atomic winner closes an order, and sends its notice."""
+    marks = ",".join("?" * len(CLOSED))
+    return db.change("UPDATE orders SET status='rejected', updated=? WHERE id=? AND status NOT IN (%s)" % marks,
+                     (time.time(), oid, *CLOSED)) == 1
+
+
+def cancel_unpaid(oid):
+    """Customer cancellation must not overwrite a newly paid order or uploaded receipt."""
     now = time.time()
-    with _reject_lock:
-        marks = ",".join("?" * len(CLOSED))
-        row = db.q("SELECT 1 FROM orders WHERE id=? AND status NOT IN (%s)" % marks, (oid, *CLOSED), one=True)
-        if not row:
-            return False
-        db.q("UPDATE orders SET status='rejected', updated=? WHERE id=? AND status NOT IN (%s)" % marks,
-             (now, oid, *CLOSED))
-    return True
+    return db.change("UPDATE orders SET status='cancelled', updated=?, deadline_alerted=1 "
+                     "WHERE id=? AND status='pending' AND COALESCE(receipt,0)=0 "
+                     "AND COALESCE(receipt_started,0)<?",
+                     (now, oid, now - 120)) == 1
+
 
 def time_left(o, now=None):
     """Seconds left to pay and then to send a receipt. Empty once neither timer applies."""
@@ -377,12 +411,11 @@ def auto_cancel(o, now=None):
         return o
     if now - float(o.get("receipt_started") or 0) < 120:
         return o
-    db.q(
+    changed = db.change(
         "UPDATE orders SET status='cancelled', updated=?, deadline_alerted=1 "
-        "WHERE id=? AND status='pending' AND COALESCE(receipt,0)=0",
-        (now, o["id"]))
+        "WHERE id=? AND status='pending' AND COALESCE(receipt,0)=0 AND COALESCE(receipt_started,0)<?",
+        (now, o["id"], now - 120)) == 1
     fresh = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True) or o
-    changed = fresh.get("status") == "cancelled" and fresh.get("updated") == now
     # Old invoices left over from before this rule are closed without a message.
     if changed and now - expires < 24 * 3600:
         try:

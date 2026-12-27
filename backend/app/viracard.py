@@ -136,6 +136,14 @@ def order_expected_rial(order: dict) -> int:
     return toman * 10 if toman > 0 else 0
 
 
+def format_payable(order: dict) -> str:
+    """Show the exact invoice in rial and toman, without rounding fractional toman."""
+    rial = order_expected_rial(order)
+    whole, tenth = divmod(rial, 10)
+    toman = f"{whole:,}" + (f".{tenth}" if tenth else "")
+    return f"{rial:,} ریال ({toman} تومان)"
+
+
 def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, skew: int = 180) -> dict:
     """Return {status: matched|ambiguous|none, order, orders, reason}.
 
@@ -147,8 +155,7 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
     if rial <= 0:
         return {"status": "none", "order": None, "orders": [], "reason": ""}
     when = int(deposit.get("occurred_at") or deposit.get("received_at") or now)
-    dest = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4") or deposit.get("sms_account_last4"))
-    payer = _last4(deposit.get("payer_last4"))
+    dest = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4"))
     track = str(deposit.get("tracking") or "").strip()
 
     found = []
@@ -168,14 +175,9 @@ def match_deposit(deposit: dict, orders: list[dict], now: float | None = None, s
         found.append((o, bool(track and o_track and track == o_track)))
 
     if dest:
-        exact_dest = [pair for pair in found if _last4(pair[0].get("card_last4")) == dest]
-        if exact_dest:
-            found = exact_dest
-
-    if payer and len(found) > 1:
-        exact_payer = [pair for pair in found if _last4(pair[0].get("card_last4")) == payer]
-        if exact_payer:
-            found = exact_payer
+        # A reliable destination-card suffix must agree with the invoice. The
+        # payer's card and destination-account suffix are different identifiers.
+        found = [pair for pair in found if _last4(pair[0].get("card_last4")) == dest]
 
     orders_only = [o for o, _hit in found]
     if len(found) == 1:
@@ -236,7 +238,7 @@ _VP1 = re.compile(
 def parse_vp1(text: str) -> dict | None:
     cleaned = str(text or "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
     cleaned = re.sub(r"[​-‏‪-‮⁦-⁩﻿]", "", cleaned)
-    cleaned = re.sub(r"s+", " ", cleaned).strip().upper()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().upper()
     found = _VP1.search(cleaned)
     if not found:
         return None
@@ -315,53 +317,61 @@ def find_deposit(sms_id: str = "", event_id: str = "", rial: int = 0, occurred_a
         row = db.q("SELECT * FROM viracard_deposits WHERE event_id=? ORDER BY id ASC LIMIT 1", (eid,), one=True)
         if row:
             return row
-    if rial > 0 and occurred_at > 0:
-        row = db.q(
-            "SELECT * FROM viracard_deposits WHERE rial=? AND occurred_at=? ORDER BY id ASC LIMIT 1",
-            (int(rial), int(occurred_at)),
-            one=True,
-        )
-        if row:
-            return row
     return None
 
 
 def remember_deposit(deposit: dict, event_id: str = "") -> dict:
-    """Save an incoming deposit once so webhook retries & forwarders share one row."""
+    """Deduplicate stable IDs; quarantine ambiguous same-second transfers.
+
+    HTTP and VP1 can report the same transfer with different identifiers.
+    Amount/time alone cannot prove identity, and two genuine deposits can share
+    the same amount and timestamp. Preserve the second report for review rather
+    than auto-credit it twice or silently discard the evidence.
+    """
     ensure_tables()
     sms = _clean_id(deposit.get("sms_id"))
     eid = _clean_id(event_id)
     rial = int(deposit.get("rial") or 0)
     occurred = int(deposit.get("occurred_at") or 0)
-    existing = find_deposit(sms, eid, rial, occurred)
-    if existing:
-        return existing
+    tracking = str(deposit.get("tracking") or "")[:64]
+    card = _last4(deposit.get("sms_card_last4") or deposit.get("card_last4"))
     now = float(deposit.get("received_at") or time.time())
-    did = db.q(
-        "INSERT INTO viracard_deposits(sms_id,event_id,rial,occurred_at,received_at,tracking,"
-        "card_last4,sms_card_last4,sms_account_last4,payer_last4,consumed,order_id,result,created) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL,'',?)",
-        (
-            sms,
-            eid,
-            rial,
-            occurred,
-            now,
-            str(deposit.get("tracking") or "")[:64],
-            _last4(deposit.get("card_last4")),
-            _last4(deposit.get("sms_card_last4") or deposit.get("card_last4")),
-            _last4(deposit.get("sms_account_last4")),
-            _last4(deposit.get("payer_last4")),
-            time.time(),
-        ),
-    )
-    return db.q("SELECT * FROM viracard_deposits WHERE id=?", (did,), one=True)
+    c = db.conn()
+    try:
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            existing = c.execute("SELECT * FROM viracard_deposits WHERE (?<>'' AND sms_id=?) OR (?<>'' AND event_id=?) ORDER BY id LIMIT 1", (sms,sms,eid,eid)).fetchone()
+            if existing:
+                return dict(existing)
+            collision = False
+            if rial > 0 and occurred > 0:
+                for row in c.execute("SELECT * FROM viracard_deposits WHERE rial=? AND occurred_at=?", (rial,occurred)):
+                    old_tracking = str(row["tracking"] or "")
+                    old_card = _last4(row["sms_card_last4"] or row["card_last4"])
+                    if card and old_card and card != old_card:
+                        continue
+                    if tracking and old_tracking:
+                        if tracking == old_tracking:
+                            return dict(row)
+                        continue
+                    collision = True
+            did = c.execute(
+                "INSERT INTO viracard_deposits(sms_id,event_id,rial,occurred_at,received_at,tracking,"
+                "card_last4,sms_card_last4,sms_account_last4,payer_last4,consumed,order_id,result,created) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL,?,?)",
+                (sms,eid,rial,occurred,now,tracking,_last4(deposit.get("card_last4")),card,
+                 _last4(deposit.get("sms_account_last4")),_last4(deposit.get("payer_last4")),
+                 "collision" if collision else "",time.time()),
+            ).lastrowid
+            return dict(c.execute("SELECT * FROM viracard_deposits WHERE id=?", (did,)).fetchone())
+    finally:
+        c.close()
 
 
 def unmatched_deposits(limit: int = 50) -> list[dict]:
     ensure_tables()
     return db.q(
-        "SELECT * FROM viracard_deposits WHERE COALESCE(consumed,0)=0 ORDER BY id DESC LIMIT ?",
+        "SELECT * FROM viracard_deposits WHERE COALESCE(consumed,0)=0 AND COALESCE(result,'')<>'collision' ORDER BY id DESC LIMIT ?",
         (int(limit),),
     )
 

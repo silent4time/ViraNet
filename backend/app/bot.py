@@ -1,13 +1,12 @@
 """Admin notification bot. Telegram and Bale share the same Bot API shape
 (Bale base URL: https://tapi.bale.ai/bot<token>/). Uses long polling so no public webhook is needed.
 A filled Telegram card and a filled Bale card both receive the payment message."""
-import json, threading, time, logging, httpx
-from . import db, orders, gateway
+import json, threading, time, logging, hashlib, httpx
+from . import db, orders, gateway, viracard
 
 log = logging.getLogger("bot")
 BASES = {"telegram": "https://api.telegram.org", "bale": "https://tapi.bale.ai"}
 LOW_BALANCE_THRESHOLD = 1_000_000  # تومان
-_last_low_alert = 0.0
 _ALERT_COOLDOWN = 3600 * 6  # هر ۶ ساعت یک بار
 
 def _chat(platform, token, chat):
@@ -73,7 +72,7 @@ def _facts(o):
     return [
         f"نوع: {_kind(o)}",
         f"پلن: {o.get('plan_title') or '-'}",
-        f"مبلغ: {fmt(o.get('amount'))} تومان",
+        f"مبلغ: {viracard.format_payable(o)}",
         f"شماره سفارش: {o.get('id')}",
     ]
 
@@ -83,6 +82,65 @@ def _until(o):
     except Exception:
         return ""
     return str(body.get("expire_at_jalali") or body.get("expire_at") or "").strip()
+
+def _recipient(ep):
+    # Do not persist the endpoint token itself.
+    return hashlib.sha256((ep["platform"] + ":" + ep["token"] + ":" + ep["chat"]).encode()).hexdigest()
+
+
+def _claim_notice(o, event, ep):
+    oid = o["id"]
+    recipient = _recipient(ep)
+    if db.change("INSERT OR IGNORE INTO bot_notices(order_id,event,recipient,state,created) VALUES(?,?,?,'claimed',?)",
+                 (oid, event, recipient, time.time())):
+        return recipient, "new"
+    row = db.q("SELECT state FROM bot_notices WHERE order_id=? AND event=? AND recipient=?",
+               (oid, event, recipient), one=True)
+    return recipient, row["state"] if row else "claimed"
+
+
+def _notice_result(o, event, recipient, result):
+    args = (o["id"], event, recipient)
+    if isinstance(result, dict) and result.get("ok") is True:
+        db.change("UPDATE bot_notices SET state='sent' WHERE order_id=? AND event=? AND recipient=?", args)
+        return True
+    if isinstance(result, dict) and result.get("ok") is False:
+        # Explicit rejection: safe to retry. Timeout/disconnect is ambiguous;
+        # never automatically resend because the messenger may already have it.
+        db.change("DELETE FROM bot_notices WHERE order_id=? AND event=? AND recipient=?", args)
+        return False
+    db.change("UPDATE bot_notices SET state='uncertain' WHERE order_id=? AND event=? AND recipient=?", args)
+    log.warning("delivery uncertain for order %s event %s; not retrying automatically", o["id"], event)
+    return False
+
+
+def _order_notice(o, event, text, **extra):
+    targets = endpoints()
+    if not targets:
+        return False
+    complete = True
+    for ep in targets:
+        recipient, state = _claim_notice(o, event, ep)
+        if state != "new":
+            # Do not set the legacy all-sent flag while another worker is
+            # actively delivering; that worker may receive an explicit reject.
+            if state == "claimed":
+                complete = False
+                db.change("UPDATE bot_notices SET state='uncertain' WHERE order_id=? AND event=? AND recipient=? AND state='claimed' AND created<?",
+                          (o["id"], event, recipient, time.time() - 120))
+            continue
+        result = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text, **extra)
+        ok = _notice_result(o, event, recipient, result)
+        if ok and event == "registered":
+            message_id = (result.get("result") or {}).get("message_id")
+            if message_id is not None:
+                db.q("UPDATE orders SET tg_msg=? WHERE id=? AND COALESCE(tg_msg,'')=''", (str(message_id), o["id"]))
+        # A transport failure is not safe to retry; only a definitive API
+        # rejection leaves this recipient eligible on the next sweep.
+        if not ok and isinstance(result, dict) and result.get("ok") is False:
+            complete = False
+    return complete
+
 
 def notify_paid(o):
     """Order is done. Sent to the bot only, once, including an automatic bank match."""
@@ -95,13 +153,13 @@ def notify_paid(o):
     until = _until(o)
     if until:
         lines.append(f"اعتبار تا: {until}")
-    return announce("\n".join(lines))
+    return _order_notice(o, "paid", "\n".join(lines))
 
 def notify_rejected(o, reason=""):
     if not o:
         return False
     head = reason.strip() or "سفارش رد شد"
-    return announce(head + "\n\n" + "\n".join(_facts(o)))
+    return _order_notice(o, "rejected", head + "\n\n" + "\n".join(_facts(o)))
 
 def ask_admin(o):
     """After the SMS window, ask the admin to confirm or reject this deposit."""
@@ -113,30 +171,21 @@ def ask_admin(o):
         {"text": "تایید سفارش", "callback_data": f"ok:{o['id']}"},
         {"text": "رد سفارش", "callback_data": f"no:{o['id']}"},
     ]]}
-    ok = False
-    for ep in endpoints():
-        r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text, reply_markup=kb)
-        if r and r.get("ok"):
-            ok = True
-        else:
-            log.warning("bot %s ask failed: %s", ep["platform"], (r or {}).get("description") or r)
-    return ok
+    return _order_notice(o, "deadline", text, reply_markup=kb)
 
-_notice_lock = threading.Lock()
 
 def announce_paid(o):
-    """Send the confirmation once. A second caller, even on another thread, does not repeat it."""
+    """Durable per-order/recipient claim is shared by workers and survives restarts."""
     if not o or not o.get("id"):
         return False
-    with _notice_lock:
-        row = db.q("SELECT status, paid_notified FROM orders WHERE id=?", (o["id"],), one=True)
-        if not row or str(row.get("status") or "") != "done" or int(row.get("paid_notified") or 0):
-            return False
-        db.q("UPDATE orders SET paid_notified=1 WHERE id=? AND COALESCE(paid_notified,0)=0", (o["id"],))
-    if notify_paid(o):
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True)
+    if not fresh or fresh.get("status") != "done" or int(fresh.get("paid_notified") or 0):
+        return False
+    if notify_paid(fresh):
+        db.change("UPDATE orders SET paid_notified=1 WHERE id=?", (o["id"],))
         return True
-    db.q("UPDATE orders SET paid_notified=0 WHERE id=?", (o["id"],))
     return False
+
 
 def catch_up_paid(now=None):
     """If the SMS already finished an order and the bot never said so, say it once.
@@ -192,7 +241,8 @@ def sweep_deadlines(now=None):
         status = str(o.get("status") or "")
         if status == "processing" and now - float(o.get("expires") or 0) < 180:
             continue
-        if not ask_admin(o):
+        o = db.q("SELECT * FROM orders WHERE id=? AND COALESCE(deadline_alerted,0)=0 AND status NOT IN ('done','rejected','expired','cancelled')", (o["id"],), one=True)
+        if not o or not ask_admin(o):
             continue
         db.q("UPDATE orders SET deadline_alerted=1 WHERE id=?", (o["id"],))
 
@@ -214,20 +264,21 @@ def fmt(n):
     return f"{int(n or 0):,}"
 
 def notify_order(o):
-    text = "سفارش ثبت شد\n\n" + "\n".join(_facts(o)) + "\nمنتظر پیامک واریز هستیم."
-    sent = None
-    for ep in endpoints():
-        r = call_ep(ep, "sendMessage", chat_id=ep["chat"], text=text)
-        if r and r.get("ok") and sent is None:
-            sent = r
-    if sent:
-        db.q("UPDATE orders SET tg_msg=? WHERE id=?", (str(sent["result"]["message_id"]), o["id"]))
+    if not o:
+        return False
+    fresh = db.q("SELECT * FROM orders WHERE id=?", (o["id"],), one=True)
+    if not fresh:
+        return False
+    if fresh.get("tg_msg") and not db.q("SELECT 1 FROM bot_notices WHERE order_id=? AND event='registered'", (o["id"],), one=True):
+        return False
+    text = "سفارش ثبت شد\n\n" + "\n".join(_facts(fresh)) + "\nمنتظر پیامک واریز هستیم."
+    return _order_notice(fresh, "registered", text)
 
 def notify_receipt(o, photo: bytes, mime: str):
     """Send the customer's bank-receipt photo to every configured admin chat."""
     kind = "خرید اکانت جدید" if o["kind"] == "new" else f"تمدید اکانت {o['username']}"
     caption = (f"رسید ارسال شد\n\nنوع: {kind}\nپلن: {o['plan_title']}\n"
-               f"مبلغ: {fmt(o['amount'])} تومان\nشماره سفارش: {o['id']}\n"
+               f"مبلغ: {viracard.format_payable(o)}\nشماره سفارش: {o['id']}\n"
                f"ایمیل: {o.get('customer_email') or '-'}\n\n"
                f"اگر پیامک واریز قبلاً با این فاکتور جور شده باشد، با رسیدن این عکس سفارش تکمیل می‌شود. وگرنه از دکمه‌ها استفاده کنید.")
     kb = {"inline_keyboard": [[{"text": "تایید سفارش", "callback_data": f"ok:{o['id']}"},
@@ -236,6 +287,12 @@ def notify_receipt(o, photo: bytes, mime: str):
     sent = False
     notes = []
     for ep in endpoints():
+        recipient, state = _claim_notice(o, "receipt", ep)
+        if state != "new":
+            sent |= state == "sent"
+            if state in ("claimed", "uncertain"):
+                notes.append("وضعیت تحویل رسید نامشخص است؛ برای جلوگیری از تکرار، دوباره ارسال نشد.")
+            continue
         url = f"{BASES[ep['platform']]}/bot{ep['token']}/sendPhoto"
         try:
             resp = httpx.post(url, data={
@@ -246,9 +303,10 @@ def notify_receipt(o, photo: bytes, mime: str):
             r = resp.json()
         except Exception as e:
             log.warning("bot %s receipt failed: %s", ep["platform"], e)
-            notes.append(ep["platform"] + ": " + str(e))
+            _notice_result(o, "receipt", recipient, None)
+            notes.append(ep["platform"] + ": وضعیت تحویل نامشخص است")
             continue
-        if r and r.get("ok"):
+        if _notice_result(o, "receipt", recipient, r):
             sent = True
         else:
             desc = (r or {}).get("description") or resp.text[:180]
@@ -309,16 +367,16 @@ def wallet_toman():
 
 def check_low_balance():
     """اگر موجودی زیر ۱ میلیون بود و قبلاً اعلان نداده بود، پیام می‌فرستد."""
-    global _last_low_alert
     now = time.time()
-    if now - _last_low_alert < _ALERT_COOLDOWN:
-        return
     try:
         amount = wallet_toman()
         if amount is None or amount >= LOW_BALANCE_THRESHOLD:
             return
+        if not db.change("INSERT INTO settings(key,value) VALUES('bot_last_low_alert',?) "
+                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(settings.value AS REAL)<?",
+                         (json.dumps(now), now - _ALERT_COOLDOWN)):
+            return
         send(f"⚠️ موجودی ویرانت زیر ۱ میلیون تومان است\n\nموجودی فعلی: {fmt(amount)} تومان")
-        _last_low_alert = now
     except Exception as e:
         log.warning("low balance check failed: %s", e)
 
@@ -330,12 +388,20 @@ def check_recharge():
         amount = wallet_toman()
         if amount is None:
             return
-        raw = db.get("bot_last_balance")
+        c = db.conn()
         try:
-            previous = int(raw) if raw not in (None, "") else None
-        except (TypeError, ValueError):
-            previous = None
-        db.put("bot_last_balance", amount)
+            with c:
+                c.execute("BEGIN IMMEDIATE")
+                row = c.execute("SELECT value FROM settings WHERE key='bot_last_balance'").fetchone()
+                raw = json.loads(row["value"]) if row else None
+                try:
+                    previous = int(raw) if raw not in (None, "") else None
+                except (TypeError, ValueError):
+                    previous = None
+                c.execute("INSERT INTO settings(key,value) VALUES('bot_last_balance',?) "
+                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (json.dumps(amount),))
+        finally:
+            c.close()
         if previous is None:
             return
         added = amount - previous
@@ -343,8 +409,7 @@ def check_recharge():
             return
         send(f"✅ موجودی شارژ شد\n\nمبلغ شارژ: {fmt(added)} تومان\nموجودی جدید: {fmt(amount)} تومان")
         if amount >= LOW_BALANCE_THRESHOLD:
-            global _last_low_alert
-            _last_low_alert = 0.0
+            db.put("bot_last_low_alert", 0)
     except Exception as e:
         log.warning("recharge check failed: %s", e)
 
@@ -380,7 +445,7 @@ def _handle(ep, cb):
     elif not done:
         call_ep(ep, "sendMessage", chat_id=cid, text=("تأیید سفارش انجام نشد\n\n" + str(res))[:4000])
 
-def loop():
+def _poll_loop():
     offsets = {"telegram": 0, "bale": 0}
     last_balance_check = 0.0
     last_orders = 0.0
@@ -418,5 +483,26 @@ def loop():
         if not progressed:
             time.sleep(5)
 
+def loop():
+    # The deployed backend is Linux. Multiple uvicorn workers share one
+    # database; only one may poll the bot at a time. A standby takes over when
+    # the owning worker exits; order claims still protect direct API callers.
+    try:
+        import fcntl
+    except ImportError:
+        _poll_loop()
+        return
+    with (db.DATA_DIR / "bot-poll.lock").open("a") as lockfile:
+        fcntl.flock(lockfile, fcntl.LOCK_EX)
+        _poll_loop()
+
+
+_start_lock = threading.Lock()
+_started = False
+
 def start():
-    threading.Thread(target=loop, daemon=True).start()
+    global _started
+    with _start_lock:
+        if not _started:
+            _started = True
+            threading.Thread(target=loop, daemon=True).start()
