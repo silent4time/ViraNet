@@ -1013,12 +1013,12 @@
   load();
   setInterval(function () {
     if (!data || screen !== "bill" || !pending()) return;
-    var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0) + ":" + [o.pay_number, o.pay_holder, o.pay_bank, o.account_number, o.iban].join("|"); }).join(",");
+    var before = (data.orders || []).map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0) + ":" + [o.pay_number, o.pay_holder, o.pay_bank, o.account_number, o.iban].map(function (v) { return encodeURIComponent(v || ""); }).join("|"); }).join(",");
     fetch("/shop/orders", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j.ok || screen !== "bill") return;
       data.orders = stamp(j.orders);
       if (busy) return;
-      var after = data.orders.map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0) + ":" + [o.pay_number, o.pay_holder, o.pay_bank, o.account_number, o.iban].join("|"); }).join(",");
+      var after = data.orders.map(function (o) { return o.id + ":" + o.status + ":" + (o.receipt ? 1 : 0) + ":" + [o.pay_number, o.pay_holder, o.pay_bank, o.account_number, o.iban].map(function (v) { return encodeURIComponent(v || ""); }).join("|"); }).join(",");
       if (after === before) return;
       var ids = data.orders.map(function (o) { return o.id + ":"; });
       if (before && before.split(",").some(function (b) { return !ids.some(function (i) { return b.indexOf(i) === 0; }); })) say("سفارش بسته شد. اگر مبلغی واریز کرده‌اید با پشتیبانی تماس بگیرید.", true);
