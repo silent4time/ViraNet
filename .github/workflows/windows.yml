@@ -368,7 +368,7 @@ jobs:
         run: |
           if ("${{ steps.upload.outcome }}" -eq "success") {
             "Setup uploaded as the viranet-${{ steps.ver.outputs.name }}-windows artifact." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          } elseif ("${{ steps.upload.outcome }}" -ne "") {
+          } elseif ("${{ steps.upload.outcome }}" -notin @("", "skipped")) {
             "The setup was built, but the artifact upload failed (often the account Actions storage quota). Re-run later." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
 

@@ -58,7 +58,10 @@ jobs:
         run: |
           args=(-PviranetUnsigned)
           if [ -n "$VIRANET_BACKEND_URL" ]; then args+=("-PviranetBackendUrl=$VIRANET_BACKEND_URL"); fi
-          ./gradlew :main:assembleSkeletonOvpn23Release "${args[@]}" --no-daemon
+          # The native build/packager exhausted the default 384 MiB metaspace.
+          # Keep memory bounded on standard GitHub runners and report stack traces on failure.
+          ./gradlew :main:assembleSkeletonOvpn23Release "${args[@]}" --no-daemon --max-workers=4 \
+            '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' --stacktrace
 
       - name: Test the offline template builder
         run: python3 -m unittest discover -s scripts -p test_prepare_template_apk.py
@@ -129,7 +132,7 @@ jobs:
           if-no-files-found: error
 
       - name: Record artifact result
-        if: always() && steps.upload.outcome != ''
+        if: always() && steps.upload.outcome != '' && steps.upload.outcome != 'skipped'
         run: |
           if [ "${{ steps.upload.outcome }}" = "success" ]; then
             echo "Signed APK uploaded as the viranet-android-signed artifact." >> "$GITHUB_STEP_SUMMARY"
