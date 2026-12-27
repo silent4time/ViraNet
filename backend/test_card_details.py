@@ -76,6 +76,16 @@ class DetailsTests(unittest.TestCase):
             with self.assertRaises(ValueError): viracard.normalize_account(value)
         with self.assertRaises(ValueError): viracard.normalize_iban("IR"+"1"*23)
 
+    def test_iban_bare_digits_and_check_digit_range(self):
+        self.assertEqual(viracard.normalize_iban(IBAN[2:].translate(FA)), IBAN)
+        for bad_check in ("00", "01", "99"):
+            # Construct a synthetic IBAN that passes mod-97 but uses disallowed
+            # check digits, ensuring the range check is independent.
+            bban = next(str(i).zfill(22) for i in range(97)
+                        if int(str(i).zfill(22) + "1827" + bad_check) % 97 == 1)
+            with self.assertRaises(ValueError):
+                viracard.normalize_iban("IR" + bad_check + bban)
+
     def test_api_legacy_omitted_fields_preserved(self):
         cid=self.card(account_number=ACCOUNT,iban=IBAN)
         r=self.c.post("/admin/viracard/cards",json={"number":CARD,"holder":"updated","bank":"bank"},headers=headers(self.c))

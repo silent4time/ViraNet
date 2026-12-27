@@ -129,9 +129,11 @@ def normalize_iban(value: str) -> str:
         raise ValueError("شماره شبا باید متن باشد.")
     clean = re.sub(r"[\s-]+", "", value.translate(_TRANSFER_DIGITS)).upper()
     if clean:
+        if re.fullmatch(r"[0-9]{24}", clean):
+            clean = "IR" + clean
         if not re.fullmatch(r"IR[0-9]{24}", clean):
             raise ValueError("شماره شبا باید با IR شروع شود و ۲۴ رقم داشته باشد.")
-        if int(clean[4:] + "1827" + clean[2:4]) % 97 != 1:
+        if not (2 <= int(clean[2:4]) <= 98) or int(clean[4:] + "1827" + clean[2:4]) % 97 != 1:
             raise ValueError("شماره شبا معتبر نیست (رقم کنترل اشتباه است).")
     return clean
 
