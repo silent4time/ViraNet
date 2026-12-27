@@ -48,6 +48,7 @@ jobs:
           for f in test_admin_panel.py test_login.py test_orders_remote.py test_panel_mirror.py test_pay_timer.py test_payment_integrity.py test_shop.py test_update_security.py test_v1_features.py; do
             python -m unittest "$f"
           done
+          python tests_smoke.py
 
   windows:
     runs-on: windows-latest

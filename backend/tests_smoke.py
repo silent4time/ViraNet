@@ -34,11 +34,15 @@ os.environ["VIRANET_ORDERS_ENABLED"] = "1"   # mocked below; no real gateway cal
 sent = []
 from app import db as _db
 _db.put("tg_bot_token", "123:test-token"); _db.put("tg_chat_id", "1")   # fake values; call_ep is mocked
+main.viracard_routes.viracard.save_card("1111222233331234", "نمونه", "نمونه")  # synthetic valid-length card
+_db.q("UPDATE plans SET price_toman=1000 WHERE id=1")
 with mock.patch.object(bot, "call_ep", side_effect=lambda ep, m, **d: sent.append((m, d)) or {"ok": True, "result": {"message_id": 5}}):
     o = c.post("/api/orders", json={"kind": "new", "plan_id": 1, "tracking": "123456", "card_last4": "1234"}).json()
-print("bot msg:", sent[0][1]["text"].splitlines()[0], sent[0][1]["reply_markup"]["inline_keyboard"][0][0]["text"])
+assert o.get("id") and sent, (o, sent)
+assert sent[0][1]["text"].startswith("سفارش ثبت شد") and not sent[0][1].get("reply_markup")
+print("bot msg:", sent[0][1]["text"].splitlines()[0])
 created = {"ok": True, "_http": 200, "username": "user9", "password": "Pw9", "expire_at_jalali": "1405-10-01"}
-with mock.patch.object(gateway, "create", return_value=created) as cr:
+with mock.patch.object(gateway, "create", return_value=created) as cr, mock.patch.object(bot, "call_ep", return_value={"ok": True}):
     from app import orders; print(orders.approve(o["id"])); print("create args:", cr.call_args)
 print(c.get(f"/api/orders/{o['id']}", params={"token": o["token"]}).json())
 print(c.get("/api/config").json())
@@ -76,5 +80,7 @@ assert main.merge_ovpn([sample, sample.replace("PLACEHOLDER", "OTHER").replace("
 two = main.merge_ovpn([sample, sample.replace("1194 udp", "70 tcp")])
 assert [l for l in two.splitlines() if l.startswith("remote")] == ["remote example.test 1194 udp", "remote example.test 70 tcp"]
 cfg = c.get("/api/config").json()
-assert cfg["card_number"] == "0000" and cfg["plans"][0]["title"] == "نمونه" and "gateway" not in cfg
+assert _db.get("card_number") == "0000"  # legacy setup value is imported
+assert cfg["card_number"] == "1111222233331234"  # checkout only uses ViraCard entries
+assert cfg["plans"][0]["title"] == "نمونه" and "gateway" not in cfg
 print("setup import OK")
