@@ -351,6 +351,7 @@ jobs:
           if (Test-Path windows/artifacts/screens) { Copy-Item windows/artifacts/screens/*.png windows/artifacts/out/ }
 
       - name: Upload the setup
+        if: github.event_name != 'workflow_dispatch' || inputs.attach_to_release == ''
         id: upload
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -375,7 +376,7 @@ jobs:
       # temporary branch instead, the setup encrypted with the signing password (it carries config.json).
       # Delete the ci-out/* branch after downloading.
       - name: Fallback when artifact storage is full
-        if: steps.upload.outcome == 'failure' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: steps.upload.outcome == 'failure' && github.event_name == 'workflow_dispatch' && inputs.attach_to_release == ''
         shell: pwsh
         env:
           SIGN_PASSWORD: ${{ secrets.VIRANET_WIN_SIGN_PASSWORD }}
@@ -404,7 +405,7 @@ jobs:
           "Artifact storage full: output pushed to branch $branch (setup encrypted). Delete the branch after download." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       # Only by hand, after the owner approves a release: Actions → Windows client → Run workflow → tag.
-      - name: Attach the setup to an existing release
+      - name: Attach the signed setup and complete the draft checksum manifest
         if: github.event_name == 'workflow_dispatch' && inputs.attach_to_release != '' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -412,9 +413,31 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.name }}"
+          if ($ver -ne (Get-Content VERSION -Raw).Trim() -or $env:TAG -ne "v$ver") { throw "Release version mismatch" }
           $setup = "windows/artifacts/out/viranet-$ver-windows.exe"
           if ("${{ steps.cert.outputs.enabled }}" -ne "true") { throw "Refusing to attach an unsigned setup" }
-          gh release view $env:TAG --repo "${{ github.repository }}" | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "Release $env:TAG does not exist" }
+          $release = gh release view $env:TAG --repo "${{ github.repository }}" --json isDraft,targetCommitish,tagName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $release.isDraft -or $release.tagName -ne $env:TAG) { throw "Release must be the approved draft" }
+          $target = $release.targetCommitish
+          if ($target -eq "main") {
+            $target = gh api "repos/${{ github.repository }}/commits/main" --jq .sha
+            if ($LASTEXITCODE -ne 0) { throw "Cannot resolve main" }
+          }
+          if ($target -ne $env:GITHUB_SHA) { throw "Draft targets a different commit" }
+          $manifest = Join-Path $env:RUNNER_TEMP "SHA256SUMS"
+          gh release download $env:TAG --repo "${{ github.repository }}" --pattern SHA256SUMS --output $manifest
+          if ($LASTEXITCODE -ne 0) { throw "Run the Android draft attachment workflow first" }
+          $entries = @(Get-Content $manifest | Where-Object { $_ -match '^[a-f0-9]{64}  viranet-.+\.apk$' })
+          $escaped = [regex]::Escape($ver)
+          if ($entries.Count -ne 2 -or -not ($entries -match "^[a-f0-9]{64}  viranet-$escaped\.apk$") -or -not ($entries -match '^[a-f0-9]{64}  viranet-template\.apk$')) {
+            throw "Draft APK checksum manifest is incomplete"
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
+          $line = "$hash  viranet-$ver-windows.exe"
+          if ($line -ne (Get-Content windows/artifacts/out/SHA256SUMS-windows -Raw).Trim()) { throw "Windows hash mismatch" }
+          @($entries + $line) | Set-Content -Encoding ascii $manifest
           gh release upload $env:TAG $setup --repo "${{ github.repository }}" --clobber
-          "Attached viranet-$ver-windows.exe to $env:TAG. Add the line from SHA256SUMS-windows to the release SHA256SUMS." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if ($LASTEXITCODE -ne 0) { throw "Windows setup upload failed" }
+          gh release upload $env:TAG $manifest --repo "${{ github.repository }}" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Combined manifest upload failed" }
+          "Attached signed Windows setup and combined SHA256SUMS to the approved draft." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
