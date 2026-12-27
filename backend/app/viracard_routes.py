@@ -21,7 +21,7 @@ _MATCH_LOCK = threading.Lock()
 def open_orders_for_virapay():
     """Open invoices ViraPay can match. A receipt photo is not required."""
     now = time.time()
-    rows = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
+    rows = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC")
     items = []
     for order in rows:
         created = float(order.get("created") or 0)
@@ -82,9 +82,10 @@ def settle_saved_payment(order):
     if not _MATCH_LOCK.acquire(timeout=2.0):
         return False
     try:
+        open_orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review')")
         for dep in viracard.unmatched_deposits(50):
-            res = viracard.match_deposit(dep, [order])
-            if res["status"] != "matched":
+            res = viracard.match_deposit(dep, open_orders)
+            if res["status"] != "matched" or res["order"]["id"] != order["id"]:
                 continue
             if not ordmod.claim_saved_deposit(dep["id"], order["id"]):
                 continue
@@ -101,6 +102,8 @@ def _settle_deposit(dep_row, open_orders, sync_finish=False):
         oid = int(dep_row["order_id"])
         return "matched", oid
 
+    if dep_row.get("result") == "collision":
+        return "ambiguous", None
     result = viracard.match_deposit(dep_row, open_orders)
     if result["status"] != "matched" or not result.get("order"):
         return result["status"], None
@@ -110,12 +113,6 @@ def _settle_deposit(dep_row, open_orders, sync_finish=False):
     if not ordmod.claim_saved_deposit(dep_row["id"], oid):
         return "none", None
 
-    fresh = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True) or {}
-    if fresh.get("status") in ("done", "processing"):
-        return "matched", oid
-
-    db.q("UPDATE orders SET status='processing', updated=? WHERE id=? AND status IN ('pending','review')",
-         (time.time(), oid))
     if sync_finish:
         _finish_order(oid)
     else:
@@ -183,7 +180,7 @@ def register(app):
             return JSONResponse({"ok": False, "error": "busy"}, status_code=503)
         try:
             deposit = _deposit_from_payload(data)
-            open_orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
+            open_orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC")
             result = viracard.match_deposit(deposit, open_orders)
             status = result["status"]
             match_word = "yes" if status == "matched" else ("ambiguous" if status == "ambiguous" else "no")
@@ -235,7 +232,7 @@ def register(app):
                 db.q("INSERT OR IGNORE INTO viracard_events(event_id,kind,payload,created) VALUES(?,?,?,?)",
                      (event_id, "payment", raw[:2000], time.time()))
             dep_row = viracard.remember_deposit(deposit, event_id)
-            open_orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
+            open_orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC")
             word, order_id = _settle_deposit(dep_row, open_orders, sync_finish=False)
         finally:
             _MATCH_LOCK.release()
@@ -288,7 +285,7 @@ def register(app):
             return JSONResponse({"ok": False, "error": "busy"}, status_code=503)
         try:
             dep_row = viracard.remember_deposit(deposit, "vp1-" + parsed["nonce"] + "-" + str(parsed["ts"]))
-            open_orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC LIMIT 50")
+            open_orders = db.q("SELECT * FROM orders WHERE status IN ('pending','review') ORDER BY created DESC")
             word, order_id = _settle_deposit(dep_row, open_orders, sync_finish=False)
         finally:
             _MATCH_LOCK.release()

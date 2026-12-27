@@ -58,9 +58,15 @@ jobs:
         run: |
           args=(-PviranetUnsigned)
           if [ -n "$VIRANET_BACKEND_URL" ]; then args+=("-PviranetBackendUrl=$VIRANET_BACKEND_URL"); fi
-          ./gradlew :main:assembleSkeletonOvpn23Release "${args[@]}" --no-daemon
+          # The native build/packager exhausted the default 384 MiB metaspace.
+          # Keep memory bounded on standard GitHub runners and report stack traces on failure.
+          ./gradlew :main:assembleSkeletonOvpn23Release "${args[@]}" --no-daemon --max-workers=4 \
+            '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' --stacktrace
 
-      - name: Sign with the official Android key from GitHub secrets
+      - name: Test the offline template builder
+        run: python3 -m unittest discover -s scripts -p test_prepare_template_apk.py
+
+      - name: Sign the full and template APKs with the official Android key
         env:
           KS_B64: ${{ secrets.VIRANET_ANDROID_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.VIRANET_ANDROID_KEYSTORE_PASSWORD }}
@@ -72,42 +78,61 @@ jobs:
             echo "::error::Android signing secrets are missing"; exit 1
           fi
           umask 077
-          ks="$RUNNER_TEMP/viranet-release.p12"
+          work=$(mktemp -d "$RUNNER_TEMP/viranet-sign.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          ks="$work/release.p12"
           printf '%s' "$KS_B64" | base64 -d > "$ks"
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           out=android/main/build/outputs/apk/skeletonOvpn23/release
-          apk=$(ls "$out"/*.apk | grep -v -- '-signed' | head -1)
+          apk=$(ls "$out"/*.apk | head -1)
           ver=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/main/build.gradle.kts | head -1)
-          "$bt/zipalign" -p -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
-          printf '%s' "$KS_PASS" > "$RUNNER_TEMP/ks.pass"
-          printf '%s' "${KEY_PASS:-$KS_PASS}" > "$RUNNER_TEMP/key.pass"
-          "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-pass "file:$RUNNER_TEMP/ks.pass" \
-            --ks-key-alias "$KEY_ALIAS" --key-pass "file:$RUNNER_TEMP/key.pass" \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out "$out/viranet-$ver-signed.apk" "$RUNNER_TEMP/aligned.apk"
-          rm -f "$ks" "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass" "$RUNNER_TEMP/aligned.apk"
-          "$bt/apksigner" verify --verbose --print-certs "$out/viranet-$ver-signed.apk" | tee "$RUNNER_TEMP/verify.txt"
+          test "$ver" = "$(cat VERSION)"
+          python3 scripts/prepare_template_apk.py "$apk" "$work/template-unsigned.apk"
+          printf '%s' "$KS_PASS" > "$work/ks.pass"
+          printf '%s' "${KEY_PASS:-$KS_PASS}" > "$work/key.pass"
+          mkdir -p "$RUNNER_TEMP/viranet-release"
+          dist="$RUNNER_TEMP/viranet-release"
           want=dfcb83370d33f7cfcc8833375b2832aacb0a206b232334a1a106b44227f96ab2
-          got=$(grep -m1 'SHA-256 digest' "$RUNNER_TEMP/verify.txt" | awk '{print tolower($NF)}')
-          if [ "$got" != "$want" ]; then echo "::error::APK is not signed with the official viranet key"; exit 1; fi
-          echo "Signed viranet-$ver-signed.apk with the official key (SHA-256 $got)" >> "$GITHUB_STEP_SUMMARY"
-          (cd "$out" && sha256sum "viranet-$ver-signed.apk" > SHA256SUMS)
+          sign() {
+            local src="$1" dest="$2"
+            "$bt/zipalign" -p -f 4 "$src" "$work/aligned.apk"
+            "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-pass "file:$work/ks.pass" \
+              --ks-key-alias "$KEY_ALIAS" --key-pass "file:$work/key.pass" \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+              --out "$dest" "$work/aligned.apk"
+            "$bt/apksigner" verify --verbose --print-certs "$dest" | tee "$work/verify.txt"
+            local got
+            got=$(grep -m1 'SHA-256 digest' "$work/verify.txt" | awk '{print tolower($NF)}')
+            test "$got" = "$want"
+            echo "Verified $(basename "$dest") with official Android signing certificate SHA-256 $got" >> "$GITHUB_STEP_SUMMARY"
+          }
+          sign "$apk" "$dist/viranet-$ver.apk"
+          sign "$work/template-unsigned.apk" "$dist/viranet-template.apk"
+          python3 - "$dist/viranet-template.apk" <<'PYVERIFY'
+          import json, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              cfg = json.loads(z.read("assets/config.json"))
+              assert cfg["backend_url"] == "" and "key_passphrase" not in cfg
+              assert set(cfg) == {"backend_url", "app_name", "server_group"}
+          PYVERIFY
+          (cd "$dist" && sha256sum "viranet-$ver.apk" viranet-template.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
 
       # Artifact storage is shared by the whole account and is sometimes full; the signing result
       # above is what matters, so a failed upload is reported but does not fail the run.
-      - name: Upload the signed APK
+      - name: Upload the signed APKs
+        if: github.event_name != 'workflow_dispatch' || inputs.attach_to_release == ''
         id: upload
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: viranet-android-signed
           path: |
-            android/main/build/outputs/apk/skeletonOvpn23/release/*-signed.apk
-            android/main/build/outputs/apk/skeletonOvpn23/release/SHA256SUMS
+            ${{ runner.temp }}/viranet-release/*.apk
+            ${{ runner.temp }}/viranet-release/SHA256SUMS
           if-no-files-found: error
 
       - name: Record artifact result
-        if: always() && steps.upload.outcome != ''
+        if: always() && steps.upload.outcome != '' && steps.upload.outcome != 'skipped'
         run: |
           if [ "${{ steps.upload.outcome }}" = "success" ]; then
             echo "Signed APK uploaded as the viranet-android-signed artifact." >> "$GITHUB_STEP_SUMMARY"
@@ -115,18 +140,24 @@ jobs:
             echo "The signed APK was built and verified, but the artifact upload failed (often the account Actions storage quota). Re-run later." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Same gate as the Windows workflow: only a manual run, and only the tag the owner named.
-      - name: Attach the APK to an existing release
+      # Only for the explicitly approved new draft, never an existing public release.
+      - name: Attach both APKs and Android checksums to the approved draft
         if: github.event_name == 'workflow_dispatch' && inputs.attach_to_release != '' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.attach_to_release }}
         run: |
           set -euo pipefail
-          ver=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/main/build.gradle.kts | head -1)
-          src="android/main/build/outputs/apk/skeletonOvpn23/release/viranet-$ver-signed.apk"
-          test -f "$src"
-          cp "$src" "viranet-$ver.apk"
-          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null
-          gh release upload "$TAG" "viranet-$ver.apk" --repo "${{ github.repository }}" --clobber
-          sha256sum "viranet-$ver.apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          ver=$(cat VERSION)
+          test "$TAG" = "v$ver"
+          release=$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,targetCommitish,tagName)
+          test "$(jq -r .isDraft <<<"$release")" = true
+          test "$(jq -r .tagName <<<"$release")" = "$TAG"
+          target=$(jq -r .targetCommitish <<<"$release")
+          if [[ "$target" = main ]]; then
+            target=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+          fi
+          test "$target" = "$GITHUB_SHA"
+          dist="$RUNNER_TEMP/viranet-release"
+          (cd "$dist" && sha256sum -c SHA256SUMS)
+          gh release upload "$TAG" "$dist/viranet-$ver.apk" "$dist/viranet-template.apk" "$dist/SHA256SUMS" --repo "${{ github.repository }}" --clobber

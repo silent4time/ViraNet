@@ -1,14 +1,12 @@
 namespace ViraNet;
 
 /// <summary>
-/// Windows client version 1.0.1 (code 1001). The 1.0.0 screen redesign was reverted;
-/// the window is the 0.7.6 layout again.
-/// The repository VERSION file is the server/panel version and is numbered separately.
+/// Windows client version is synchronized with the server and Android release.
 /// </summary>
 public static class AppVersion
 {
-    public const string Name = "1.0.21";
-    public const long Code = 1021;
+    public const string Name = "1.0.22";
+    public const long Code = 1022;
 
     /// <summary>Same numbering as the Android app and the backend: 0.7.0 → 700, 0.6.11 → 611.</summary>
     public static long CodeOf(string? version)

@@ -9,7 +9,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login, ovpnutil, profiles, viracard_routes, coupons
+from . import db, gateway, orders, bot, updater, apkinfo, updateguard, login, ovpnutil, profiles, viracard, viracard_routes, coupons
 
 HERE = pathlib.Path(__file__).resolve().parent
 log = logging.getLogger("viranet")
@@ -485,7 +485,8 @@ def api_order_cancel(oid: int, token: str):
         log.warning("payment check before cancel failed", exc_info=True)
     if o.get("status") != "pending" or o.get("receipt") or _receipt_job.get(oid) == "sending":
         raise HTTPException(409, "این سفارش دیگر قابل لغو نیست.")
-    orders._set(oid, status="cancelled")
+    if not orders.cancel_unpaid(oid):
+        raise HTTPException(409, "این سفارش دیگر قابل لغو نیست.")
     try:
         bot.notify_rejected(o, "سفارش توسط مشتری لغو شد")
     except Exception:
@@ -1262,10 +1263,15 @@ async def shop_cancel_order(req: Request):
     row = db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True)
     if not row or not hmac.compare_digest(str(row.get("token") or ""), str(owned["token"])):
         return JSONResponse({"ok": False, "error": "\u0641\u0627\u06a9\u062a\u0648\u0631 \u067e\u06cc\u062f\u0627 \u0646\u0634\u062f."}, status_code=404)
+    try:
+        viracard_routes.settle_saved_payment(row)
+        row = orders.refresh(db.q("SELECT * FROM orders WHERE id=?", (oid,), one=True))
+    except Exception:
+        log.warning("payment check before web cancel failed", exc_info=True)
     if row.get("status") != "pending":
         return JSONResponse({"ok": False, "error": "\u0627\u06cc\u0646 \u0641\u0627\u06a9\u062a\u0648\u0631 \u062f\u06cc\u06af\u0631 \u0642\u0627\u0628\u0644 \u0644\u063a\u0648 \u0646\u06cc\u0633\u062a."}, status_code=409)
-    if not orders.reject(oid):
-        return {"ok": True, "orders": _shop_live_orders(req)}
+    if not orders.cancel_unpaid(oid):
+        return JSONResponse({"ok": False, "error": "این فاکتور دیگر قابل لغو نیست."}, status_code=409)
     try:
         bot.notify_rejected(row, "سفارش توسط مشتری لغو شد")
     except Exception:
@@ -1288,7 +1294,10 @@ _receipt_note = {}
 
 def _start_receipt(oid, row, blob, mime):
     # Holds off auto-cancel while the photo is on its way to the admin.
-    db.q("UPDATE orders SET receipt_started=? WHERE id=?", (time.time(), oid))
+    now = time.time()
+    if not db.change("UPDATE orders SET receipt_started=? WHERE id=? AND status IN ('pending','review','processing') "
+                     "AND COALESCE(receipt,0)=0 AND COALESCE(receipt_started,0)<?", (now, oid, now - 120)):
+        return
     _receipt_job[oid] = "sending"
     threading.Thread(target=_deliver_receipt, args=(oid, row, blob, mime), daemon=True).start()
 
@@ -1302,6 +1311,7 @@ def _deliver_receipt(oid, row, blob, mime):
         ok, note = bot.notify_receipt(row, blob, mime)
         if not ok:
             if not _receipt_saved(oid):
+                db.q("UPDATE orders SET receipt_started=0 WHERE id=? AND COALESCE(receipt,0)=0", (oid,))
                 _receipt_job[oid] = "failed"
                 _receipt_note[oid] = note or "ربات مدیر عکس را قبول نکرد."
             return
@@ -1452,6 +1462,7 @@ def _order_rows(rows):
         except Exception:
             exp = ""
         d["expire"] = exp or "—"
+        d["payable"] = viracard.format_payable(d)
         # Add Shamsi and Gregorian display strings
         created = d.get("created") or 0
         try:
