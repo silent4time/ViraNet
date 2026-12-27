@@ -770,9 +770,20 @@ public class ManagementAndExitTests
     [Fact]
     public void Version_code_matches_android()
     {
-        // Windows client 1.0.21 (code 1021).
-        Assert.Equal(1021, AppVersion.Code);
-        Assert.Equal("1.0.21", AppVersion.Name);
+        // Read Android's real version and the repository release number.
+        // A hardcoded prior version made this test fail on every version bump.
+        DirectoryInfo? root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "android", "main", "build.gradle.kts")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var gradle = File.ReadAllText(Path.Combine(root!.FullName, "android", "main", "build.gradle.kts"));
+        var code = System.Text.RegularExpressions.Regex.Match(gradle, @"(?m)^\s*versionCode\s*=\s*(\d+)\s*$");
+        var name = System.Text.RegularExpressions.Regex.Match(gradle, @"(?m)^\s*versionName\s*=\s*""([^""]+)""\s*$");
+        Assert.True(code.Success);
+        Assert.True(name.Success);
+        Assert.Equal(long.Parse(code.Groups[1].Value), AppVersion.Code);
+        Assert.Equal(name.Groups[1].Value, AppVersion.Name);
+        Assert.Equal(File.ReadAllText(Path.Combine(root.FullName, "VERSION")).Trim(), AppVersion.Name);
         Assert.Equal(AppVersion.Code, AppVersion.CodeOf(AppVersion.Name));
         Assert.Equal(700, AppVersion.CodeOf("0.7.0"));
         Assert.Equal(611, AppVersion.CodeOf("v0.6.11"));
