@@ -125,6 +125,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
+          retention-days: 7
           name: viranet-android-signed
           path: |
             ${{ runner.temp }}/viranet-release/*.apk

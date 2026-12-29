@@ -359,7 +359,7 @@ jobs:
           name: viranet-${{ steps.ver.outputs.name }}-windows
           path: windows/artifacts/out/
           if-no-files-found: error
-          retention-days: 5
+          retention-days: 7
           compression-level: 0
 
       - name: Record artifact result
