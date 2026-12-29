@@ -1,0 +1,64 @@
+name: Change report
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  report:
+    name: Required change report
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check new entries against the base revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          node <<'JS'
+          const {execFileSync} = require('node:child_process');
+          const {GITHUB_REPOSITORY: repo, GITHUB_SHA: head, BASE: base} = process.env;
+          function read(path, ref) {
+            if (!/^[a-f0-9]{40}$/.test(ref)) throw Error('Missing comparison revision');
+            const endpoint = 'repos/' + repo + '/contents/' + encodeURIComponent(path) + '?ref=' + ref;
+            return execFileSync('gh', ['api', '-H', 'Accept: application/vnd.github.raw+json', endpoint], {encoding:'utf8'});
+          }
+          function validate(oldText, newText, separator) {
+            const split = s => s.replace(/\r\n/g, '\n').split('\n' + separator + '\n');
+            const before = split(oldText), after = split(newText);
+            if (before.length < 3 || after.length < 4) throw Error('خط جداکنندهٔ کامل را زیر گزارش بگذارید.');
+            const previous = before[1].trim();
+            const boundary = after.findIndex((s, i) => i > 0 && s.trim() === previous);
+            if (boundary < 2) throw Error('گزارش تازه را زیر راهنما، بالاتر از گزارش قبلی وارد کنید.');
+            const seen = new Set(before.map(s => s.trim()));
+            for (const raw of after.slice(1, boundary)) {
+              const report = raw.trim();
+              if (seen.has(report)) throw Error('گزارش تکراری است.');
+              seen.add(report);
+              const [header, ...body] = report.split('\n').map(s => s.trim()).filter(Boolean);
+              const match = /^این تغییرات توسط (.+?) با حساب (.+?) انجام شده است[.。]?$/.exec(header || '');
+              if (!match || /[\[\]<>]/.test(header) || !/[\p{L}]/u.test(match[1]) || /^(نامشخص|unknown|TODO|نام هوش مصنوعی)$/i.test(match[1].trim()))
+                throw Error('سطر نخست باید نام انجام‌دهنده و حساب را طبق الگو مشخص کند.');
+              const account = match[2].trim();
+              const gh = body.find(s => /^حساب گیت‌هاب\s+[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(s));
+              if (!gh) throw Error('حساب گیت‌هاب را در سطر جداگانه وارد کنید.');
+              if (account !== 'نامشخص' && (!/^@?[\p{L}\p{N}_][\p{L}\p{N}_.+-]*(?:@[\w.-]+\.[A-Za-z]{2,})?$/u.test(account) || /^(TODO|unknown|username|email|نامشخص|example)$/i.test(account)))
+                throw Error('نام کاربری یا ایمیل معتبر لازم است.');
+              const description = body.filter(s => s !== gh).join(' ');
+              if (!/(?:[12۱۲][0-9۰-۹]{3}[-/.][0-9۰-۹]{1,2}[-/.][0-9۰-۹]{1,2}|[0-9۰-۹]{1,2}\s+\p{L}+\s+[12۱۲][0-9۰-۹]{3})/u.test(description) || (description.match(/\p{L}/gu)||[]).length < 8)
+                throw Error('تاریخ و شرح تغییرات را اضافه کنید.');
+            }
+          }
+          for (const path of ["CHANGELOG-fa.md","آخرین وضعیت.txt"]) {
+            try {
+              validate(read(path, base), read(path, head), path.endsWith('.txt') ? '─'.repeat(64) : '---');
+              console.log('Valid report in ' + path);
+            } catch (error) {
+              console.error('::error file=' + path + '::' + error.message.split('\n')[0]);
+              process.exitCode = 1;
+            }
+          }
+          JS
